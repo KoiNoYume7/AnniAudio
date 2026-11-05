@@ -95,6 +95,40 @@ function Find-DevExe {
     return $null
 }
 
+function Resolve-DevPython {
+    <#
+    .SYNOPSIS
+        Returns the newest Python interpreter on the machine (any version), or $null.
+    #>
+    $candidates = @()
+
+    # `python` on PATH (skip the Microsoft Store alias stub)
+    $cmd = Get-Command python -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source -notmatch 'WindowsApps') { $candidates += $cmd.Source }
+
+    # `py -3` resolves to the newest registered Python 3
+    $py = Get-Command py -ErrorAction SilentlyContinue
+    if ($py) {
+        $exe = & py -3 -c "import sys; print(sys.executable)" 2>$null
+        if ($exe) { $candidates += "$exe".Trim() }
+    }
+
+    # Standard install dirs (per-user and machine-wide)
+    $candidates += @(Get-ChildItem "$env:LocalAppData\Programs\Python\Python3*\python.exe" -ErrorAction SilentlyContinue | ForEach-Object FullName)
+    $candidates += @(Get-ChildItem "${env:ProgramFiles}\Python3*\python.exe" -ErrorAction SilentlyContinue | ForEach-Object FullName)
+
+    $found = foreach ($exe in ($candidates | Select-Object -Unique)) {
+        $ver = & $exe -c "import sys; print('{0}.{1}'.format(*sys.version_info[:2]))" 2>$null
+        if ($ver) {
+            $parts = "$ver".Trim() -split '\.'
+            Write-AnniLog -Level DEBUG -Message "python candidate: $exe ($ver)"
+            [pscustomobject]@{ Exe = $exe; Major = [int]$parts[0]; Minor = [int]$parts[1] }
+        }
+    }
+
+    return $found | Sort-Object Major, Minor -Descending | Select-Object -First 1
+}
+
 # ------- Section: Project configuration ------- #
 
 # Edit this list to match the stack your project needs.
@@ -118,25 +152,21 @@ $script:Components = @(
         }
     }
     @{
-        Name     = 'Python 3'
+        Name     = 'Python 3.10+'
         WingetId = 'Python.Python.3.13'   # or 'Microsoft.Python.3.12' if you prefer
         Test     = {
-            $py = Get-Command python -ErrorAction SilentlyContinue
-            if ($py) {
-                $pyExe = $py.Source
-            } else {
-                $pyExe = Get-ChildItem "$env:LocalAppData\Programs\Python\Python3*\python.exe" -ErrorAction SilentlyContinue |
-                    Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-                if (-not $pyExe) {
-                    $pyExe = Get-ChildItem "${env:ProgramFiles}\Python3*\python.exe" -ErrorAction SilentlyContinue |
-                        Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-                }
+            # >=3.10 because e.g. winappaudiorouter requires it. The resolved
+            # interpreter is stored in $script:PythonExe for the pip stage.
+            $script:PythonExe = $null
+            $best = Resolve-DevPython
+            if (-not $best) { Write-AnniLog -Level DEBUG -Message 'no python interpreter found'; return $false }
+            Write-AnniLog -Level DEBUG -Message "newest python: $($best.Exe) ($($best.Major).$($best.Minor))"
+            if ($best.Major -lt 3 -or $best.Minor -lt 10) {
+                Write-AnniLog -Level DEBUG -Message "python $($best.Major).$($best.Minor) is below required 3.10"
+                return $false
             }
-            if (-not $pyExe) { Write-AnniLog -Level DEBUG -Message 'python not found on PATH or in standard install dirs'; return $false }
-            Write-AnniLog -Level DEBUG -Message "python found at: $pyExe"
-            $ver = & $pyExe --version 2>&1 | Select-String -Pattern '(\d+)\.(\d+)'
-            Write-AnniLog -Level DEBUG -Message "python --version returned: $ver"
-            return [int]$ver.Matches.Groups[1].Value -ge 3
+            $script:PythonExe = $best.Exe
+            return $true
         }
     }
     @{
@@ -233,10 +263,17 @@ $script:Components = @(
     }
 )
 
-# Optional: Python packages installed into the active Python environment after Python is present.
-# Example: @('windows-curses', 'requests')
-# NOTE: winappaudiorouter is intentionally absent — it is not published on PyPI.
-$script:PythonPackages = @('windows-curses', 'pyflakes')
+# Optional: pip packages required by the project, installed into the newest
+# Python interpreter (>=3.10) after it is present. Each entry maps the pip
+# package name to the module name used for the presence check:
+#   @{ Pip = 'windows-curses'; Import = 'curses' }
+# TUI needs: curses UI, HTTP client, per-app router (all require >=3.10).
+$script:PythonPackages = @(
+    @{ Pip = 'windows-curses';    Import = 'curses' },
+    @{ Pip = 'requests';          Import = 'requests' },
+    @{ Pip = 'winappaudiorouter'; Import = 'winappaudiorouter' },
+    @{ Pip = 'pyflakes';          Import = 'pyflakes' }
+)
 
 # ------- Section: External command runner ------- #
 
@@ -327,36 +364,61 @@ function Install-DevComponent {
 }
 
 function Install-PythonPackages {
-    if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-        Write-AnniLog -Level WARNING -Message 'Python not found; skipping Python packages.'
-        return
-    }
-
     if ($script:PythonPackages.Count -eq 0) {
         Write-AnniLog -Level INFO -Message 'No Python packages configured in $PythonPackages.'
         return
     }
 
-    if (-not $Unattended -and -not $CheckOnly) {
-        $pkgList = $script:PythonPackages -join ', '
-        $choice = Read-Host "Install Python packages ($pkgList)? [Y/n]"
+    # Re-resolve the interpreter in case Python was installed above and this
+    # shell's PATH predates it.
+    if (-not $script:PythonExe) {
+        $best = Resolve-DevPython
+        if ($best -and $best.Major -ge 3 -and $best.Minor -ge 10) { $script:PythonExe = $best.Exe }
+    }
+    if (-not $script:PythonExe) {
+        Write-AnniLog -Level WARNING -Message 'No Python >= 3.10 found; skipping Python packages.'
+        return
+    }
+    Write-AnniLog -Level INFO -Message "Using Python at $script:PythonExe for pip packages."
+
+    $missing = @()
+    foreach ($pkg in $script:PythonPackages) {
+        $pipName = if ($pkg -is [string]) { $pkg } else { $pkg.Pip }
+        $import  = if ($pkg -is [string]) { $pkg -replace '-', '_' } else { $pkg.Import }
+
+        & $script:PythonExe -c "import $import" *> $null
+        if ($LASTEXITCODE -eq 0) {
+            Write-AnniLog -Level SUCCESS -Message "Python package '$pipName' already installed."
+        } else {
+            Write-AnniLog -Level WARNING -Message "Python package '$pipName' is missing (import $import failed)."
+            $missing += $pipName
+        }
+    }
+
+    if ($missing.Count -eq 0) { return }
+
+    if ($CheckOnly) {
+        Write-AnniLog -Level INFO -Message "Python packages to install: $($missing -join ', ')"
+        $script:MissingPythonPackages = $missing
+        return
+    }
+
+    if (-not $Unattended) {
+        $choice = Read-Host "Install missing Python packages ($($missing -join ', '))? [Y/n]"
         if ($choice -and $choice.ToLower() -eq 'n') {
             Write-AnniLog -Level WARNING -Message 'Python packages skipped by user.'
+            $script:MissingPythonPackages = $missing
             return
         }
     }
 
-    if ($CheckOnly) {
-        Write-AnniLog -Level INFO -Message "Python packages to install: $($script:PythonPackages -join ', ')"
-        return
-    }
-
-    foreach ($pkg in $script:PythonPackages) {
-        $exitCode = Invoke-DevCommand -FilePath 'python' -ArgumentList @('-m', 'pip', 'install', $pkg)
+    foreach ($pipName in $missing) {
+        $exitCode = Invoke-DevCommand -FilePath $script:PythonExe -ArgumentList @('-m', 'pip', 'install', $pipName)
         if ($exitCode -ne 0) {
-            Write-AnniLog -Level ERROR -Message "pip install $pkg failed."
+            Write-AnniLog -Level ERROR -Message "pip install $pipName failed."
+            $script:MissingPythonPackages += $pipName
         } else {
-            Write-AnniLog -Level SUCCESS -Message "pip install $pkg completed."
+            Write-AnniLog -Level SUCCESS -Message "pip install $pipName completed."
         }
     }
 }
@@ -388,6 +450,7 @@ try {
     $missing = 0
     $installed = 0
     $skipped = 0
+    $script:MissingPythonPackages = @()
 
     foreach ($component in $script:Components) {
         if (Test-DevComponent -Component $component) {
@@ -405,6 +468,7 @@ try {
     }
 
     Install-PythonPackages
+    $skipped += $script:MissingPythonPackages.Count
 
     # ------- Section: Summary ------- #
 

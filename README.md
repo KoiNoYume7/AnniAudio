@@ -228,7 +228,7 @@ The mixer embeds a local HTTP+SSE control API (bound to `127.0.0.1`, default por
 
 When a group has a `cable` set, adding an application with `a` routes that application's Windows output to the cable (via `AudioPolicyConfig` / `winappaudiorouter`) and the mixer captures the cable. This avoids double audio. Without a cable, the application is captured via process loopback and will still be heard on its original device.
 
-Requires `windows-curses` (`mixer-tui.bat` installs it automatically if missing; otherwise `python -m pip install windows-curses`). Run it directly with `python scripts/mixer_tui.py [--port 8850] [--repair-routes]` if you'd rather skip the batch wrapper.
+Requires Python ≥ 3.10 and the `windows-curses`, `requests`, and `winappaudiorouter` packages. `dev_setup.bat` provisions all of them (including a newer Python if needed); `mixer-tui.bat` also tries to install missing packages at launch. Run it directly with `python scripts/mixer_tui.py [--port 8850] [--repair-routes]` if you'd rather skip the batch wrapper.
 
 Route repair is **off by default**. Some apps (e.g. Spotify) reassert their own output device, which makes the repair loop flip back and forth; use `--repair-routes` only if you want the TUI to keep rewriting per-app routes. See `docs/TUI.md` for the full keybinding reference.
 

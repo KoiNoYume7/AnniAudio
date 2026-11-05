@@ -27,28 +27,37 @@ if "%PORT%"=="" set PORT=8850
 
 chcp 65001 >nul
 
-python -c "import curses" 2>nul
+:: Prefer the py launcher so we run the newest installed Python (the TUI deps
+:: need >=3.10); fall back to whatever `python` is on PATH.
+where py >nul 2>&1
+if %errorlevel% == 0 (
+    set "PYCMD=py -3"
+) else (
+    set "PYCMD=python"
+)
+
+%PYCMD% -c "import curses" 2>nul
 if errorlevel 1 (
     echo Installing windows-curses package...
-    python -m pip install windows-curses
+    %PYCMD% -m pip install windows-curses
     if errorlevel 1 (
         echo Failed to install windows-curses. Please run:
-        echo   python -m pip install windows-curses
+        echo   %PYCMD% -m pip install windows-curses
         pause
         exit /b 1
     )
 )
 
-python -c "import winappaudiorouter" 2>nul
+%PYCMD% -c "import winappaudiorouter" 2>nul
 if errorlevel 1 (
     echo Installing winappaudiorouter for per-app VAC routing...
-    python -m pip install winappaudiorouter
+    %PYCMD% -m pip install winappaudiorouter
     if errorlevel 1 (
         echo Failed to install winappaudiorouter. Please run:
-        echo   python -m pip install winappaudiorouter
+        echo   %PYCMD% -m pip install winappaudiorouter
         pause
         exit /b 1
     )
 )
 
-python scripts\mixer_tui.py --port %PORT%
+%PYCMD% scripts\mixer_tui.py --port %PORT%

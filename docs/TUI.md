@@ -11,7 +11,7 @@ playback, and it stays in sync with any other connected client.
 # Use the batch wrapper (also installs windows-curses / winappaudiorouter if missing)
 .\mixer-tui.bat [PORT]
 
-# Or run directly
+# Or run directly (needs Python >= 3.10; winappaudiorouter requires it)
 python scripts\mixer_tui.py [--port 8850] [--repair-routes]
 ```
 

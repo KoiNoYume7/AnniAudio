@@ -37,7 +37,7 @@ A reusable, self-contained Windows dev-environment bootstrap for Anni projects.
 2. Edit `dev_setup.ps1`:
    - Set `$script:ProjectName` to the project name.
    - Adjust `$script:Components` to match the project stack.
-   - Add any required `pip` packages to `$script:PythonPackages`.
+   - Add any required `pip` packages to `$script:PythonPackages` as `@{ Pip = '<package>'; Import = '<module>' }` entries.
 
 3. Double-click `dev_setup.bat`.
 
@@ -70,7 +70,7 @@ dev_setup.bat -Quiet
 The template ships with these checks (edit as needed):
 
 - Git
-- Python 3
+- Python 3.10+ (the newest interpreter wins; pip packages install into it)
 - Node.js LTS
 - .NET 8 SDK
 - Visual Studio Build Tools 2022 (with the C++/VCTools workload — a bare BuildTools install does not count; the test requires `Microsoft.VisualStudio.Component.VC.Tools.x86.x64`)
