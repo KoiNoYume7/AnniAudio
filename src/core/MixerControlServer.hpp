@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -36,6 +37,13 @@ public:
     uint16_t port() const noexcept { return m_port; }
 
     void setAutosavePath(const std::string& path);
+
+    // Reported by GET /api/health. Call before start().
+    void setServerInfo(const std::string& version, const std::string& logFile);
+
+    // Called (on a server thread) for POST /api/shutdown. Without a handler
+    // the route answers 501.
+    void setShutdownHandler(std::function<void()> handler);
 
 private:
     class Impl;

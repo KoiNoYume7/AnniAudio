@@ -1,0 +1,330 @@
+"""Per-app routing and semi-automatic app assignment (no UI code).
+
+Ported from scripts/mixer_tui.py, keeping its lessons:
+
+* A group with a `cable` (a VAC) owns apps by routing each app's Windows
+  per-app output to that cable; the group captures the cable once. Without a
+  cable, the app is captured by process loopback (it is then also still heard
+  on its normal device).
+* Per-app routing only takes effect when the app recreates its audio stream,
+  so a route can be configured while audio still plays elsewhere.
+* Elevated processes cannot be routed. Failures are counted per pid and the
+  pid is parked after a few tries; dead pids are dropped. Never blind-retry.
+* One process is tracked in one place only (forget_pid before re-routing),
+  otherwise the repair loop fights itself.
+
+All COM work (winappaudiorouter) is synchronous and meant to run in a thread
+(`asyncio.to_thread`); every winappaudiorouter call initialises COM itself.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import fnmatch
+import json
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+from .models import Application, Endpoint, Group, MixerState
+from .paths import repo_root
+
+try:  # optional: only needed for VAC (cable) routing
+    import winappaudiorouter as _war
+except Exception:  # pragma: no cover - depends on the machine
+    _war = None
+
+ROUTE_FAIL_LIMIT = 3
+
+
+def router_available() -> bool:
+    return _war is not None
+
+
+def pid_alive(pid: int) -> bool:
+    if not pid:
+        return False
+    try:
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        k32.CloseHandle(h)
+        return True
+    except Exception:
+        return True  # can't tell: assume alive so routes aren't dropped wrongly
+
+
+# -- Windows per-app output routing ------------------------------------------
+
+class RoutingError(Exception):
+    pass
+
+
+def route_app(pid: int, device: str) -> None:
+    if _war is None:
+        raise RoutingError("winappaudiorouter is not installed (pip install winappaudiorouter)")
+    try:
+        with _war.com.com_initialized():
+            _war.set_app_output_device(process_id=pid, device=device)
+    except Exception as e:
+        raise RoutingError(str(e)) from e
+
+
+def clear_app_route(pid: int) -> None:
+    if _war is None:
+        return
+    try:
+        with _war.com.com_initialized():
+            _war.clear_app_output_device(process_id=pid)
+    except Exception as e:
+        raise RoutingError(str(e)) from e
+
+
+def configured_routes(pids: list[int]) -> dict[int, str]:
+    """pid -> name of the output device Windows has configured for that app.
+
+    This is the persistent per-app setting, which can differ from the endpoint
+    the app's live session is on until the app restarts its stream.
+    """
+    if _war is None or not pids:
+        return {}
+    routes: dict[int, str] = {}
+    try:
+        with _war.com.com_initialized():
+            id2name = {d.id: d.name for d in _war.list_output_devices()}
+            for pid in pids:
+                try:
+                    cur = _war.get_app_output_device(process_id=pid)
+                    did = cur.get(pid) if cur else None
+                    if did in id2name:
+                        routes[pid] = id2name[did]
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return routes
+
+
+# -- app rules (config/app-rules.json) -----------------------------------------
+
+class AppRules:
+    def __init__(self, path: Path | None = None):
+        self.path = path or repo_root() / "config" / "app-rules.json"
+        self.rules: list[dict] = []
+        self.ignore: list[str] = []
+        self.load()
+
+    def load(self) -> None:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        self.rules = list(data.get("rules", []))
+        self.ignore = [str(x).lower() for x in data.get("ignore", [])]
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({"rules": self.rules, "ignore": self.ignore}, indent=2) + "\n",
+                       encoding="utf-8")
+        tmp.replace(self.path)
+
+    def group_for(self, exe: str) -> str | None:
+        exe = exe.lower()
+        for rule in self.rules:
+            pat = str(rule.get("match", "")).lower()
+            if pat and (fnmatch.fnmatch(exe, pat) if any(c in pat for c in "*?[") else exe == pat):
+                return rule.get("group")
+        return None
+
+    def is_ignored(self, exe: str) -> bool:
+        return exe.lower() in self.ignore
+
+    def set_rule(self, exe: str, group: str) -> None:
+        exe = exe.lower()
+        self.rules = [r for r in self.rules if str(r.get("match", "")).lower() != exe]
+        self.rules.append({"match": exe, "group": group})
+        self.save()
+
+    def add_ignore(self, exe: str) -> None:
+        if exe.lower() not in self.ignore:
+            self.ignore.append(exe.lower())
+            self.save()
+
+
+# -- tracked routes (which mixer input belongs to which routed pid) -------------
+
+@dataclass(frozen=True)
+class TrackedRoute:
+    pid: int
+    cable: str
+    group_id: int
+
+
+class RouteTracker:
+    """input id -> TrackedRoute, persisted in a sidecar next to the old TUI's.
+
+    Thread-safe: the repair loop and the UI both use it.
+    """
+
+    def __init__(self, port: int, path: Path | None = None):
+        self.path = path or repo_root() / "scripts" / f".routed_apps_{port}.json"
+        self.port = port
+        self._lock = threading.Lock()
+        self.routes: dict[int, TrackedRoute] = {}
+        self.fail_counts: dict[int, int] = {}
+        self.unroutable: set[int] = set()
+
+    def snapshot(self) -> dict[int, TrackedRoute]:
+        with self._lock:
+            return dict(self.routes)
+
+    def set(self, input_id: int, route: TrackedRoute) -> None:
+        with self._lock:
+            self.routes[input_id] = route
+
+    def drop_input(self, input_id: int) -> None:
+        with self._lock:
+            self.routes.pop(input_id, None)
+
+    def forget_pid(self, pid: int) -> None:
+        with self._lock:
+            for iid in [i for i, r in self.routes.items() if r.pid == pid]:
+                del self.routes[iid]
+            self.fail_counts.pop(pid, None)
+            self.unroutable.discard(pid)
+
+    def load(self, state: MixerState) -> None:
+        """Restore routes whose input still exists in the same group and whose pid is alive."""
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        restored: dict[int, TrackedRoute] = {}
+        seen: set[int] = set()
+        for e in data.get("routes", []):
+            iid, gid, pid = e.get("input_id"), e.get("group_id"), e.get("pid")
+            g = state.group(gid) if isinstance(gid, int) else None
+            if not (isinstance(iid, int) and isinstance(pid, int) and g and iid in g.input_ids):
+                continue
+            if pid in seen or not pid_alive(pid):
+                continue
+            seen.add(pid)
+            restored[iid] = TrackedRoute(pid, e.get("cable", ""), gid)
+        with self._lock:
+            self.routes.update(restored)
+
+    def save(self, state: MixerState) -> None:
+        with self._lock:
+            routes = [{"input_id": iid, "group_id": r.group_id, "pid": r.pid, "cable": r.cable,
+                       "name": (state.input(iid).name if state.input(iid) else "")}
+                      for iid, r in self.routes.items()]
+        try:
+            self.path.write_text(json.dumps({"port": self.port, "routes": routes}, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+    def repair_once(self) -> list[str]:
+        """Re-apply tracked cable routes that Windows lost. Returns messages.
+
+        Off by default in the UI: some apps (Spotify) reassert their own
+        device, and a repair loop then flaps.
+        """
+        msgs = []
+        for iid, r in self.snapshot().items():
+            if not r.cable or r.pid in self.unroutable or _war is None:
+                continue
+            if not pid_alive(r.pid):
+                self.drop_input(iid)
+                continue
+            try:
+                with _war.com.com_initialized():
+                    current = _war.get_app_output_device(process_id=r.pid)
+                    target = _war.find_output_device(r.cable)
+                    if (current.get(r.pid) if current else None) != target.id:
+                        _war.set_app_output_device(process_id=r.pid, device=r.cable)
+                        msgs.append(f"repaired route for pid {r.pid} → {r.cable}")
+                self.fail_counts.pop(r.pid, None)
+            except Exception as e:
+                n = self.fail_counts.get(r.pid, 0) + 1
+                self.fail_counts[r.pid] = n
+                if n >= ROUTE_FAIL_LIMIT:
+                    self.unroutable.add(r.pid)
+                    msgs.append(f"giving up routing pid {r.pid} → {r.cable} (can't control this app): {e}")
+        return msgs
+
+
+# -- pure helpers used by the Mixer tab ---------------------------------------
+
+def default_render(endpoints: list[Endpoint]) -> str | None:
+    return next((e.name for e in endpoints if e.is_render and e.is_default), None)
+
+
+def apps_by_destination(apps: list[Application], routes: dict[int, str]) -> dict[str, list[Application]]:
+    """Group render apps by configured route, falling back to their live endpoint."""
+    out: dict[str, list[Application]] = {}
+    for a in apps:
+        if a.is_input or a.is_system:
+            continue
+        ep = routes.get(a.pid) or a.endpoint
+        if ep:
+            out.setdefault(ep, []).append(a)
+    return out
+
+
+@dataclass
+class ScanResult:
+    auto: list[tuple[Application, Group]]       # rule matched, group has a cable: route now
+    new: list[Application]                       # no rule: ask the user
+    problems: list[str]
+
+
+def scan_new_apps(apps: list[Application], endpoints: list[Endpoint], state: MixerState,
+                  rules: AppRules, configured: dict[int, str], handled: set[int],
+                  tracked_pids: set[int]) -> ScanResult:
+    """Classify apps playing on the default device that nobody has routed yet.
+
+    Mutates `handled` (pids looked at this run), so each app is considered once.
+    """
+    res = ScanResult([], [], [])
+    dflt = default_render(endpoints)
+    if not dflt:
+        return res
+    for a in apps:
+        if not a.pid or a.is_system or a.is_input or a.pid in handled or a.pid in tracked_pids:
+            continue
+        if a.endpoint != dflt:
+            continue
+        handled.add(a.pid)
+        if configured.get(a.pid):     # already routed elsewhere; stream just hasn't moved
+            continue
+        if rules.is_ignored(a.name):
+            continue
+        gname = rules.group_for(a.name)
+        if gname is None:
+            res.new.append(a)
+            continue
+        g = state.group_named(gname)
+        if g and g.cable:
+            res.auto.append((a, g))
+        else:
+            res.problems.append(f"app rule for {a.name}: group '{gname}' missing or has no cable")
+    return res
+
+
+def device_sources(endpoints: list[Endpoint]) -> list[tuple[str, str]]:
+    """(name, kind) for each capturable device name: cable / microphone / loopback."""
+    by_name: dict[str, tuple[bool, bool]] = {}
+    for e in endpoints:
+        r, c = by_name.get(e.name, (False, False))
+        by_name[e.name] = (r or e.is_render, c or not e.is_render)
+    out = []
+    for n, (r, c) in by_name.items():
+        kind = "cable" if r and c else "microphone" if c else "system audio (loopback)"
+        out.append((n, kind))
+    return out
+
+
+def short_cable(name: str) -> str:
+    return (name or "").replace(" (Virtual Audio Cable)", "").strip() or name

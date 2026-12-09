@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -12,6 +13,8 @@
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <functiondiscoverykeys_devpkey.h>
+
+#include "log.hpp"
 
 #pragma comment(lib, "mmdevapi.lib")
 #pragma comment(lib, "avrt.lib")
@@ -29,12 +32,14 @@ constexpr float  kLimiterCeiling = 0.988553f;   // 10^(-0.1/20)
 class OutputMixer::Impl {
 public:
     Impl() = default;
-    ~Impl() { stop(); }
+    ~Impl() { stop(); release(); }
 
     bool init(const std::string& outputHint);
     bool start();
     void stop();
-    bool running() const { return running_.load(); }
+    bool running() const { return running_.load() && !deviceLost_.load(); }
+    bool deviceLost() const { return deviceLost_.load(); }
+    const std::string& lastError() const { return lastError_; }
 
     void addGroupBus(std::shared_ptr<GroupBus> bus) {
         std::lock_guard<std::mutex> lk(busesMutex_);
@@ -64,6 +69,8 @@ public:
 private:
     void run();
     void processRender();
+    void release();
+    bool fail(const char* fmt, ...);
 
     std::string outputName_;
 
@@ -93,6 +100,8 @@ private:
     std::atomic<bool> masterMuted_{false};
     std::atomic<float> masterPeak_{0.0f};
     std::atomic<float> masterRms_{0.0f};
+    std::atomic<bool> deviceLost_{false};
+    std::string lastError_;
 };
 
 OutputMixer::OutputMixer() : p(std::make_unique<Impl>()) {}
@@ -112,29 +121,44 @@ bool OutputMixer::masterMuted() const { return p->masterMuted(); }
 float OutputMixer::masterPeak() const { return p->masterPeak(); }
 float OutputMixer::masterRms() const { return p->masterRms(); }
 const std::string& OutputMixer::outputName() const { return p->outputName(); }
+bool OutputMixer::deviceLost() const { return p->deviceLost(); }
+std::string OutputMixer::lastError() const { return p->lastError(); }
+
+bool OutputMixer::Impl::fail(const char* fmt, ...)
+{
+    char buf[512];
+    va_list args;
+    va_start(args, fmt);
+    std::vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    lastError_ = buf;
+    ANNI_LOGE("output", "%s", buf);
+    return false;
+}
 
 bool OutputMixer::Impl::init(const std::string& outputHint)
 {
     stop();
+    release();
+    lastError_.clear();
+    deviceLost_.store(false);
 
     EnsureComInitializedOnThisThread();
 
     HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
                                   CLSCTX_ALL, IID_PPV_ARGS(&enumerator_));
     if (FAILED(hr) || !enumerator_) {
-        std::fprintf(stderr, "[output] CoCreateInstance(MMDeviceEnumerator) failed 0x%08X\n", (unsigned)hr);
-        return false;
+        return fail("CoCreateInstance(MMDeviceEnumerator) failed 0x%08X", (unsigned)hr);
     }
 
     renderDev_ = findDevice(enumerator_.Get(), eRender, outputHint);
     if (!renderDev_) {
-        std::fprintf(stderr, "[output] Could not find output '%s'\n", outputHint.c_str());
-        return false;
+        return fail("output device '%s' not found", outputHint.c_str());
     }
 
     hr = renderDev_->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
                               reinterpret_cast<void**>(renderAC_.GetAddressOf()));
-    if (FAILED(hr) || !renderAC_) return false;
+    if (FAILED(hr) || !renderAC_) return fail("could not activate '%s' (0x%08X)", outputHint.c_str(), (unsigned)hr);
 
     // Render at a fixed 48 kHz stereo float format and let the WASAPI engine
     // resample/channel-convert to the endpoint. This keeps the OutputMixer path
@@ -142,7 +166,7 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
     WAVEFORMATEXTENSIBLE wfex;
     initProcessLoopbackFormat(wfex);
     WAVEFORMATEX* raw = reinterpret_cast<WAVEFORMATEX*>(CoTaskMemAlloc(sizeof(WAVEFORMATEXTENSIBLE)));
-    if (!raw) return false;
+    if (!raw) return fail("out of memory");
     std::memcpy(raw, &wfex, sizeof(WAVEFORMATEXTENSIBLE));
     renderFmt_.reset(raw);
 
@@ -153,10 +177,9 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
     hr = renderAC_->Initialize(AUDCLNT_SHAREMODE_SHARED, flags,
                                kDefaultBuffer100Ns, 0, renderFmt_.get(), nullptr);
     if (FAILED(hr)) {
-        std::fprintf(stderr, "[output] renderAC->Initialize for '%s' failed 0x%08X\n",
-                     outputHint.c_str(), (unsigned)hr);
         renderAC_.Reset();
-        return false;
+        return fail("render Initialize for '%s' failed 0x%08X (device busy or in exclusive mode?)",
+                    outputHint.c_str(), (unsigned)hr);
     }
 
     hr = renderAC_->GetBufferSize(&renderBufFrames_);
@@ -169,10 +192,9 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
     }
     hr = renderAC_->SetEventHandle(renderEvent_);
     if (FAILED(hr)) {
-        std::fprintf(stderr, "[output] render SetEventHandle failed 0x%08X\n", (unsigned)hr);
         CloseHandle(renderEvent_); renderEvent_ = nullptr;
         renderAC_.Reset();
-        return false;
+        return fail("render SetEventHandle failed 0x%08X", (unsigned)hr);
     }
 
     hr = renderAC_->GetService(IID_PPV_ARGS(&renderSvc_));
@@ -188,24 +210,23 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
     mixBuf_.resize(static_cast<size_t>(renderBufFrames_) * renderCh_);
     groupBuf_.resize(static_cast<size_t>(renderBufFrames_) * renderCh_);
 
-    std::fprintf(stderr, "[output] Output  : %s\n", outputName_.c_str());
-    std::fprintf(stderr, "[output] Output  format : %u Hz, %u ch, float\n",
-                 renderRate_, renderCh_);
+    ANNI_LOGI("output", "opened '%s': %u Hz, %u ch, float", outputName_.c_str(), renderRate_, renderCh_);
     return true;
 }
 
 bool OutputMixer::Impl::start()
 {
-    if (running_.load() || !renderAC_) return false;
+    if (running_.load()) return true;
+    if (!renderAC_) return fail("cannot start '%s': device not open", outputName_.c_str());
+    if (deviceLost_.load()) return false;
 
     stopEvent_ = CreateEvent(nullptr, FALSE, FALSE, nullptr);
     if (!stopEvent_) return false;
 
     HRESULT hr = renderAC_->Start();
     if (FAILED(hr)) {
-        std::fprintf(stderr, "[output] renderAC->Start failed 0x%08X\n", (unsigned)hr);
         CloseHandle(stopEvent_); stopEvent_ = nullptr;
-        return false;
+        return fail("render Start for '%s' failed 0x%08X", outputName_.c_str(), (unsigned)hr);
     }
 
     started_.store(true);
@@ -223,16 +244,25 @@ void OutputMixer::Impl::stop()
 
     if (started_.load() && renderAC_) {
         renderAC_->Stop();
+        renderAC_->Reset(); // drop queued audio so a later start() begins clean
         started_.store(false);
     }
 
-    if (renderEvent_) { CloseHandle(renderEvent_); renderEvent_ = nullptr; }
     if (stopEvent_) { CloseHandle(stopEvent_); stopEvent_ = nullptr; }
+    thread_ = std::thread();
+    masterPeak_.store(0.0f);
+    masterRms_.store(0.0f);
+    // The audio client stays open: the matrix stops an output when no group
+    // feeds it and start()s the same object again when one is routed back.
+}
+
+void OutputMixer::Impl::release()
+{
+    if (renderEvent_) { CloseHandle(renderEvent_); renderEvent_ = nullptr; }
     renderSvc_.Reset();
     renderAC_.Reset();
     renderDev_.Reset();
     enumerator_.Reset();
-    thread_ = std::thread();
 }
 
 void OutputMixer::Impl::run()
@@ -242,11 +272,21 @@ void OutputMixer::Impl::run()
 
     HANDLE handles[2] = { stopEvent_, renderEvent_ };
 
+    // An invalidated endpoint stops signalling, so wait with a timeout and
+    // probe the client; a failing GetCurrentPadding means the device is gone.
     while (running_.load()) {
-        DWORD wait = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+        DWORD wait = WaitForMultipleObjects(2, handles, FALSE, 1000);
         if (wait == WAIT_OBJECT_0) break;
-        if (wait != WAIT_OBJECT_0 + 1) continue;
-        processRender();
+        UINT32 padding = 0;
+        HRESULT hr = renderAC_->GetCurrentPadding(&padding);
+        if (FAILED(hr)) {
+            deviceLost_.store(true);
+            masterPeak_.store(0.0f);
+            masterRms_.store(0.0f);
+            ANNI_LOGE("output", "'%s': render device lost (0x%08X)", outputName_.c_str(), (unsigned)hr);
+            break;
+        }
+        if (wait == WAIT_OBJECT_0 + 1) processRender();
     }
 
     if (avTask) AvRevertMmThreadCharacteristics(avTask);

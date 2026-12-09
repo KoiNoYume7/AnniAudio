@@ -26,10 +26,18 @@ public:
     // Start the render thread.
     bool start();
 
-    // Stop and release resources.
+    // Stop rendering. The device stays open, so start() can resume later; the
+    // endpoint is released by init() or the destructor.
     void stop();
 
+    // True while the render thread is running and the device is healthy.
     bool running() const;
+
+    // True once the endpoint disappeared (unplugged/disabled). Re-init to retry.
+    bool deviceLost() const;
+
+    // Human-readable reason the last init()/start() failed, empty on success.
+    std::string lastError() const;
 
     // Group buses feeding this output. Can be changed while running; the list is
     // snapshotted on each render pass.

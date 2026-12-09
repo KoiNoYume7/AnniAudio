@@ -123,6 +123,7 @@ target_link_libraries(audio_dsp PUBLIC rnnoise kissfft mysofa)
 add_executable(route_cli src/core/route_cli.cpp src/core/MixerControlServer.cpp)
 target_include_directories(route_cli PRIVATE src/core include src/dsp)
 target_link_libraries(route_cli PRIVATE audio_core audio_dsp ole32 avrt ws2_32)
+target_compile_definitions(route_cli PRIVATE ANNI_VERSION_STR="${PROJECT_VERSION}")
 
 # Phase 4 standalone CLI client for the local mixer API
 add_executable(anniaudio-cli src/cli/anniaudio-cli.cpp)

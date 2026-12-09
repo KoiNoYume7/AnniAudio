@@ -76,6 +76,11 @@ ehthumbs.db
 *.VC.opendb
 .vscode/settings.json
 
+# ── Python (TUI, tests, scripts) ──
+__pycache__/
+*.pyc
+.pytest_cache/
+
 # ── Node / Electron (Phase 5) ──
 node_modules/
 dist/

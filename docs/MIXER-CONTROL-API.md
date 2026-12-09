@@ -270,11 +270,18 @@ disables the control API entirely. Built on **cpp-httplib** (single-header,
 MIT-licensed), vendored under `third_party/httplib/`.
 
 All bodies are JSON. Errors are `{ "error": "human-readable message" }` with a
-4xx/5xx status.
+4xx/5xx status. Mutating routes validate their body before touching the matrix:
+a non-object body, a field of the wrong type, an unknown `type`/`eqPreset`, a
+volume/send/master outside **0–200 %**, or an `inputIds` entry naming an input
+that does not exist is rejected with **400** (unknown ids in the path: **404**),
+and nothing is changed.
 
 | Method   | Path                    | Body                                           | Description |
 |----------|-------------------------|-------------------------------------------------|-------------|
-| `GET`    | `/api/state`            | —                                               | Full snapshot: `{ running, controlPort, inputs, groups, outputs }` |
+| `GET`    | `/api/health`           | —                                               | `{ ok, version, pid, uptimeSec, autosavePath, logFile, logSeq }`. Cheap liveness probe used by the TUI and the test sandbox |
+| `GET`    | `/api/state`            | —                                               | Full snapshot: `{ running, controlPort, inputs, groups, outputs }`. Each input and output carries `status` and `error` (see below) |
+| `GET`    | `/api/logs`             | query `since`, `limit`, `level`                 | Entries from the in-memory log ring (last 4000): `{ entries: [{ seq, time, level, component, message }], lastSeq }`. `since` = last seq you have; `level` = minimum `debug`/`info`/`warn`/`error` |
+| `GET`    | `/api/logs/stream`      | query `since`                                   | Server-Sent Events: one `data:` JSON log entry per line logged after `since`, plus a heartbeat every 5 s |
 | `GET`    | `/api/endpoints`        | —                                               | Live WASAPI endpoints, for the source picker |
 | `GET`    | `/api/applications`     | —                                               | Running audio sessions (process id, `name`, `displayName`, `windowTitle`, `endpoint`, `isInput`, `isActive`, `isMuted`, `volume`, `isSystem`). One entry per process; the reported endpoint is the session actually playing (active preferred over inactive, render over capture). `windowTitle` is the app's main window title (resolved through same-exe parent processes for windowless audio children), for identification only |
 | `GET`    | `/api/events`           | —                                               | Server-Sent Events stream; pushes a `state` event on every change, plus a periodic heartbeat comment |
@@ -293,8 +300,24 @@ All bodies are JSON. Errors are `{ "error": "human-readable message" }` with a
 | `GET`    | `/api/scenes`           | —                                               | List saved scenes (`config/scenes/*.json`) |
 | `POST`   | `/api/scenes/save`      | `{ name }`                                      | Snapshot current levels (group volumes/mutes/send gains, output masters/mutes) as a named scene |
 | `POST`   | `/api/scenes/apply`     | `{ name }`                                      | Apply a scene by matching group/output NAMES; instant level overlay, never a topology change. Returns `{ applied, missing }` |
-| `POST`   | `/api/presets/save`     | `{ path? }`                                     | Write current live state to a `config/mixers/*.json` preset file; empty `path` uses the configured autosave path |
-|| `POST`   | `/api/presets/load`     | `{ path }`                                      | Load a `config/mixers/*.json` preset file as the new live matrix state and make it the autosave target |
+| `POST`   | `/api/presets/save`     | `{ path? }`                                     | Write current live state to a preset file; empty `path` writes the autosave file. Saving elsewhere does **not** change where autosave writes. Returns `{ path }` |
+| `POST`   | `/api/presets/load`     | `{ path }`                                      | Replace the live matrix with a preset file (404 if it does not exist). The loaded state is then autosaved to the unchanged autosave path; the preset file itself is never modified afterwards |
+| `POST`   | `/api/shutdown`         | —                                               | Graceful stop: answers **202**, then flushes autosave, stops audio and exits 0. **501** when the host process did not register a shutdown handler |
+
+**Input and output status.** `status` says whether audio is actually flowing,
+`error` says why not:
+
+| | `status` values |
+|---|---|
+| input | `active` (capturing), `idle` (not used by any group with an output), `error` (could not be opened; `error` has the reason, e.g. `audio device '…' not found`), `lost` (was capturing, device went away) |
+| output | `active` (rendering), `idle` (no group feeds it), `lost` (device went away) |
+
+A failed input is retried when its config changes, otherwise at most every 5 s
+(on the next change), so a missing device does not flood the log.
+
+**Logging.** `route_cli mixer` writes `logs/mixer.log` (rotated at 5 MB, 3 kept;
+`--log-file`, `--log-level debug|info|warn|error`). Every 4xx/5xx response and
+every mutation (at debug level) is logged with component `http`.
 
 **State model: inputs → groups → outputs.**
 - An *input* is a source (`device` = WASAPI endpoint, `application` = process ID captured via process loopback).
@@ -315,14 +338,13 @@ If a group has no `cable`, adding an `application` input falls back to process l
 
 ## TUI
 
-`scripts/mixer_tui.py` is a curses terminal interface. It runs three threads: the
-curses render loop, an API worker that drains queued PATCH/POST/DELETE calls so
-slow requests never freeze the UI, and an SSE worker holding `/api/events` (with
-reconnect-on-drop) so the view stays in sync with any other client.
+`tui/anniaudio_tui` is a Textual app (`anniaudio-tui.bat`) with a Mixer tab and
+developer tabs (Logs, Tests, Process, Events, API console). It uses
+`anniaudio_tui.client.MixerClient` (async httpx; `/api/events` and
+`/api/logs/stream` with automatic reconnect). See `docs/TUI.md`.
 
-Run `start-mixer.bat` to launch `route_cli mixer`, then `mixer-tui.bat` to start
-the TUI. See `docs/TUI.md` for the complete keybinding reference and the
-`--repair-routes` flag.
+The legacy curses TUI (`scripts/mixer_tui.py`, `mixer-tui.bat`) still works
+against the same API until it is retired.
 
 ---
 

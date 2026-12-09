@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdarg>
 #include <cstring>
 #include <string>
 #include <thread>
 
 #include "eq.hpp"
+#include "log.hpp"
 #include "noise_suppressor.hpp"
 #include "spatializer.hpp"
 
@@ -71,6 +73,8 @@ public:
 
     float peak() const { return peak_.load(); }
     float rms() const { return rms_.load(); }
+    bool deviceLost() const { return deviceLost_.load(); }
+    const std::string& lastError() const { return lastError_; }
 
 private:
     struct DspState {
@@ -90,6 +94,7 @@ private:
     void processPacket();
     void applyDirectionIfNeeded();
     void updateLevels(const float* data, size_t n);
+    bool fail(const char* fmt, ...);
 
     InputProcessorConfig cfg_;
 
@@ -135,6 +140,12 @@ private:
 
     std::atomic<float> peak_{0.0f};
     std::atomic<float> rms_{0.0f};
+
+    // Set when WASAPI reports the endpoint gone (unplugged/disabled); the
+    // capture thread then exits and the input stays silent until re-created.
+    std::atomic<bool> deviceLost_{false};
+    // Reason the last init()/start() failed; written only on the control thread.
+    std::string lastError_;
 };
 
 InputProcessor::InputProcessor() : p(std::make_unique<Impl>()) {}
@@ -148,27 +159,43 @@ MultiReaderRingBuffer& InputProcessor::outputRing() { return p->outputRing(); }
 void InputProcessor::setDirection(float az, float el) { p->setDirection(az, el); }
 float InputProcessor::peak() const { return p->peak(); }
 float InputProcessor::rms() const { return p->rms(); }
+bool InputProcessor::deviceLost() const { return p->deviceLost(); }
+std::string InputProcessor::lastError() const { return p->lastError(); }
+
+// Log an error for this input and remember it as lastError_. Always returns false
+// so init paths can `return fail(...)`.
+bool InputProcessor::Impl::fail(const char* fmt, ...)
+{
+    char buf[512];
+    va_list args;
+    va_start(args, fmt);
+    std::vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    lastError_ = buf;
+    ANNI_LOGE("input", "'%s': %s", cfg_.name.c_str(), buf);
+    return false;
+}
 
 bool InputProcessor::Impl::init(const InputProcessorConfig& cfg)
 {
     stop();
     cfg_ = cfg;
+    lastError_.clear();
+    deviceLost_.store(false);
 
     EnsureComInitializedOnThisThread();
 
     HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
                                   CLSCTX_ALL, IID_PPV_ARGS(&enumerator_));
     if (FAILED(hr) || !enumerator_) {
-        std::fprintf(stderr, "[input] CoCreateInstance(MMDeviceEnumerator) failed 0x%08X\n", (unsigned)hr);
-        return false;
+        return fail("CoCreateInstance(MMDeviceEnumerator) failed 0x%08X", (unsigned)hr);
     }
 
     bool ok = false;
     if (cfg_.type == "application") {
         uint32_t pid = 0;
         if (!parseApplicationPid(cfg_.source, pid)) {
-            std::fprintf(stderr, "[input] Invalid application process id '%s'\n", cfg_.source.c_str());
-            return false;
+            return fail("invalid application process id '%s'", cfg_.source.c_str());
         }
         ok = openApplicationLoopback(pid);
     } else {
@@ -184,18 +211,17 @@ bool InputProcessor::Impl::openEndpointCapture(const std::string& sourceHint)
     EDataFlow foundFlow = eAll;
     ComPtr<IMMDevice> dev = findAnyDevice(enumerator_.Get(), sourceHint, &foundFlow);
     if (!dev) {
-        std::fprintf(stderr, "[input] Could not find source '%s'\n", sourceHint.c_str());
-        return false;
+        return fail("audio device '%s' not found", sourceHint.c_str());
     }
     captureIsLoopback_ = (foundFlow == eRender);
 
     HRESULT hr = dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
                                reinterpret_cast<void**>(captureAC_.GetAddressOf()));
-    if (FAILED(hr) || !captureAC_) return false;
+    if (FAILED(hr) || !captureAC_) return fail("could not activate '%s' (0x%08X)", sourceHint.c_str(), (unsigned)hr);
 
     WAVEFORMATEX* raw = nullptr;
     hr = captureAC_->GetMixFormat(&raw);
-    if (FAILED(hr) || !raw) return false;
+    if (FAILED(hr) || !raw) return fail("GetMixFormat failed 0x%08X", (unsigned)hr);
     captureFmt_.reset(raw);
 
     WfxPtr forced = tryForceFloat(captureAC_.Get(), captureFmt_.get());
@@ -211,10 +237,8 @@ bool InputProcessor::Impl::openEndpointCapture(const std::string& sourceHint)
     hr = captureAC_->Initialize(AUDCLNT_SHAREMODE_SHARED, flags,
                                 kDefaultBuffer100Ns, 0, captureFmt_.get(), nullptr);
     if (FAILED(hr)) {
-        std::fprintf(stderr, "[input] captureAC->Initialize for '%s' failed 0x%08X\n",
-                     cfg_.name.c_str(), (unsigned)hr);
         captureAC_.Reset();
-        return false;
+        return fail("capture Initialize failed 0x%08X (device busy or in exclusive mode?)", (unsigned)hr);
     }
 
     captureEvent_ = CreateEvent(nullptr, FALSE, FALSE, nullptr);
@@ -224,10 +248,9 @@ bool InputProcessor::Impl::openEndpointCapture(const std::string& sourceHint)
     }
     hr = captureAC_->SetEventHandle(captureEvent_);
     if (FAILED(hr)) {
-        std::fprintf(stderr, "[input] capture SetEventHandle failed 0x%08X\n", (unsigned)hr);
         CloseHandle(captureEvent_); captureEvent_ = nullptr;
         captureAC_.Reset();
-        return false;
+        return fail("capture SetEventHandle failed 0x%08X", (unsigned)hr);
     }
 
     hr = captureAC_->GetService(IID_PPV_ARGS(&captureSvc_));
@@ -240,16 +263,15 @@ bool InputProcessor::Impl::openEndpointCapture(const std::string& sourceHint)
     hr = captureAC_->GetBufferSize(&captureBufFrames_);
     if (FAILED(hr) || captureBufFrames_ == 0) captureBufFrames_ = captureRate_ / 100;
 
-    std::fprintf(stderr, "[input] Capture  : %s (%s)\n", cfg_.name.c_str(), sourceHint.c_str());
-    std::fprintf(stderr, "[input] Capture  format : %u Hz, %u ch, %s\n",
-                 captureRate_, captureCh_, captureIsFloat_ ? "float" : "pcm");
+    ANNI_LOGI("input", "'%s' capturing %s%s: %u Hz, %u ch, %s", cfg_.name.c_str(), sourceHint.c_str(),
+              captureIsLoopback_ ? " (loopback)" : "", captureRate_, captureCh_, captureIsFloat_ ? "float" : "pcm");
     return true;
 }
 
 bool InputProcessor::Impl::openApplicationLoopback(uint32_t pid)
 {
     captureAC_ = activateProcessLoopbackClient(pid);
-    if (!captureAC_) return false;
+    if (!captureAC_) return fail("process loopback activation failed for pid %u (process gone?)", pid);
 
     WAVEFORMATEXTENSIBLE wfex;
     initProcessLoopbackFormat(wfex);
@@ -258,10 +280,8 @@ bool InputProcessor::Impl::openApplicationLoopback(uint32_t pid)
     HRESULT hr = captureAC_->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 0, 0,
                                         reinterpret_cast<const WAVEFORMATEX*>(&wfex), nullptr);
     if (FAILED(hr)) {
-        std::fprintf(stderr, "[input] Process loopback IAudioClient::Initialize failed for pid %u: 0x%08X\n",
-                     pid, (unsigned)hr);
         captureAC_.Reset();
-        return false;
+        return fail("process loopback Initialize failed for pid %u: 0x%08X", pid, (unsigned)hr);
     }
 
     captureEvent_ = CreateEvent(nullptr, FALSE, FALSE, nullptr);
@@ -271,10 +291,9 @@ bool InputProcessor::Impl::openApplicationLoopback(uint32_t pid)
     }
     hr = captureAC_->SetEventHandle(captureEvent_);
     if (FAILED(hr)) {
-        std::fprintf(stderr, "[input] SetEventHandle failed for pid %u: 0x%08X\n", pid, (unsigned)hr);
         CloseHandle(captureEvent_); captureEvent_ = nullptr;
         captureAC_.Reset();
-        return false;
+        return fail("SetEventHandle failed for pid %u: 0x%08X", pid, (unsigned)hr);
     }
 
     hr = captureAC_->GetService(IID_PPV_ARGS(&captureSvc_));
@@ -292,8 +311,7 @@ bool InputProcessor::Impl::openApplicationLoopback(uint32_t pid)
     captureIsFloat_ = true;
     captureIsLoopback_ = true;
 
-    std::fprintf(stderr, "[input] Capture  : %s (pid %u)\n", cfg_.name.c_str(), pid);
-    std::fprintf(stderr, "[input] Capture  format : %u Hz, %u ch, float\n", captureRate_, captureCh_);
+    ANNI_LOGI("input", "'%s' capturing pid %u: %u Hz, %u ch, float", cfg_.name.c_str(), pid, captureRate_, captureCh_);
     return true;
 }
 
@@ -309,14 +327,14 @@ bool InputProcessor::Impl::setupDsp(const InputProcessorConfig& cfg)
             dsp_.denoiser = std::make_unique<anniaudio::dsp::NoiseSuppressor>();
             dsp_.denoiser->prepare(captureCh_);
             if (!dsp_.denoiser->prepared()) {
-                std::fprintf(stderr, "[input] denoise init failed for '%s'\n", cfg_.name.c_str());
+                ANNI_LOGW("input", "'%s': denoise init failed, continuing without it", cfg_.name.c_str());
                 dsp_.denoiser.reset();
             } else {
-                std::fprintf(stderr, "[input] denoise enabled for '%s' (%u ch)\n", cfg_.name.c_str(), captureCh_);
+                ANNI_LOGI("input", "'%s': denoise enabled (%u ch)", cfg_.name.c_str(), captureCh_);
             }
         } else {
-            std::fprintf(stderr, "[input] denoise skipped for '%s': capture rate %u != 48000\n",
-                         cfg_.name.c_str(), captureRate_);
+            ANNI_LOGW("input", "'%s': denoise skipped, capture rate %u Hz != 48000 Hz",
+                      cfg_.name.c_str(), captureRate_);
         }
     }
 
@@ -327,10 +345,10 @@ bool InputProcessor::Impl::setupDsp(const InputProcessorConfig& cfg)
         dsp_.eq->addBand(anniaudio::dsp::FilterType::Peak, 3000.0, 2.5, 1.0);
         dsp_.eq->addBand(anniaudio::dsp::FilterType::HighShelf, 8000.0, 1.5, 0.707);
         dsp_.eq->prepare(static_cast<double>(captureRate_), captureCh_);
-        std::fprintf(stderr, "[input] voice EQ enabled for '%s'\n", cfg_.name.c_str());
+        ANNI_LOGI("input", "'%s': voice EQ enabled", cfg_.name.c_str());
     } else if (!cfg.eqPreset.empty()) {
-        std::fprintf(stderr, "[input] unknown eq preset '%s' for '%s' (available: voice)\n",
-                     cfg.eqPreset.c_str(), cfg_.name.c_str());
+        ANNI_LOGW("input", "'%s': unknown eq preset '%s' (available: voice)",
+                  cfg_.name.c_str(), cfg.eqPreset.c_str());
     }
 
     if (cfg.spatial) {
@@ -351,11 +369,11 @@ bool InputProcessor::Impl::setupDsp(const InputProcessorConfig& cfg)
             for (const auto& b : kColorComp) dsp_.colorEq->addBand(b.type, b.freq, b.gainDb, b.q);
             dsp_.colorEq->prepare(static_cast<double>(kProcessingRate), kProcessingChannels);
 
-            std::fprintf(stderr, "[input] spatial enabled for '%s' (az=%.0f el=%.0f, %u taps @ %u Hz)\n",
-                         cfg_.name.c_str(), cfg.azimuth, cfg.elevation,
+            ANNI_LOGI("input", "'%s': spatial enabled (az=%.0f el=%.0f, %u taps @ %u Hz)",
+                      cfg_.name.c_str(), cfg.azimuth, cfg.elevation,
                          dsp_.spatialL->irLength(), kProcessingRate);
         } else {
-            std::fprintf(stderr, "[input] spatial init failed for '%s' (HRTF load)\n", cfg_.name.c_str());
+            ANNI_LOGW("input", "'%s': spatial disabled, HRTF '%s' failed to load", cfg_.name.c_str(), sofa.c_str());
             dsp_.spatialL.reset();
             dsp_.spatialR.reset();
         }
@@ -386,9 +404,8 @@ bool InputProcessor::Impl::start()
 
     HRESULT hr = captureAC_->Start();
     if (FAILED(hr)) {
-        std::fprintf(stderr, "[input] captureAC->Start failed 0x%08X\n", (unsigned)hr);
         CloseHandle(stopEvent_); stopEvent_ = nullptr;
-        return false;
+        return fail("capture Start failed 0x%08X", (unsigned)hr);
     }
 
     started_.store(true);
@@ -437,17 +454,28 @@ void InputProcessor::Impl::run()
 
     HANDLE handles[2] = { stopEvent_, captureEvent_ };
 
+    // A removed/disabled endpoint stops signalling the capture event, so wait
+    // with a timeout and probe the client; any failing call means the device is
+    // gone (AUDCLNT_E_DEVICE_INVALIDATED and friends).
     while (running_.load()) {
-        DWORD wait = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+        DWORD wait = WaitForMultipleObjects(2, handles, FALSE, 1000);
         if (wait == WAIT_OBJECT_0) break;
-        if (wait != WAIT_OBJECT_0 + 1) continue;
 
         applyDirectionIfNeeded();
 
         UINT32 frames = 0;
-        while (running_.load() && SUCCEEDED(captureSvc_->GetNextPacketSize(&frames)) && frames > 0) {
+        HRESULT hr = captureSvc_->GetNextPacketSize(&frames);
+        while (running_.load() && SUCCEEDED(hr) && frames > 0) {
             processPacket();
             applyDirectionIfNeeded();
+            hr = captureSvc_->GetNextPacketSize(&frames);
+        }
+        if (FAILED(hr)) {
+            deviceLost_.store(true);
+            peak_.store(0.0f);
+            rms_.store(0.0f);
+            ANNI_LOGE("input", "'%s': capture device lost (0x%08X)", cfg_.name.c_str(), (unsigned)hr);
+            break;
         }
     }
 

@@ -1,4 +1,5 @@
 #include "AudioMixerMatrix.hpp"
+#include "log.hpp"
 
 #include "InputProcessor.hpp"
 #include "GroupBus.hpp"
@@ -6,7 +7,10 @@
 #include "audio_utils.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <filesystem>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -14,6 +18,7 @@
 #include <nlohmann/json.hpp>
 #include <set>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -29,6 +34,13 @@ using Microsoft::WRL::ComPtr;
 namespace {
 
 float pctToLin(float pct) { return pct / 100.0f; }
+float clampPct(float pct, float maxPct) {
+    if (!std::isfinite(pct)) return 0.0f;
+    return std::clamp(pct, 0.0f, maxPct);
+}
+
+// Debounce window for autosave: a knob sweep produces one write, not fifty.
+constexpr auto kAutosaveDelay = std::chrono::milliseconds(250);
 float linToPct(float lin) { return lin * 100.0f; }
 
 nlohmann::json toJson(const MixerStateSnapshot& s) {
@@ -52,6 +64,8 @@ nlohmann::json toJson(const MixerStateSnapshot& s) {
         ij["hrtfPath"] = in.hrtfPath;
         ij["peak"] = in.peak;
         ij["rms"] = in.rms;
+        ij["status"] = in.status;
+        ij["error"] = in.error;
         j["inputs"].push_back(ij);
     }
     j["groups"] = nlohmann::json::array();
@@ -80,6 +94,8 @@ nlohmann::json toJson(const MixerStateSnapshot& s) {
         oj["groupIds"] = o.groupIds;
         oj["masterPeak"] = o.masterPeak;
         oj["masterRms"] = o.masterRms;
+        oj["status"] = o.status;
+        oj["error"] = o.error;
         j["outputs"].push_back(oj);
     }
     return j;
@@ -128,7 +144,14 @@ struct AudioMixerMatrix::Impl {
     struct InputEntry {
         InputConfig cfg;
         std::unique_ptr<InputProcessor> processor;
+        std::string error; // why the last open attempt failed; empty when fine
+        std::chrono::steady_clock::time_point failedAt{};
     };
+
+    // A failed input is retried at most this often. Every mutation (each
+    // volume tick while dragging a fader) runs rebuildLocked(); without the
+    // throttle a missing device was re-opened and logged on every one of them.
+    static constexpr std::chrono::seconds kInputRetryInterval{5};
 
     mutable std::recursive_mutex mtx;
     std::map<std::string, std::unique_ptr<OutputMixer>> outputs;
@@ -140,6 +163,13 @@ struct AudioMixerMatrix::Impl {
     std::atomic<GroupId> nextGroupId{1};
 
     ComPtr<IMMDeviceEnumerator> enumerator;
+
+    // Debounced autosave (see AudioMixerMatrix::autosaveLoop).
+    std::mutex saveMtx;
+    std::condition_variable saveCv;
+    bool saveDirty = false;
+    bool saveQuit = false;
+    std::thread saveThread;
 
     OutputMixer* findOutputMixer(const std::string& name) const {
         auto it = outputs.find(name);
@@ -161,33 +191,47 @@ struct AudioMixerMatrix::Impl {
         // its HRTF direction is up to date (setDirection is a no-op when unchanged).
         if (it->second.processor) {
             if (inputCfgNeedsRestart(it->second.cfg, cfg)) {
-                it->second.processor.reset();
+                destroyProcessorLocked(it->second);
             } else {
                 it->second.processor->setDirection(cfg.azimuth, cfg.elevation);
                 return it->second.processor.get();
             }
         }
 
-        auto proc = std::make_unique<InputProcessor>();
-        InputProcessorConfig ipc = toInputProcessorConfig(cfg);
-        if (!proc->init(ipc)) {
-            std::fprintf(stderr, "[AudioMixerMatrix] input '%s' (%s) failed to open\n",
-                         cfg.name.c_str(), cfg.source.c_str());
+        if (!it->second.error.empty() &&
+            std::chrono::steady_clock::now() - it->second.failedAt < kInputRetryInterval) {
             return nullptr;
         }
-        if (!proc->start()) {
-            std::fprintf(stderr, "[AudioMixerMatrix] input '%s' failed to start\n", cfg.name.c_str());
+
+        // InputProcessor logs the reason itself; keep it for the API status.
+        auto proc = std::make_unique<InputProcessor>();
+        InputProcessorConfig ipc = toInputProcessorConfig(cfg);
+        if (!proc->init(ipc) || !proc->start()) {
+            it->second.error = proc->lastError();
+            if (it->second.error.empty()) it->second.error = "failed to open";
+            it->second.failedAt = std::chrono::steady_clock::now();
             return nullptr;
         }
         proc->setDirection(cfg.azimuth, cfg.elevation);
+        it->second.error.clear();
         it->second.cfg = cfg;
         it->second.processor = std::move(proc);
         return it->second.processor.get();
     }
 
+    // Detach a processor from every bus (waiting out any mix that is reading
+    // it) before destroying it. Destroying first left buses holding a dangling
+    // pointer that the render thread kept mixing from: toggling denoise/EQ on a
+    // live input crashed the mixer with an access violation.
+    void destroyProcessorLocked(InputEntry& entry) {
+        if (!entry.processor) return;
+        for (auto& kv : groupBuses) kv.second->removeInput(*entry.processor);
+        entry.processor.reset();
+    }
+
     void stopInputProcessorLocked(InputId id) {
         auto it = inputs.find(id);
-        if (it != inputs.end()) it->second.processor.reset();
+        if (it != inputs.end()) destroyProcessorLocked(it->second);
     }
 
     void pruneUnusedInputProcessorsLocked() {
@@ -203,20 +247,36 @@ struct AudioMixerMatrix::Impl {
             }
         }
         for (auto& kv : inputs) {
-            if (!used.count(kv.first)) kv.second.processor.reset();
+            if (!used.count(kv.first)) destroyProcessorLocked(kv.second);
         }
     }
 
     void rebuildLocked();
 };
 
-AudioMixerMatrix::AudioMixerMatrix() : m_impl(std::make_unique<Impl>()) {}
-AudioMixerMatrix::~AudioMixerMatrix() { stop(); }
+AudioMixerMatrix::AudioMixerMatrix() : m_impl(std::make_unique<Impl>())
+{
+    m_impl->saveThread = std::thread([this] { autosaveLoop(); });
+}
 
-bool AudioMixerMatrix::addOutput(const std::string& outputHint)
+AudioMixerMatrix::~AudioMixerMatrix()
+{
+    {
+        std::lock_guard<std::mutex> lk(m_impl->saveMtx);
+        m_impl->saveQuit = true;
+    }
+    m_impl->saveCv.notify_all();
+    if (m_impl->saveThread.joinable()) m_impl->saveThread.join(); // flushes pending save
+    stop();
+}
+
+bool AudioMixerMatrix::addOutput(const std::string& outputHint, std::string* error)
 {
     auto out = std::make_unique<OutputMixer>();
-    if (!out->init(outputHint)) return false;
+    if (!out->init(outputHint)) {
+        if (error) *error = out->lastError();
+        return false;
+    }
 
     {
         std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
@@ -282,7 +342,7 @@ void AudioMixerMatrix::setOutputMasterVolume(const std::string& outputName, floa
 {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     auto* m = m_impl->findOutputMixer(outputName);
-    if (m) m->setMasterVolume(pctToLin(v));
+    if (m) m->setMasterVolume(pctToLin(clampPct(v, kMaxMasterPct)));
     maybeAutosave();
 }
 
@@ -328,6 +388,7 @@ bool AudioMixerMatrix::updateInput(InputId id, const InputConfig& cfg)
 
     if (inputCfgNeedsRestart(it->second.cfg, cfg)) {
         m_impl->stopInputProcessorLocked(id);
+        it->second.error.clear();  // new config: retry right away
     }
 
     it->second.cfg = cfg;
@@ -412,7 +473,7 @@ bool AudioMixerMatrix::setGroupCable(GroupId id, const std::string& cable)
 
 bool AudioMixerMatrix::setGroupVolume(GroupId id, float vol)
 {
-    vol = pctToLin(vol);
+    vol = pctToLin(clampPct(vol, kMaxGroupVolumePct));
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     auto it = m_impl->groups.find(id);
     if (it == m_impl->groups.end()) return false;
@@ -443,7 +504,7 @@ bool AudioMixerMatrix::setGroupMuted(GroupId id, bool muted)
 
 bool AudioMixerMatrix::setGroupOutputGain(GroupId id, const std::string& output, float gainPct)
 {
-    float gain = pctToLin(gainPct);
+    float gain = pctToLin(clampPct(gainPct, kMaxSendGainPct));
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     auto it = m_impl->groups.find(id);
     if (it == m_impl->groups.end()) return false;
@@ -591,7 +652,7 @@ void AudioMixerMatrix::stop()
 {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     for (auto& kv : m_impl->outputs) kv.second->stop();
-    for (auto& kv : m_impl->inputs) kv.second.processor.reset();
+    for (auto& kv : m_impl->inputs) m_impl->destroyProcessorLocked(kv.second);
 }
 
 bool AudioMixerMatrix::running() const
@@ -623,8 +684,17 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
         in.elevation = kv.second.cfg.elevation;
         in.hrtfPath = kv.second.cfg.hrtfPath;
         if (kv.second.processor) {
-            in.peak = kv.second.processor->peak();
-            in.rms = kv.second.processor->rms();
+            if (kv.second.processor->deviceLost()) {
+                in.status = "lost";
+                in.error = "capture device disappeared";
+            } else {
+                in.status = "active";
+                in.peak = kv.second.processor->peak();
+                in.rms = kv.second.processor->rms();
+            }
+        } else if (!kv.second.error.empty()) {
+            in.status = "error";
+            in.error = kv.second.error;
         }
         s.inputs.push_back(in);
     }
@@ -660,6 +730,12 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
         o.muted = kv.second->masterMuted();
         o.masterPeak = kv.second->masterPeak();
         o.masterRms = kv.second->masterRms();
+        if (kv.second->deviceLost()) {
+            o.status = "lost";
+            o.error = "render device disappeared";
+        } else if (kv.second->running()) {
+            o.status = "active";
+        }
         s.outputs.push_back(o);
     }
     std::sort(s.outputs.begin(), s.outputs.end(), [](const OutputSnapshot& a, const OutputSnapshot& b) { return a.name < b.name; });
@@ -702,13 +778,30 @@ std::vector<ApplicationInfo> AudioMixerMatrix::listApplications() const
 bool AudioMixerMatrix::saveSnapshot(const std::string& path, const MixerStateSnapshot& s) const
 {
     if (path.empty()) return false;
+    // Write to a temp file and rename over the target, so a crash or kill
+    // mid-write can never leave a truncated config behind.
+    namespace fs = std::filesystem;
     try {
-        std::ofstream f(path);
-        if (!f) return false;
-        f << toJson(s).dump(2);
+        const fs::path target = fs::u8path(path);
+        fs::path tmp = target;
+        tmp += ".tmp";
+        {
+            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+            if (!f) return false;
+            f << toJson(s).dump(2);
+            f.flush();
+            if (!f) return false;
+        }
+        std::error_code ec;
+        fs::rename(tmp, target, ec);
+        if (ec) {
+            ANNI_LOGE("matrix", "save to '%s' failed: %s", path.c_str(), ec.message().c_str());
+            fs::remove(tmp, ec);
+            return false;
+        }
         return true;
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "[AudioMixerMatrix] save failed: %s\n", e.what());
+        ANNI_LOGE("matrix", "save failed: %s", e.what());
         return false;
     }
 }
@@ -742,7 +835,7 @@ bool AudioMixerMatrix::load(const std::string& path)
     if (j.contains("outputs") && j["outputs"].is_array()) {
         for (const auto& o : j["outputs"]) {
             std::string name = o.is_string() ? o.get<std::string>() : o.value("name", std::string{});
-            float master = o.is_object() ? o.value("master", 100.0f) / 100.0f : 1.0f;
+            float master = o.is_object() ? pctToLin(clampPct(o.value("master", 100.0f), kMaxMasterPct)) : 1.0f;
             bool muted = o.is_object() && o.value("muted", false);
             if (!name.empty() && addOutputLocked(name)) {
                 auto* m = m_impl->findOutputMixer(name);
@@ -781,13 +874,13 @@ bool AudioMixerMatrix::load(const std::string& path)
             gc.name = g.value("name", std::string{});
             gc.color = g.value("color", std::string{"#3b82f6"});
             gc.cable = g.value("cable", std::string{});
-            gc.volume = g.value("volume", 100.0f) / 100.0f;
+            gc.volume = pctToLin(clampPct(g.value("volume", 100.0f), kMaxGroupVolumePct));
             gc.muted = g.value("muted", false);
             if (g.contains("inputIds")) gc.inputIds = g["inputIds"].get<std::vector<InputId>>();
             if (g.contains("outputIds")) gc.outputIds = g["outputIds"].get<std::vector<std::string>>();
             if (g.contains("outputGains") && g["outputGains"].is_object()) {
                 for (const auto& kv : g["outputGains"].items()) {
-                    gc.outputGains[kv.key()] = kv.value().get<float>() / 100.0f;
+                    gc.outputGains[kv.key()] = pctToLin(clampPct(kv.value().get<float>(), kMaxSendGainPct));
                 }
             }
             if (g.contains("knobIndex") && !g["knobIndex"].is_null()) {
@@ -827,19 +920,68 @@ bool AudioMixerMatrix::autosaveEnabled() const
     return !m_autosavePath.empty();
 }
 
+std::string AudioMixerMatrix::autosavePath() const
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return m_autosavePath;
+}
+
+// Mutators call this (often while holding mtx); it only flags the config as
+// dirty. autosaveLoop() writes it once things have been quiet for
+// kAutosaveDelay, outside the hot path of knob turns.
 void AudioMixerMatrix::maybeAutosave() const
 {
-    if (m_autosavePath.empty()) return;
+    {
+        std::lock_guard<std::mutex> lk(m_impl->saveMtx);
+        m_impl->saveDirty = true;
+    }
+    m_impl->saveCv.notify_all();
+}
 
-    // Always take the matrix lock before snapshotting. Call sites may already
-    // hold it (recursive_mutex allows re-locking) or may have just released it,
-    // so this path is safe either way.
+void AudioMixerMatrix::flushAutosave()
+{
+    {
+        std::lock_guard<std::mutex> lk(m_impl->saveMtx);
+        if (!m_impl->saveDirty) return;
+        m_impl->saveDirty = false;
+    }
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    saveSnapshot(m_autosavePath, snapshotNoLock());
+    if (!m_autosavePath.empty()) saveSnapshot(m_autosavePath, snapshotNoLock());
+}
+
+void AudioMixerMatrix::autosaveLoop()
+{
+    std::unique_lock<std::mutex> lk(m_impl->saveMtx);
+    for (;;) {
+        m_impl->saveCv.wait(lk, [this] { return m_impl->saveDirty || m_impl->saveQuit; });
+        if (!m_impl->saveDirty) return; // quitting with nothing pending
+        // Keep pushing the deadline while changes keep arriving.
+        while (!m_impl->saveQuit) {
+            m_impl->saveDirty = false;
+            if (!m_impl->saveCv.wait_for(lk, kAutosaveDelay,
+                    [this] { return m_impl->saveDirty || m_impl->saveQuit; })) break;
+        }
+        bool quit = m_impl->saveQuit;
+        m_impl->saveDirty = false;
+        lk.unlock();
+        {
+            std::lock_guard<std::recursive_mutex> mlk(m_impl->mtx);
+            if (!m_autosavePath.empty()) saveSnapshot(m_autosavePath, snapshotNoLock());
+        }
+        lk.lock();
+        if (quit) return;
+    }
 }
 
 void AudioMixerMatrix::Impl::rebuildLocked()
 {
+    // Inputs no longer used by any group have nothing to report.
+    std::set<InputId> wanted;
+    for (const auto& gkv : groups) wanted.insert(gkv.second.inputIds.begin(), gkv.second.inputIds.end());
+    for (auto& kv : inputs) {
+        if (!kv.second.processor && !wanted.count(kv.first)) kv.second.error.clear();
+    }
+
     // Build the desired set of (group, output) buses.
     std::set<std::pair<GroupId, std::string>> desired;
     for (const auto& gkv : groups) {

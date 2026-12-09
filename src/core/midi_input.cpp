@@ -1,4 +1,5 @@
 #include "midi_input.hpp"
+#include "log.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -85,7 +86,7 @@ bool MidiInput::open(const std::string& nameHint, Callback cb)
         MIDIINCAPSW caps;
         if (midiInGetDevCapsW(i, &caps, sizeof(caps)) == MMSYSERR_NOERROR) {
             std::string name = wideToUtf8(caps.szPname);
-            std::fprintf(stderr, "[midi] Found input: %s\n", name.c_str());
+            ANNI_LOGI("midi", "Found input: %s", name.c_str());
             if (deviceId < 0 && nameContains(name, nameHint)) {
                 deviceId = static_cast<int>(i);
             }
@@ -93,7 +94,7 @@ bool MidiInput::open(const std::string& nameHint, Callback cb)
     }
 
     if (deviceId < 0) {
-        std::fprintf(stderr, "[midi] No MIDI input device matched '%s'\n", nameHint.c_str());
+        ANNI_LOGE("midi", "No MIDI input device matched '%s'", nameHint.c_str());
         return false;
     }
 
@@ -102,19 +103,19 @@ bool MidiInput::open(const std::string& nameHint, Callback cb)
                             reinterpret_cast<DWORD_PTR>(m_impl.get()),
                             CALLBACK_FUNCTION);
     if (r != MMSYSERR_NOERROR) {
-        std::fprintf(stderr, "[midi] midiInOpen failed: %u\n", static_cast<unsigned>(r));
+        ANNI_LOGE("midi", "midiInOpen failed: %u", static_cast<unsigned>(r));
         return false;
     }
 
     r = midiInStart(m_impl->handle);
     if (r != MMSYSERR_NOERROR) {
-        std::fprintf(stderr, "[midi] midiInStart failed: %u\n", static_cast<unsigned>(r));
+        ANNI_LOGE("midi", "midiInStart failed: %u", static_cast<unsigned>(r));
         midiInClose(m_impl->handle);
         m_impl->handle = nullptr;
         return false;
     }
 
-    std::fprintf(stderr, "[midi] Opened device %d\n", deviceId);
+    ANNI_LOGI("midi", "Opened device %d", deviceId);
     return true;
 }
 

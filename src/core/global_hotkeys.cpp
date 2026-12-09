@@ -1,4 +1,5 @@
 #include "global_hotkeys.hpp"
+#include "log.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -99,11 +100,11 @@ bool parseKeyCombo(const std::string& combo, UINT& vk, UINT& modifiers)
         else {
             UINT v = parseVk(token);
             if (v == 0) {
-                std::fprintf(stderr, "[GlobalHotkeys] unknown key '%s' in combo '%s'\n", token.c_str(), combo.c_str());
+                ANNI_LOGW("hotkeys", "unknown key '%s' in combo '%s'", token.c_str(), combo.c_str());
                 return false;
             }
             if (vk != 0) {
-                std::fprintf(stderr, "[GlobalHotkeys] multiple non-modifier keys in '%s'\n", combo.c_str());
+                ANNI_LOGW("hotkeys", "multiple non-modifier keys in '%s'", combo.c_str());
                 return false;
             }
             vk = v;
@@ -127,7 +128,7 @@ public:
 
         nlohmann::json j;
         try { f >> j; } catch (const std::exception& e) {
-            std::fprintf(stderr, "[GlobalHotkeys] failed to parse '%s': %s\n", path.c_str(), e.what());
+            ANNI_LOGW("hotkeys", "failed to parse '%s': %s", path.c_str(), e.what());
             return false;
         }
 
@@ -231,7 +232,7 @@ private:
                 if (RegisterHotKey(hwnd, id, mods, vk)) {
                     hotkeys_[id] = cfg;
                 } else {
-                    std::fprintf(stderr, "[GlobalHotkeys] could not register '%s' (0x%X / 0x%X)\n",
+                    ANNI_LOGW("hotkeys", "could not register '%s' (0x%X / 0x%X)",
                                  cfg.keys.c_str(), mods, vk);
                 }
             }

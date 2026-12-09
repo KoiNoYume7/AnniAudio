@@ -1,0 +1,100 @@
+"""Scenes, presets and autosave."""
+
+import json
+import time
+
+import pytest
+
+from helpers import find, state, wait_for
+
+
+def read_config(sandbox):
+    return json.loads(sandbox.config_path.read_text(encoding="utf-8"))
+
+
+def test_autosave_writes_change(api, sandbox):
+    api.post("/api/groups", json={"name": "Saved", "volume": 42})
+    assert wait_for(lambda: find(read_config(sandbox)["groups"], name="Saved"), timeout=3)
+    assert find(read_config(sandbox)["groups"], name="Saved")["volume"] == pytest.approx(42)
+
+
+def test_autosave_is_debounced_and_atomic(api, sandbox):
+    gid = api.post("/api/groups", json={"name": "Knob"}).json()["id"]
+    wait_for(lambda: find(read_config(sandbox)["groups"], name="Knob"))
+    mtimes = set()
+    for v in range(60):
+        api.patch(f"/api/groups/{gid}", json={"volume": v})
+        mtimes.add(sandbox.config_path.stat().st_mtime_ns)
+        read_config(sandbox)  # never a half-written file
+    assert wait_for(lambda: abs(find(read_config(sandbox)["groups"], name="Knob")["volume"] - 59) < 0.01,
+                    timeout=3)
+    assert len(mtimes) < 30, f"expected coalesced writes, saw {len(mtimes)} distinct mtimes"
+    assert not list(sandbox.config_path.parent.glob("*.tmp"))
+
+
+def test_scene_roundtrip(api, sandbox, out):
+    gid = api.post("/api/groups", json={"name": "G", "outputIds": [out], "volume": 80}).json()["id"]
+    r = api.post("/api/scenes/save", json={"name": "night"})
+    assert r.status_code == 201
+    assert (sandbox.scenes_dir / "night.json").exists()
+    assert {"name": "night"} in api.get("/api/scenes").json()["scenes"]
+
+    api.patch(f"/api/groups/{gid}", json={"volume": 10, "muted": True})
+    r = api.post("/api/scenes/apply", json={"name": "night"})
+    assert r.status_code == 200
+    assert r.json()["applied"] >= 1
+    g = find(state(api)["groups"], id=gid)
+    assert g["volume"] == pytest.approx(80) and g["muted"] is False
+
+
+def test_scene_reports_missing(api):
+    api.post("/api/groups", json={"name": "Temp"})
+    api.post("/api/scenes/save", json={"name": "withtemp"})
+    for g in state(api)["groups"]:
+        api.delete(f"/api/groups/{g['id']}")
+    r = api.post("/api/scenes/apply", json={"name": "withtemp"})
+    assert "Temp" in r.json()["missing"]
+
+
+@pytest.mark.parametrize("name", ["../escape", "a/b", "", "x" * 65, "semi;colon"])
+def test_scene_names_validated(api, name):
+    assert api.post("/api/scenes/save", json={"name": name}).status_code == 400
+
+
+def test_unknown_scene(api):
+    assert api.post("/api/scenes/apply", json={"name": "nope"}).status_code == 404
+
+
+def test_preset_save_keeps_autosave_target(api, sandbox):
+    before = api.get("/api/health").json()["autosavePath"]
+    r = api.post("/api/presets/save", json={"path": "config/mixers/copy.json"})
+    assert r.status_code == 200, r.text
+    assert (sandbox.dir / "config" / "mixers" / "copy.json").exists()
+    assert api.get("/api/health").json()["autosavePath"] == before
+
+
+def test_preset_load_applies_without_retargeting(api, sandbox):
+    preset = sandbox.dir / "config" / "mixers" / "preset.json"
+    preset.write_text(json.dumps({"groups": [{"id": 7, "name": "FromPreset", "volume": 55}]}), encoding="utf-8")
+    original = preset.read_text(encoding="utf-8")
+
+    r = api.post("/api/presets/load", json={"path": "config/mixers/preset.json"})
+    assert r.status_code == 200, r.text
+    g = find(state(api)["groups"], name="FromPreset")
+    assert g and g["volume"] == pytest.approx(55)
+
+    # Editing afterwards goes to the live config, never into the preset file.
+    api.patch(f"/api/groups/{g['id']}", json={"volume": 99})
+    time.sleep(0.6)
+    assert preset.read_text(encoding="utf-8") == original
+    assert find(read_config(sandbox)["groups"], name="FromPreset")["volume"] == pytest.approx(99)
+
+
+@pytest.mark.parametrize("path", ["C:/Windows/evil.json", "../evil.json", "config/../../evil.json"])
+def test_preset_paths_validated(api, path):
+    assert api.post("/api/presets/save", json={"path": path}).status_code == 400
+    assert api.post("/api/presets/load", json={"path": path}).status_code == 400
+
+
+def test_preset_load_missing(api):
+    assert api.post("/api/presets/load", json={"path": "config/mixers/nope.json"}).status_code == 404

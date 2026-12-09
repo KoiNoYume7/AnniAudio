@@ -62,6 +62,13 @@ public:
     float peak() const;
     float rms() const;
 
+    // True once the capture endpoint disappeared (unplugged, disabled, process
+    // exited). The capture thread has stopped; re-create the processor to retry.
+    bool deviceLost() const;
+
+    // Human-readable reason the last init()/start() failed, empty on success.
+    std::string lastError() const;
+
     // Runtime toggles and source changes are not live; they require stop/init/start.
     // The owning matrix should recreate the InputProcessor when those change.
 

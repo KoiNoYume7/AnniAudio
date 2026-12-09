@@ -1,0 +1,84 @@
+"""Garbage input and load must never take the mixer down."""
+
+import threading
+import time
+
+import pytest
+
+ROUTES = [
+    ("POST", "/api/inputs"), ("PATCH", "/api/inputs/1"), ("POST", "/api/inputs/1/direction"),
+    ("POST", "/api/groups"), ("PATCH", "/api/groups/1"),
+    ("POST", "/api/outputs"), ("DELETE", "/api/outputs"), ("POST", "/api/outputs/master"),
+    ("POST", "/api/scenes/save"), ("POST", "/api/scenes/apply"),
+    ("POST", "/api/presets/save"), ("POST", "/api/presets/load"),
+]
+BODIES = [b"", b"null", b"[]", b"42", b'"str"', b"{", b'{"name": null}', b'{"name": {"a": 1}}',
+          b'{"volume": 1e400}', b'{"inputIds": [-1]}', b'{"name": "' + b"x" * 100000 + b'"}']
+
+
+@pytest.mark.parametrize("method,path", ROUTES)
+def test_garbage_bodies_never_5xx(api, sandbox, method, path):
+    for body in BODIES:
+        r = api.request(method, path, content=body, headers={"Content-Type": "application/json"})
+        assert r.status_code < 500, (body[:40], r.status_code, r.text[:200])
+    assert sandbox.alive()
+
+
+def test_concurrent_patches(api, sandbox):
+    gid = api.post("/api/groups", json={"name": "G"}).json()["id"]
+    errors = []
+
+    def hammer(k):
+        import httpx
+        with httpx.Client(base_url=sandbox.base_url, timeout=10) as c:
+            for i in range(40):
+                r = c.patch(f"/api/groups/{gid}", json={"volume": (k * 13 + i) % 100})
+                if r.status_code != 200:
+                    errors.append(r.status_code)
+
+    threads = [threading.Thread(target=hammer, args=(k,)) for k in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    assert sandbox.alive()
+
+
+def test_structural_churn(api, out, sandbox):
+    for i in range(20):
+        gid = api.post("/api/groups", json={"name": f"c{i}", "outputIds": [out]}).json()["id"]
+        assert api.delete(f"/api/groups/{gid}").status_code == 204
+    assert sandbox.alive()
+    assert api.get("/api/state").status_code == 200
+
+
+def test_live_dsp_toggles_do_not_crash(api, out, capture_device, sandbox):
+    """Regression: changing denoise/EQ/spatial on a running input restarts its
+    processor; it used to be freed while the output thread was still mixing
+    from it (access violation, mixer gone)."""
+    iid = api.post("/api/inputs", json={"name": "Churn", "source": capture_device}).json()["id"]
+    api.post("/api/groups", json={"name": "G", "inputIds": [iid], "outputIds": [out]})
+    steps = [{"denoise": True}, {"denoise": False}, {"eqPreset": "voice"}, {"denoise": True},
+             {"eqPreset": ""}, {"spatial": True}, {"denoise": False}, {"spatial": False}] * 3
+    for body in steps:
+        r = api.patch(f"/api/inputs/{iid}", json=body)
+        assert r.status_code == 200, r.text
+        time.sleep(0.05)
+    assert sandbox.alive()
+    assert api.get("/api/health").status_code == 200
+
+
+def test_failed_input_is_not_retried_on_every_change(api, out):
+    """A missing device used to be re-opened (and logged as an error) on every
+    mutation, e.g. each volume tick while dragging a fader."""
+    seq = api.get("/api/health").json()["logSeq"]
+    iid = api.post("/api/inputs", json={"name": "Ghost", "source": "No Such Device 4242"}).json()["id"]
+    gid = api.post("/api/groups", json={"name": "G", "inputIds": [iid], "outputIds": [out]}).json()["id"]
+    for v in range(20):
+        assert api.patch(f"/api/groups/{gid}", json={"volume": v}).status_code == 200
+    errors = [e for e in api.get("/api/logs", params={"since": seq, "level": "error"}).json()["entries"]
+              if "Ghost" in e["message"]]
+    assert 1 <= len(errors) <= 2, [e["message"] for e in errors]
+    inp = next(i for i in api.get("/api/state").json()["inputs"] if i["id"] == iid)
+    assert inp["status"] == "error" and "not found" in inp["error"]

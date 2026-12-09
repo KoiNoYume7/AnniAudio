@@ -3,6 +3,7 @@
 #include "audio_utils.hpp"
 #include "global_hotkeys.hpp"
 #include "midi_input.hpp"
+#include "log.hpp"
 
 #include <windows.h>
 #include <mmdeviceapi.h>
@@ -25,6 +26,7 @@ using namespace anniaudio::core;
 #include <optional>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -57,7 +59,7 @@ static void printUsage(const char* prog)
     std::printf("AnniAudio Routing CLI\n");
     std::printf("Usage:\n");
     std::printf("  %s list                             List all audio endpoints, marking AnniAudio cables\n", prog);
-    std::printf("  %s mixer <config.json> [--port <n>] [--api-key <key>]  Multi-source mixer with per-group volume/mute (control API on bindAddress:controlPort)\n", prog);
+    std::printf("  %s mixer <config.json> [--port <n>] [--api-key <key>] [--log-file <p>] [--log-level <l>] [--headless]  Multi-source mixer with per-group volume/mute (control API on bindAddress:controlPort)\n", prog);
     std::printf("  %s midi [list|<device-hint>]        List MIDI inputs or monitor messages\n", prog);
     std::printf("  %s default <render_device>           Set default playback device to the matching endpoint\n", prog);
     std::printf("\nMixer commands while running: v <group> <0-200>, m <group>, o <output>, +/=, -, ?, q.\n");
@@ -232,218 +234,286 @@ static std::string autosavePathFor(const std::string& configPath)
     // be written to a user config so the examples stay untouched.
     if (fname == "default.json" || fname == "loupedeck.json" || fname == "test_matrix.json") {
         auto mainPath = p.parent_path() / "main.json";
-        std::printf("[mixer] Loaded example config %s; autosaving to %s\n",
-                    configPath.c_str(), mainPath.string().c_str());
+        ANNI_LOGI("mixer", "loaded example config %s; autosaving to %s",
+                  configPath.c_str(), mainPath.string().c_str());
         return mainPath.string();
     }
     return configPath;
 }
 
-static int cmdMixer(const std::string& configPath,
-                    std::optional<uint16_t> portOverride = std::nullopt,
-                    const std::optional<std::string>& apiKeyOverride = std::nullopt)
+// <root>/logs/mixer.log for a config at <root>/config/mixers/<name>.json.
+static std::string defaultLogPathFor(const std::string& configPath)
 {
+    std::filesystem::path p(configPath);
+    auto root = p.parent_path().parent_path().parent_path();
+    return (root / "logs" / "mixer.log").string();
+}
+
+struct MixerOptions {
+    std::string configPath;
+    std::optional<uint16_t> port;
+    std::optional<std::string> apiKey;
+    std::optional<std::string> logFile;          // "" disables the file
+    anniaudio::log::Level consoleLevel = anniaudio::log::Level::Info;
+    bool headless = false;                        // no interactive stdin commands
+};
+
+// Set by Ctrl+C / console close / POST /api/shutdown / 'q'; main thread waits on it.
+static HANDLE g_shutdownEvent = nullptr;
+
+static BOOL WINAPI consoleCtrlHandler(DWORD type)
+{
+    switch (type) {
+    case CTRL_C_EVENT:
+    case CTRL_BREAK_EVENT:
+    case CTRL_CLOSE_EVENT:
+    case CTRL_LOGOFF_EVENT:
+    case CTRL_SHUTDOWN_EVENT:
+        if (g_shutdownEvent) SetEvent(g_shutdownEvent);
+        // For close/logoff/shutdown Windows kills the process when this returns,
+        // so give the main thread a moment to flush autosave and release devices.
+        if (type != CTRL_C_EVENT && type != CTRL_BREAK_EVENT) Sleep(3000);
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+static void runHotkeyAction(AudioMixerMatrix& matrix, const HotkeyConfig& cfg)
+{
+    auto snap = matrix.snapshot();
+    if (cfg.action == "toggle_group_mute" || cfg.action == "mute_group") {
+        for (const auto& g : snap.groups) {
+            if (g.name == cfg.group) { matrix.setGroupMuted(g.id, !g.muted); return; }
+        }
+    } else if (cfg.action == "nudge_group_volume") {
+        for (const auto& g : snap.groups) {
+            if (g.name == cfg.group) { matrix.setGroupVolume(g.id, g.volume + cfg.delta); return; }
+        }
+    } else if (cfg.action == "toggle_output_mute" || cfg.action == "mute_output") {
+        for (const auto& o : snap.outputs) {
+            if (o.name == cfg.output) { matrix.setOutputMuted(o.name, !o.muted); return; }
+        }
+    } else if (cfg.action == "nudge_output_volume") {
+        for (const auto& o : snap.outputs) {
+            if (o.name == cfg.output) { matrix.setOutputMasterVolume(o.name, o.master + cfg.delta); return; }
+        }
+    } else if (cfg.action == "nudge_input_azimuth") {
+        for (const auto& in : snap.inputs) {
+            if (in.name == cfg.input) { matrix.setInputDirection(in.id, in.azimuth + cfg.delta, in.elevation); return; }
+        }
+    } else if (cfg.action == "set_input_direction") {
+        for (const auto& in : snap.inputs) {
+            if (in.name == cfg.input) {
+                matrix.setInputDirection(in.id, static_cast<float>(cfg.delta), in.elevation);
+                return;
+            }
+        }
+    }
+    ANNI_LOGW("hotkeys", "action '%s' matched nothing (group '%s', output '%s', input '%s')",
+              cfg.action.c_str(), cfg.group.c_str(), cfg.output.c_str(), cfg.input.c_str());
+}
+
+// Interactive console commands. Returns false when the user asked to quit.
+static bool handleConsoleCommand(AudioMixerMatrix& matrix, const std::string& line, std::string& selectedOutput)
+{
+    size_t pos = line.find_first_not_of(" \t\r\n");
+    if (pos == std::string::npos) return true;
+    std::string a = line.substr(pos);
+    char cmdChar = static_cast<char>(std::tolower(static_cast<unsigned char>(a[0])));
+
+    if (cmdChar == 'q') return false;
+    if (cmdChar == '?') { printMixerHelp(matrix); return true; }
+
+    if (cmdChar == 'o') {
+        auto snap = matrix.snapshot();
+        std::stringstream ss(a.substr(1));
+        int idx = 0; ss >> idx;
+        if (idx < 1 || idx > static_cast<int>(snap.outputs.size())) {
+            std::printf("[mixer] Output index must be between 1 and %zu\n", snap.outputs.size());
+        } else {
+            selectedOutput = snap.outputs[idx - 1].name;
+            std::printf("[mixer] Selected output: %s\n", selectedOutput.c_str());
+        }
+        return true;
+    }
+
+    if (cmdChar == '+' || cmdChar == '=' || cmdChar == '-') {
+        if (selectedOutput.empty()) { std::printf("[mixer] No output selected (use 'o <n>')\n"); return true; }
+        float step = (cmdChar == '-') ? -5.0f : 5.0f;
+        matrix.setOutputMasterVolume(selectedOutput, matrix.outputMasterVolume(selectedOutput) + step);
+        std::printf("[mixer] %s master: %.0f%%\n", selectedOutput.c_str(), matrix.outputMasterVolume(selectedOutput));
+        return true;
+    }
+
+    if (cmdChar == 'm' || cmdChar == 'v') {
+        auto snap = matrix.snapshot();
+        std::stringstream ss(a.substr(1));
+        int idx = 0; ss >> idx;
+        if (idx < 1 || static_cast<size_t>(idx) > snap.groups.size()) {
+            std::printf("[mixer] Group index must be between 1 and %zu\n", snap.groups.size());
+            return true;
+        }
+        const auto& target = snap.groups[idx - 1];
+        if (cmdChar == 'm') {
+            bool mute = !target.muted;
+            matrix.setGroupMuted(target.id, mute);
+            std::printf("[mixer] [%d] %s\n", idx, mute ? "MUTED" : "unmuted");
+        } else {
+            int volInt = 0; ss >> volInt;
+            matrix.setGroupVolume(target.id, static_cast<float>(volInt));
+            std::printf("[mixer] [%d] volume %.0f%%\n", idx, matrix.snapshot().groups[idx - 1].volume);
+        }
+        return true;
+    }
+
+    std::printf("[mixer] Unknown command: %s (try ?)\n", a.c_str());
+    return true;
+}
+
+static int cmdMixer(const MixerOptions& opt)
+{
+    const std::string logPath = opt.logFile.value_or(defaultLogPathFor(opt.configPath));
+    anniaudio::log::init(logPath, opt.consoleLevel);
+    struct LogGuard { ~LogGuard() { anniaudio::log::shutdown(); } } logGuard;
+
+    ANNI_LOGI("mixer", "AnniAudio %s starting (pid %lu, config '%s')",
+              ANNI_VERSION_STR, GetCurrentProcessId(), opt.configPath.c_str());
+    if (!logPath.empty()) ANNI_LOGI("mixer", "logging to '%s'", logPath.c_str());
+
     nlohmann::json j;
     try {
-        std::ifstream f(configPath);
-        if (!f) { std::fprintf(stderr, "[mixer] Cannot open config '%s'\n", configPath.c_str()); return 1; }
+        std::ifstream f(std::filesystem::u8path(opt.configPath));
+        if (!f) { ANNI_LOGE("mixer", "cannot open config '%s'", opt.configPath.c_str()); return 1; }
         f >> j;
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "[mixer] Failed to parse config: %s\n", e.what());
+        ANNI_LOGE("mixer", "config '%s' is not valid JSON: %s", opt.configPath.c_str(), e.what());
         return 1;
     }
 
-    uint16_t controlPort = portOverride.value_or(static_cast<uint16_t>(j.value("controlPort", 8850)));
+    uint16_t controlPort = opt.port.value_or(static_cast<uint16_t>(j.value("controlPort", 8850)));
 
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) {
-        std::fprintf(stderr, "[mixer] CoInitializeEx failed 0x%08X\n", (unsigned)hr);
+        ANNI_LOGE("mixer", "CoInitializeEx failed 0x%08X", (unsigned)hr);
         return 1;
     }
 
-    std::string autosavePath = autosavePathFor(configPath);
-    AudioMixerMatrix matrix;
-    matrix.setAutosavePath(autosavePath);
+    g_shutdownEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    SetConsoleCtrlHandler(consoleCtrlHandler, TRUE);
 
-    if (!matrix.load(configPath)) {
-        std::fprintf(stderr, "[mixer] Failed to load config '%s'\n", configPath.c_str());
-        CoUninitialize();
-        return 1;
-    }
-    matrix.setControlPort(controlPort);
-
-    std::string bindAddress = "127.0.0.1";
-    std::string apiKey;
+    std::string autosavePath = autosavePathFor(opt.configPath);
+    int exitCode = 0;
     {
-        auto snap = matrix.snapshot();
-        if (!snap.bindAddress.empty()) bindAddress = snap.bindAddress;
-        apiKey = snap.apiKey;
-    }
-    if (apiKeyOverride) apiKey = *apiKeyOverride;
+        AudioMixerMatrix matrix;
 
-    std::unique_ptr<MixerControlServer> controlServer;
-    if (controlPort != 0) {
-        controlServer = std::make_unique<MixerControlServer>(matrix);
-        controlServer->setAutosavePath(autosavePath);
-        if (!controlServer->start(controlPort, bindAddress, apiKey)) {
-            std::fprintf(stderr, "[mixer] Warning: control API could not bind %s:%u; continuing without it\n",
-                         bindAddress.c_str(), controlPort);
-            controlServer.reset();
-        } else if (bindAddress != "127.0.0.1" && apiKey.empty()) {
-            std::fprintf(stderr, "[mixer] Warning: API is bound to %s with no API key. Set apiKey in the config or use --api-key.\n",
-                         bindAddress.c_str());
+        if (!matrix.load(opt.configPath)) {
+            ANNI_LOGE("mixer", "failed to load config '%s'", opt.configPath.c_str());
+            CoUninitialize();
+            return 1;
         }
-    }
+        // Set after load() so loading never triggers a write of the file it read.
+        matrix.setAutosavePath(autosavePath);
+        matrix.setControlPort(controlPort);
 
-    // Optional global hotkeys: config/hotkeys.json next to the mixer config.
-    std::unique_ptr<GlobalHotkeys> hotkeys;
-    {
-        std::filesystem::path p(configPath);
-        auto hotkeyPath = (p.parent_path().parent_path() / "hotkeys.json").string();
-        hotkeys = std::make_unique<GlobalHotkeys>();
-        if (hotkeys->load(hotkeyPath)) {
-            bool started = hotkeys->start([&matrix](const HotkeyConfig& cfg) {
-                auto snap = matrix.snapshot();
-                if (cfg.action == "toggle_group_mute" || cfg.action == "mute_group") {
-                    for (const auto& g : snap.groups) {
-                        if (g.name == cfg.group) { matrix.setGroupMuted(g.id, !g.muted); return; }
-                    }
-                } else if (cfg.action == "nudge_group_volume") {
-                    for (const auto& g : snap.groups) {
-                        if (g.name == cfg.group) {
-                            float v = std::clamp(g.volume + cfg.delta, 0.0f, 200.0f);
-                            matrix.setGroupVolume(g.id, v);
-                            return;
-                        }
-                    }
-                } else if (cfg.action == "toggle_output_mute" || cfg.action == "mute_output") {
-                    for (const auto& o : snap.outputs) {
-                        if (o.name == cfg.output) { matrix.setOutputMuted(o.name, !o.muted); return; }
-                    }
-                } else if (cfg.action == "nudge_output_volume") {
-                    for (const auto& o : snap.outputs) {
-                        if (o.name == cfg.output) {
-                            float v = std::clamp(o.master + cfg.delta, 0.0f, 200.0f);
-                            matrix.setOutputMasterVolume(o.name, v);
-                            return;
-                        }
-                    }
-                } else if (cfg.action == "nudge_input_azimuth") {
-                    for (const auto& in : snap.inputs) {
-                        if (in.name == cfg.input) {
-                            matrix.setInputDirection(in.id, in.azimuth + cfg.delta, in.elevation);
-                            return;
-                        }
-                    }
-                } else if (cfg.action == "set_input_direction") {
-                    for (const auto& in : snap.inputs) {
-                        if (in.name == cfg.input) {
-                            matrix.setInputDirection(in.id, static_cast<float>(cfg.delta), in.elevation);
-                            return;
-                        }
+        std::string bindAddress = "127.0.0.1";
+        std::string apiKey;
+        {
+            auto snap = matrix.snapshot();
+            if (!snap.bindAddress.empty()) bindAddress = snap.bindAddress;
+            apiKey = snap.apiKey;
+            for (const auto& in : snap.inputs) {
+                if (in.status == "error") ANNI_LOGW("mixer", "input '%s' unavailable: %s", in.name.c_str(), in.error.c_str());
+            }
+            ANNI_LOGI("mixer", "loaded %zu input(s), %zu group(s), %zu output(s)",
+                      snap.inputs.size(), snap.groups.size(), snap.outputs.size());
+        }
+        if (opt.apiKey) apiKey = *opt.apiKey;
+
+        std::unique_ptr<MixerControlServer> controlServer;
+        if (controlPort != 0) {
+            controlServer = std::make_unique<MixerControlServer>(matrix);
+            controlServer->setAutosavePath(autosavePath);
+            controlServer->setServerInfo(ANNI_VERSION_STR, logPath);
+            controlServer->setShutdownHandler([] { if (g_shutdownEvent) SetEvent(g_shutdownEvent); });
+            if (!controlServer->start(controlPort, bindAddress, apiKey)) {
+                ANNI_LOGE("mixer", "control API could not bind %s:%u; continuing without it",
+                          bindAddress.c_str(), controlPort);
+                controlServer.reset();
+            } else {
+                ANNI_LOGI("mixer", "control API listening on http://%s:%u", bindAddress.c_str(), controlPort);
+                if (bindAddress != "127.0.0.1" && apiKey.empty()) {
+                    ANNI_LOGW("mixer", "API is bound to %s with no API key; set apiKey in the config or use --api-key",
+                              bindAddress.c_str());
+                }
+            }
+        }
+
+        // Optional global hotkeys: config/hotkeys.json next to the mixer config.
+        std::unique_ptr<GlobalHotkeys> hotkeys;
+        {
+            std::filesystem::path p(opt.configPath);
+            auto hotkeyPath = (p.parent_path().parent_path() / "hotkeys.json").string();
+            hotkeys = std::make_unique<GlobalHotkeys>();
+            if (hotkeys->load(hotkeyPath) &&
+                hotkeys->start([&matrix](const HotkeyConfig& cfg) { runHotkeyAction(matrix, cfg); })) {
+                ANNI_LOGI("mixer", "global hotkeys loaded from %s", hotkeyPath.c_str());
+            } else {
+                hotkeys.reset();
+            }
+        }
+
+        // Interactive commands on stdin. When stdin closes (piped, detached,
+        // started by a tool) the mixer keeps running; it stops on Ctrl+C,
+        // console close, POST /api/shutdown or 'q'.
+        if (!opt.headless) {
+            std::printf("[mixer] Running. Commands: v <group> <vol>, m <group>, o <out>, +/=, -, ?, q\n");
+            printMixerHelp(matrix);
+            std::thread([&matrix] {
+                auto state = matrix.snapshot();
+                std::string selectedOutput = state.outputs.empty() ? "" : state.outputs[0].name;
+                std::string line;
+                while (std::getline(std::cin, line)) {
+                    if (!handleConsoleCommand(matrix, line, selectedOutput)) {
+                        SetEvent(g_shutdownEvent);
+                        return;
                     }
                 }
-            });
-            if (started) std::printf("[mixer] Global hotkeys loaded from %s\n", hotkeyPath.c_str());
+                ANNI_LOGI("mixer", "stdin closed; running headless until Ctrl+C or POST /api/shutdown");
+            }).detach();
         } else {
-            hotkeys.reset();
-        }
-    }
-
-    std::printf("[mixer] Running. Commands: v <group> <vol>, m <group>, o <out>, +/=, -, ?, q\n");
-    printMixerHelp(matrix);
-
-    auto state = matrix.snapshot();
-    std::string selectedOutput = state.outputs.empty() ? "" : state.outputs[0].name;
-    std::string line;
-    while (std::getline(std::cin, line)) {
-        size_t pos = line.find_first_not_of(" \t\r\n");
-        if (pos == std::string::npos) continue;
-        std::string a = line.substr(pos);
-        if (a.empty()) continue;
-
-        char cmdChar = static_cast<char>(std::tolower(static_cast<unsigned char>(a[0])));
-        if (cmdChar == 'q') break;
-
-        if (cmdChar == '?') {
-            printMixerHelp(matrix);
-            continue;
+            ANNI_LOGI("mixer", "running headless; stop with Ctrl+C or POST /api/shutdown");
         }
 
-        if (cmdChar == 'o') {
-            auto snap = matrix.snapshot();
-            std::stringstream ss(a.substr(1));
-            int idx = 0; ss >> idx;
-            if (idx < 1 || idx > static_cast<int>(snap.outputs.size())) {
-                std::fprintf(stderr, "[mixer] Output index must be between 1 and %zu\n", snap.outputs.size());
-            } else {
-                selectedOutput = snap.outputs[idx - 1].name;
-                std::printf("[mixer] Selected output: %s\n", selectedOutput.c_str());
-            }
-            continue;
-        }
+        WaitForSingleObject(g_shutdownEvent, INFINITE);
 
-        if (cmdChar == '+' || cmdChar == '=') {
-            if (selectedOutput.empty()) {
-                std::fprintf(stderr, "[mixer] No output selected (use 'o <n>')\n"); continue;
-            }
-            float v = matrix.outputMasterVolume(selectedOutput) + 5.0f;
-            if (v > 200.0f) v = 200.0f;
-            matrix.setOutputMasterVolume(selectedOutput, v);
-            std::printf("[mixer] %s master: %.0f%%\n", selectedOutput.c_str(), v);
-            continue;
-        }
-        if (cmdChar == '-') {
-            if (selectedOutput.empty()) {
-                std::fprintf(stderr, "[mixer] No output selected (use 'o <n>')\n"); continue;
-            }
-            float v = matrix.outputMasterVolume(selectedOutput) - 5.0f;
-            if (v < 0.0f) v = 0.0f;
-            matrix.setOutputMasterVolume(selectedOutput, v);
-            std::printf("[mixer] %s master: %.0f%%\n", selectedOutput.c_str(), v);
-            continue;
-        }
-
-        if (cmdChar == 'm' || cmdChar == 'v') {
-            auto snap = matrix.snapshot();
-            std::stringstream ss(a.substr(1));
-            int idx = 0; ss >> idx;
-            if (idx < 1 || (size_t)idx > snap.groups.size()) {
-                std::fprintf(stderr, "[mixer] Group index must be between 1 and %zu\n", snap.groups.size());
-                continue;
-            }
-            const auto& target = snap.groups[idx - 1];
-            GroupId gid = target.id;
-
-            if (cmdChar == 'm') {
-                bool mute = !target.muted;
-                matrix.setGroupMuted(gid, mute);
-                std::printf("[mixer] [%d] %s\n", idx, mute ? "MUTED" : "unmuted");
-            } else {
-                int volInt = 0; ss >> volInt;
-                float vol = static_cast<float>(volInt);
-                if (vol < 0.0f) vol = 0.0f;
-                if (vol > 200.0f) vol = 200.0f;
-                matrix.setGroupVolume(gid, vol);
-                std::printf("[mixer] [%d] volume %.0f%%\n", idx, vol);
-            }
-            continue;
-        }
-
-        std::fprintf(stderr, "[mixer] Unknown command: %s (try ?)\n", a.c_str());
-    }
-
-    std::printf("[mixer] Stopping...\n");
-    if (controlServer) controlServer->stop();
-    if (hotkeys) hotkeys->stop();
-    matrix.stop();
+        ANNI_LOGI("mixer", "stopping");
+        if (controlServer) controlServer->stop();
+        if (hotkeys) hotkeys->stop();
+        matrix.flushAutosave();
+        matrix.stop();
+    } // matrix destroyed here, releasing all devices
     CoUninitialize();
-    std::printf("[mixer] Stopped.\n");
-    return 0;
+    ANNI_LOGI("mixer", "stopped");
+    return exitCode;
+}
+
+static void printMixerUsage()
+{
+    std::fprintf(stderr,
+        "Usage: mixer <config.json> [options]\n"
+        "  --port, -p <n>        control API port (overrides controlPort in the config)\n"
+        "  --api-key <key>       require X-API-Key on every request\n"
+        "  --log-file <path>     log file (default <root>/logs/mixer.log; \"\" disables)\n"
+        "  --log-level <level>   console level: debug, info, warn, error (default info)\n"
+        "  --headless            ignore stdin; stop via Ctrl+C or POST /api/shutdown\n");
 }
 
 int main(int argc, char* argv[])
 {
+    // Console output is UTF-8 (device names contain characters like (R) and umlauts).
+    SetConsoleOutputCP(CP_UTF8);
+
     if (argc < 2) { printUsage(argv[0]); return 1; }
 
     std::string cmd = argv[1];
@@ -453,35 +523,50 @@ int main(int argc, char* argv[])
         return cmdList();
     }
     else if (cmd == "mixer") {
-        if (argc < 3) { std::fprintf(stderr, "Usage: mixer <config.json> [--port <n>]\n"); return 1; }
-        std::string configPath;
-        std::optional<uint16_t> portOverride;
-        std::optional<std::string> apiKeyOverride;
+        MixerOptions opt;
         for (int i = 2; i < argc; ++i) {
             std::string a = argv[i];
             std::string al;
             al.reserve(a.size());
             for (char ch : a) al.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+            auto needValue = [&](const char* what) -> const char* {
+                if (i + 1 >= argc) { std::fprintf(stderr, "Expected %s after %s\n", what, a.c_str()); return nullptr; }
+                return argv[++i];
+            };
             if (al == "--port" || al == "-p") {
-                if (i + 1 >= argc) { std::fprintf(stderr, "Expected port number after %s\n", a.c_str()); return 1; }
-                int p = std::atoi(argv[i + 1]);
+                const char* v = needValue("a port number");
+                if (!v) return 1;
+                int p = std::atoi(v);
                 if (p < 0 || p > 65535) { std::fprintf(stderr, "Port must be 0-65535\n"); return 1; }
-                portOverride = static_cast<uint16_t>(p);
-                ++i;
+                opt.port = static_cast<uint16_t>(p);
             } else if (al == "--api-key") {
-                if (i + 1 >= argc) { std::fprintf(stderr, "Expected API key after %s\n", a.c_str()); return 1; }
-                apiKeyOverride = argv[i + 1];
-                ++i;
-            } else if (al[0] == '-') {
+                const char* v = needValue("an API key");
+                if (!v) return 1;
+                opt.apiKey = v;
+            } else if (al == "--log-file") {
+                const char* v = needValue("a path");
+                if (!v) return 1;
+                opt.logFile = v;
+            } else if (al == "--log-level") {
+                const char* v = needValue("a level");
+                if (!v) return 1;
+                if (!anniaudio::log::parseLevel(v, opt.consoleLevel)) {
+                    std::fprintf(stderr, "Log level must be debug, info, warn or error\n");
+                    return 1;
+                }
+            } else if (al == "--headless") {
+                opt.headless = true;
+            } else if (!al.empty() && al[0] == '-') {
                 std::fprintf(stderr, "Unknown option: %s\n", a.c_str());
+                printMixerUsage();
                 return 1;
             } else {
-                if (!configPath.empty()) { std::fprintf(stderr, "Usage: mixer <config.json> [--port <n>]\n"); return 1; }
-                configPath = a;
+                if (!opt.configPath.empty()) { printMixerUsage(); return 1; }
+                opt.configPath = a;
             }
         }
-        if (configPath.empty()) { std::fprintf(stderr, "Usage: mixer <config.json> [--port <n>]\n"); return 1; }
-        return cmdMixer(configPath, portOverride, apiKeyOverride);
+        if (opt.configPath.empty()) { printMixerUsage(); return 1; }
+        return cmdMixer(opt);
     }
     else if (cmd == "midi") {
         std::string arg = (argc >= 3) ? argv[2] : "list";

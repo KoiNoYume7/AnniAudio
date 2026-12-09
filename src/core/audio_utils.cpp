@@ -1,4 +1,5 @@
 #include "audio_utils.hpp"
+#include "log.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -161,7 +162,7 @@ ComPtr<IMMDevice> findAnyDevice(IMMDeviceEnumerator* enumerator,
         }
     }
     if (captureDev && renderDev) {
-        std::fprintf(stderr, "[Engine] Warning: name '%s' matches both render and capture endpoints. Using capture.\n", hint.c_str());
+        ANNI_LOGW("devices", "name '%s' matches both render and capture endpoints. Using capture.", hint.c_str());
         *foundFlow = eCapture;
         return captureDev;
     }
@@ -267,19 +268,19 @@ ComPtr<IAudioClient> activateProcessLoopbackClient(uint32_t pid, DWORD timeoutMs
         handler.Get(),
         &asyncOp);
     if (FAILED(hr)) {
-        std::fprintf(stderr, "[audio_utils] ActivateAudioInterfaceAsync failed 0x%08X\n", (unsigned)hr);
+        ANNI_LOGW("devices", "ActivateAudioInterfaceAsync failed 0x%08X", (unsigned)hr);
         return nullptr;
     }
 
     DWORD wait = WaitForSingleObject(handler->eventHandle(), timeoutMs);
     if (wait != WAIT_OBJECT_0) {
-        std::fprintf(stderr, "[audio_utils] Timeout waiting for process loopback activation (pid %u)\n", pid);
+        ANNI_LOGW("devices", "Timeout waiting for process loopback activation (pid %u)", pid);
         return nullptr;
     }
 
     hr = handler->result();
     if (FAILED(hr) || !handler->client()) {
-        std::fprintf(stderr, "[audio_utils] Process loopback activation failed for pid %u: 0x%08X\n", pid, (unsigned)hr);
+        ANNI_LOGW("devices", "Process loopback activation failed for pid %u: 0x%08X", pid, (unsigned)hr);
         return nullptr;
     }
 
@@ -310,22 +311,37 @@ std::string resolveHrtfPath(const std::string& userPath)
         DWORD a = GetFileAttributesA(p.c_str());
         return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
     };
-    if (!userPath.empty() && exists(userPath)) return userPath;
-
-    const char* rel = "assets/hrtf/mit_kemar.sofa";
-    if (exists(rel)) return rel;
-
+    // Relative paths are tried against the working directory, the exe's
+    // directory and the repo root (<root>/build/bin/<Config>/route_cli.exe), so
+    // they work no matter where the mixer was started from (e.g. autostart).
+    std::vector<std::string> bases{ "" };
+    char rootEnv[MAX_PATH] = {0};
+    if (GetEnvironmentVariableA("ANNI_ROOT", rootEnv, MAX_PATH) > 0) bases.push_back(std::string(rootEnv) + "/");
     char exePath[MAX_PATH] = {0};
     if (GetModuleFileNameA(nullptr, exePath, MAX_PATH) > 0) {
         std::string dir(exePath);
         size_t slash = dir.find_last_of("\\/");
         if (slash != std::string::npos) dir.resize(slash);
-        for (const char* up : {"/assets/hrtf/mit_kemar.sofa",
-                               "/../../../assets/hrtf/mit_kemar.sofa"}) {
-            std::string cand = dir + up;
-            if (exists(cand)) return cand;
-        }
+        bases.push_back(dir + "/");
+        bases.push_back(dir + "/../../../");
     }
+    auto find = [&](const std::string& p) -> std::string {
+        if (p.empty()) return {};
+        if (exists(p)) return p;
+        bool absolute = p.size() > 1 && (p[1] == ':' || p[0] == '\\' || p[0] == '/');
+        if (absolute) return {};
+        for (size_t i = 1; i < bases.size(); ++i) {
+            if (exists(bases[i] + p)) return bases[i] + p;
+        }
+        return {};
+    };
+
+    if (!userPath.empty()) {
+        if (auto hit = find(userPath); !hit.empty()) return hit;
+        ANNI_LOGW("devices", "HRTF '%s' not found; using the bundled MIT KEMAR set", userPath.c_str());
+    }
+    const char* rel = "assets/hrtf/mit_kemar.sofa";
+    if (auto hit = find(rel); !hit.empty()) return hit;
     return rel;
 }
 

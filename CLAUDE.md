@@ -7,8 +7,8 @@ Operating manual for AnniAudio. Read this before changing anything.
 A system-wide audio suite for Windows 11. The part under active development is the
 **mixer**: a live routing matrix (inputs → groups/cables → outputs) with per-app
 routing, DSP (RNNoise + EQ + HRTF spatialization), per-output send gains, scenes,
-and a REST+SSE control API. Three clients drive that API: a Python curses TUI, a Loupedeck C# plugin, and
-any HTTP client. Version: see `VERSION` (0.2.0). Default branch of work: `dev`.
+and a REST+SSE control API. Clients drive that API: the Textual TUI (`tui/`, mixer + dev
+tools), the legacy curses TUI, a Loupedeck C# plugin, and any HTTP client. Version: see `VERSION` (0.2.0). Default branch of work: `dev`.
 
 ## Architecture (mixer)
 
@@ -49,8 +49,17 @@ Audio flows one way: **inputs → groups → outputs**.
   pipeline end-to-end; `test_new_pipeline` tests `InputProcessor → GroupBus →
   OutputMixer` in isolation. The legacy `AudioMixer`/`Strip` path and
   `test_mixer_live_edit` have been removed.
-- `scripts/mixer_tui.py`, `scripts/tui_utils.py`, `scripts/tui_ui.py` — curses TUI
-  split into entry/utility/ui modules.
+- `tui/anniaudio_tui/` — the Textual app (`anniaudio-tui.bat`): Mixer tab plus dev
+  tabs (Logs, Tests, Process, Events, API console). `client.py` is the async API
+  client every Python tool should use; `routing.py` holds per-app routing (no UI);
+  `sandbox.py` runs a throwaway mixer. See `docs/TUI.md`.
+- `src/core/log.cpp` — structured logger: ring buffer served at `/api/logs` and
+  `/api/logs/stream`, rotating file `logs/mixer.log`. Use `ANNI_LOGI/W/E/D(component, ...)`,
+  never `fprintf`.
+- `tests/api/`, `tests/tui/` — pytest suites (control API against a sandbox mixer;
+  client + Textual Pilot tests). `pytest.ini` at the repo root.
+- `scripts/mixer_tui.py`, `scripts/tui_utils.py`, `scripts/tui_ui.py` — legacy curses
+  TUI, kept until the Textual app replaces it in daily use.
 
 Data model note: DSP is a property of an **input** (`denoise`, `eqPreset`, `spatial`,
 `azimuth`, `elevation`), so the processed signal follows a mic through every route.
@@ -80,7 +89,8 @@ cmake --build build --target route_cli --config Release
 ```powershell
 .\dev_setup.bat              # one-time dev env bootstrap (pwsh, toolchain, python pkgs)
 .\start-mixer.bat            # mixer + control API on 8850 (loads config/mixers/main.json)
-.\mixer-tui.bat              # curses TUI client (separate terminal)
+.\anniaudio-tui.bat          # Textual TUI (mixer + dev tabs); `dev` opens on Logs, `check` runs all checks
+.\mixer-tui.bat              # legacy curses TUI client
 .\anniaudio-cli.exe state    # standalone CLI: state, groups, outputs, set-volume, mute, etc.
 .\stop-mixer.bat             # stop it (before rebuilding)
 .\install-autostart.bat      # hidden-at-logon launcher via Task Scheduler task (user session, not a service; no admin). `uninstall` arg removes it
@@ -88,7 +98,15 @@ cmake --build build --target route_cli --config Release
 
 The mixer is usually already running on 8850 with the user's real audio. You can
 inspect live state read-only with `curl -s http://127.0.0.1:8850/api/state` and
-`/api/applications`, `/api/endpoints`, `/api/scenes`. Prefer this over guessing.
+`/api/applications`, `/api/endpoints`, `/api/scenes`, `/api/health`, `/api/logs`.
+Prefer this over guessing. **Never mutate the live mixer or play audio to test
+something**: use a sandbox (`anniaudio_tui.sandbox.SandboxMixer`, or `route_cli mixer
+<cfg> --port <free> --headless`), add outputs muted at 0 %, and stop it with
+`POST /api/shutdown`. Per-app routing (`winappaudiorouter`) changes system-wide
+Windows settings, so it is never exercised against a sandbox.
+
+`route_cli mixer` options: `--port`, `--headless` (no stdin console; stop via
+`/api/shutdown` or Ctrl+C), `--log-file` (default `logs/mixer.log`), `--log-level`.
 
 ## Electron GUI (Phase 5)
 
@@ -113,7 +131,10 @@ npm start                # dev: launches Electron against 127.0.0.1:8850
 
 ## Checks before committing
 
-- TUI (Python): `python -m pyflakes scripts/mixer_tui.py scripts/tui_utils.py scripts/tui_ui.py && python -m py_compile scripts/mixer_tui.py scripts/tui_utils.py scripts/tui_ui.py`
+- Everything at once: `.\anniaudio-tui.bat check` (lint, build, DSP checks, API tests,
+  TUI tests; the API tests use a sandbox, never the live mixer). Or `python -m pytest`
+  from the repo root (set `ANNI_ROUTE_CLI` to test a different `route_cli.exe`).
+- Python lint alone: `python -m pyflakes tui tests scripts/mixer_tui.py scripts/tui_utils.py scripts/tui_ui.py`
 - C++: a clean *compile* (link may fail on the exe lock — that's fine).
 - Plugin: `dotnet build ... -c Release` (0 warnings/errors).
 
@@ -121,7 +142,11 @@ npm start                # dev: launches Electron against 127.0.0.1:8850
 
 - **Commit messages** end with the Co-Authored-By trailer. Work on `dev`, not `main`.
 - Line endings are CRLF on Windows; git warns on LF→CRLF — harmless, ignore.
-- TUI threading: the curses render loop only *reads* shared state under `state_lock`;
+- Textual TUI: never block the event loop. Network calls are `await`ed on
+  `MixerClient`; COM (`winappaudiorouter`) goes through `asyncio.to_thread`; long work
+  runs in `@work` workers. Rapid writes (faders) go through `LatestWins`; optimistic
+  values live in the Mixer tab's `Overlay` for 1.5 s.
+- Legacy curses TUI threading: the render loop only *reads* shared state under `state_lock`;
   never do blocking HTTP/COM on it. Slow actions go through `run_job()` (job worker);
   fire-and-forget mutations through `api_call()` (api worker). Optimistic values are
   held briefly so the UI doesn't rubber-band against the ~200ms SSE echo.

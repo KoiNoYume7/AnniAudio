@@ -76,14 +76,12 @@ void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels
 
     if (muted_.load()) return;
 
-    // Snapshot the source list. Each Source is kept alive by the shared_ptr for
-    // the duration of this mix, so the matrix can remove it from the active list
-    // without freeing it mid-mix.
-    std::vector<std::shared_ptr<Source>> local;
-    {
-        std::lock_guard<std::mutex> lk(sourceMutex_);
-        local = sources_;
-    }
+    // Hold the source lock for the whole mix. removeInput()/clearInputs() take
+    // the same lock, so once they return no mix can still be reading from the
+    // removed InputProcessor and the matrix may destroy it safely. Contention
+    // only happens during (rare) structural changes.
+    std::lock_guard<std::mutex> lk(sourceMutex_);
+    auto& local = sources_;
 
     const uint32_t srcCh = InputProcessor::kProcessingChannels;
     const size_t needSamples = static_cast<size_t>(frames) * srcCh;

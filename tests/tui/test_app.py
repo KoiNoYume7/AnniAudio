@@ -1,0 +1,251 @@
+"""Textual app driven with Pilot against the sandbox mixer.
+
+Outputs added here are muted at 0 % master: nothing is audible, and the live
+mixer on 8850 is never contacted.
+"""
+
+import asyncio
+
+import pytest
+
+from anniaudio_tui.app import AnniAudioApp
+from anniaudio_tui.client import MixerClient
+from anniaudio_tui.sandbox import free_port
+from anniaudio_tui.tabs.events import diff_states
+from anniaudio_tui.tabs.logs import LogFilter, parse_log_line
+from anniaudio_tui.tabs.mixer import Overlay, build_rows, level_to_pct
+from anniaudio_tui.models import Group, Input, MixerState
+
+SIZE = (160, 45)
+
+
+@pytest.fixture
+async def clean(sandbox):
+    async with MixerClient(port=sandbox.port) as m:
+        s = await m.state()
+        for g in s.groups:
+            await m.delete_group(g.id)
+        for i in s.inputs:
+            await m.delete_input(i.id)
+        for o in s.outputs:
+            await m.delete_output(o.name)
+        yield m
+
+
+@pytest.fixture
+async def muted_output(clean, render_device):
+    await clean.add_output(render_device)
+    await clean.set_master(render_device, volume=0, muted=True)
+    return render_device
+
+
+async def until(pilot, cond, timeout=5.0):
+    for _ in range(int(timeout / 0.05)):
+        if cond():
+            return True
+        await pilot.pause(0.05)
+    raise AssertionError("condition not met in time")
+
+
+# -- pure helpers ----------------------------------------------------------------
+
+def test_level_to_pct():
+    assert level_to_pct(0) == 0
+    assert level_to_pct(1.0) == 100
+    assert level_to_pct(0.001) == pytest.approx(0)       # -60 dB
+    assert 40 < level_to_pct(0.03) < 60                   # about -30 dB
+
+
+def test_overlay_expires():
+    st = MixerState(groups=(Group(id=1, name="G", volume=50),))
+    ov = Overlay(seconds=0.05)
+    ov.put("group", 1, "volume", 80)
+    assert ov.apply(st).group(1).volume == 80
+    import time
+    time.sleep(0.08)
+    assert ov.apply(st).group(1).volume == 50
+
+
+def test_build_rows_expanded():
+    st = MixerState(inputs=(Input(id=5, name="Mic"),),
+                    groups=(Group(id=1, name="A", input_ids=(5,)), Group(id=2, name="B")))
+    assert [r.key for r in build_rows(st, set(), {})] == ["g:1", "g:2"]
+    assert [r.key for r in build_rows(st, {1}, {})] == ["g:1", "i:1:5", "g:2"]
+
+
+def test_log_filter_and_parse():
+    e = parse_log_line("2026-12-09 10:11:12.345 warn  [input] 'Mic': device lost", 7)
+    assert e and e.level == "warn" and e.component == "input" and e.seq == 7
+    assert LogFilter("info").matches(e)
+    assert not LogFilter("error").matches(e)
+    assert LogFilter("debug", "input").matches(e)
+    assert not LogFilter("debug", "-input").matches(e)
+    assert LogFilter("debug", "", "LOST").matches(e)
+    assert not LogFilter("debug", "", "nope").matches(e)
+    assert parse_log_line("garbage", 1) is None
+
+
+def test_diff_states():
+    a = MixerState(groups=(Group(id=1, name="G", volume=50, peak=0.1),))
+    b = MixerState(groups=(Group(id=1, name="G", volume=50, peak=0.9),))
+    assert diff_states(a, b) == []                        # meters only
+    c = MixerState(groups=(Group(id=1, name="G", volume=70),), inputs=(Input(id=3, name="X"),))
+    lines = [line for _, line in diff_states(a, c)]
+    assert any("volume: 50 → 70" in line for line in lines)
+    assert any(line.startswith("+ input 'X'") for line in lines)
+
+
+# -- app ---------------------------------------------------------------------------
+
+async def test_offline_target_shows_hint():
+    app = AnniAudioApp(port=free_port())
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause(0.3)
+        assert not app.connected
+        from anniaudio_tui.tabs.mixer import MixerPane
+        assert app.query_one(MixerPane).has_class("offline")
+
+
+async def test_mixer_tab_live_state(sandbox, clean, muted_output):
+    gid = (await clean.add_group("Chat", volume=40, outputIds=[muted_output]))["id"]
+    app = AnniAudioApp(port=sandbox.port, label="sandbox")
+    async with app.run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: app.connected and app.mixer_state and app.mixer_state.group(gid))
+        from textual.widgets import DataTable
+        table = app.query_one("#mx-groups", DataTable)
+        await until(pilot, lambda: table.row_count == 1)
+        table.focus()
+        # +5 twice, coalesced writes, server follows
+        await pilot.press("plus", "plus")
+        await until(pilot, lambda: app.mixer_state.group(gid).volume == pytest.approx(50), 5)
+        await pilot.press("m")
+        await until(pilot, lambda: app.mixer_state.group(gid).muted, 5)
+        # exact volume via dialog
+        await pilot.press("v")
+        await pilot.pause(0.2)
+        inp = app.screen.query_one("#prompt-input")
+        inp.value = "123"
+        await pilot.press("enter")
+        await until(pilot, lambda: app.mixer_state.group(gid).volume == pytest.approx(123), 5)
+        # rename
+        await pilot.press("r")
+        await pilot.pause(0.2)
+        app.screen.query_one("#prompt-input").value = "Voice"
+        await pilot.press("enter")
+        await until(pilot, lambda: app.mixer_state.group(gid).name == "Voice", 5)
+        # disconnect from the output: c on the group with the output highlighted
+        await pilot.press("c")
+        await until(pilot, lambda: app.mixer_state.group(gid).output_ids == (), 5)
+        # create a new group through the dialog
+        await pilot.press("g")
+        await pilot.pause(0.2)
+        app.screen.query_one("#prompt-input").value = "Music"
+        await pilot.press("enter")
+        await until(pilot, lambda: app.mixer_state.group_named("Music") is not None, 5)
+        # delete it (confirm)
+        await until(pilot, lambda: table.row_count == 2)
+        table.move_cursor(row=1)
+        await pilot.press("d")
+        await pilot.pause(0.2)
+        await pilot.press("y")
+        await until(pilot, lambda: app.mixer_state.group_named("Music") is None, 5)
+
+
+async def test_output_master_and_cancelled_delete(sandbox, clean, muted_output):
+    app = AnniAudioApp(port=sandbox.port, label="sandbox")
+    async with app.run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: app.mixer_state and app.mixer_state.output(muted_output))
+        from textual.widgets import DataTable
+        out = app.query_one("#mx-outputs", DataTable)
+        await until(pilot, lambda: out.row_count == 1)
+        out.focus()
+        await pilot.press("plus")
+        await until(pilot, lambda: app.mixer_state.output(muted_output).master == pytest.approx(5), 5)
+        assert app.mixer_state.output(muted_output).muted        # stays muted
+        await pilot.press("d")
+        await pilot.pause(0.2)
+        await pilot.press("escape")                               # cancel
+        await pilot.pause(0.5)
+        assert app.mixer_state.output(muted_output) is not None
+
+
+async def test_input_dsp_toggles(sandbox, clean, muted_output, capture_device):
+    iid = (await clean.add_input("Mic", capture_device))["id"]
+    gid = (await clean.add_group("G", inputIds=[iid], outputIds=[muted_output]))["id"]
+    app = AnniAudioApp(port=sandbox.port, label="sandbox")
+    async with app.run_test(size=SIZE) as pilot:
+        from textual.widgets import DataTable
+        table = app.query_one("#mx-groups", DataTable)
+        await until(pilot, lambda: table.row_count == 1)
+        table.focus()
+        await pilot.press("enter")                     # expand
+        await until(pilot, lambda: table.row_count == 2)
+        await pilot.press("down")
+        await pilot.press("N")
+        await until(pilot, lambda: app.mixer_state.input(iid).denoise, 5)
+        await pilot.press("E")
+        await until(pilot, lambda: app.mixer_state.input(iid).eq_preset == "voice", 5)
+        await pilot.press("N")
+        await until(pilot, lambda: not app.mixer_state.input(iid).denoise, 5)
+        assert app.mixer_state.group(gid) is not None
+
+
+async def test_tabs_render(sandbox, clean):
+    app = AnniAudioApp(port=sandbox.port, label="sandbox", start_tab="logs")
+    async with app.run_test(size=SIZE) as pilot:
+        from anniaudio_tui.tabs.logs import LogsPane
+        logs = app.query_one(LogsPane)
+        await until(pilot, lambda: len(logs.entries) > 0, 8)
+        app.query_one("#mx-groups").focus()          # focus inside a tab used to pin it
+        await pilot.pause(0.1)
+        for key, tab in (("f2", "logs"), ("f3", "tests"), ("f4", "process"), ("f5", "events"),
+                         ("f6", "api"), ("f1", "mixer")):
+            await pilot.press(key)
+            await pilot.pause(0.3)
+            assert app.query_one("#tabs").active == tab, key
+
+
+async def test_logs_tab_streams_new_entries(sandbox, clean):
+    app = AnniAudioApp(port=sandbox.port, label="sandbox", start_tab="logs")
+    async with app.run_test(size=SIZE) as pilot:
+        from anniaudio_tui.tabs.logs import LogsPane
+        logs = app.query_one(LogsPane)
+        await until(pilot, lambda: len(logs.entries) > 0, 8)
+        try:
+            await clean.update_group(737373, volume=1)
+        except Exception:
+            pass
+        await until(pilot, lambda: any("737373" in e.message for e in logs.entries), 5)
+
+
+async def test_api_console(sandbox, clean):
+    app = AnniAudioApp(port=sandbox.port, label="sandbox", start_tab="api")
+    async with app.run_test(size=SIZE) as pilot:
+        from textual.widgets import RichLog
+        await pilot.pause(0.2)
+        app.query_one("#api-path").value = "/api/health"
+        await pilot.click("#api-send")
+        resp = app.query_one("#api-resp", RichLog)
+        await until(pilot, lambda: len(resp.lines) > 2, 5)
+
+
+async def test_switch_target_to_sandbox_and_back(sandbox):
+    from anniaudio_tui.app import Target
+    port = free_port()
+    app = AnniAudioApp(port=port)                       # nothing listens here
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause(0.2)
+        assert not app.connected
+        await app.switch_target(Target("sandbox", sandbox.port))
+        await until(pilot, lambda: app.connected, 5)
+        await app.switch_target(Target("live", port))
+        await until(pilot, lambda: not app.connected, 5)
+        await asyncio.sleep(0)
+
+
+async def test_sandbox_target_never_routes_apps(sandbox, clean):
+    app = AnniAudioApp(port=sandbox.port, label="sandbox")
+    async with app.run_test(size=SIZE) as pilot:
+        from anniaudio_tui.tabs.mixer import MixerPane
+        await until(pilot, lambda: app.connected)
+        assert not app.query_one(MixerPane).routing_enabled

@@ -1,0 +1,203 @@
+"""Typed views of the mixer API's JSON.
+
+Parsers are tolerant: missing fields fall back to defaults so the TUI still
+works against an older mixer build that lacks e.g. input status.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+
+
+@dataclass(frozen=True)
+class Input:
+    id: int
+    name: str
+    type: str = "device"
+    source: str = ""
+    denoise: bool = False
+    eq_preset: str = ""
+    spatial: bool = False
+    azimuth: float = 0.0
+    elevation: float = 0.0
+    hrtf_path: str = ""
+    peak: float = 0.0
+    rms: float = 0.0
+    status: str = "idle"      # active | idle | error | lost
+    error: str = ""
+
+    @classmethod
+    def from_json(cls, j: dict) -> "Input":
+        return cls(
+            id=int(j["id"]), name=j.get("name", ""), type=j.get("type", "device"),
+            source=j.get("source", ""), denoise=bool(j.get("denoise", False)),
+            eq_preset=j.get("eqPreset", ""), spatial=bool(j.get("spatial", False)),
+            azimuth=float(j.get("azimuth", 0.0)), elevation=float(j.get("elevation", 0.0)),
+            hrtf_path=j.get("hrtfPath", ""), peak=float(j.get("peak", 0.0)),
+            rms=float(j.get("rms", 0.0)), status=j.get("status", "idle"), error=j.get("error", ""),
+        )
+
+
+@dataclass(frozen=True)
+class Group:
+    id: int
+    name: str
+    color: str = "#3b82f6"
+    cable: str = ""
+    input_ids: tuple[int, ...] = ()
+    output_ids: tuple[str, ...] = ()
+    output_gains: dict[str, float] = field(default_factory=dict)
+    volume: float = 100.0
+    muted: bool = False
+    knob_index: int | None = None
+    peak: float = 0.0
+    rms: float = 0.0
+
+    def send_gain(self, output: str) -> float:
+        return self.output_gains.get(output, 100.0)
+
+    @classmethod
+    def from_json(cls, j: dict) -> "Group":
+        return cls(
+            id=int(j["id"]), name=j.get("name", ""), color=j.get("color", "#3b82f6"),
+            cable=j.get("cable", ""), input_ids=tuple(int(i) for i in j.get("inputIds", [])),
+            output_ids=tuple(j.get("outputIds", [])),
+            output_gains={k: float(v) for k, v in (j.get("outputGains") or {}).items()},
+            volume=float(j.get("volume", 100.0)), muted=bool(j.get("muted", False)),
+            knob_index=j.get("knobIndex"), peak=float(j.get("peak", 0.0)), rms=float(j.get("rms", 0.0)),
+        )
+
+
+@dataclass(frozen=True)
+class Output:
+    name: str
+    master: float = 100.0
+    muted: bool = False
+    group_ids: tuple[int, ...] = ()
+    peak: float = 0.0
+    rms: float = 0.0
+    status: str = "idle"      # active | idle | lost
+    error: str = ""
+
+    @classmethod
+    def from_json(cls, j: dict) -> "Output":
+        return cls(
+            name=j["name"], master=float(j.get("master", 100.0)), muted=bool(j.get("muted", False)),
+            group_ids=tuple(int(g) for g in j.get("groupIds", [])),
+            peak=float(j.get("masterPeak", 0.0)), rms=float(j.get("masterRms", 0.0)),
+            status=j.get("status", "idle"), error=j.get("error", ""),
+        )
+
+
+@dataclass(frozen=True)
+class MixerState:
+    running: bool = False
+    control_port: int = 0
+    inputs: tuple[Input, ...] = ()
+    groups: tuple[Group, ...] = ()
+    outputs: tuple[Output, ...] = ()
+
+    @classmethod
+    def from_json(cls, j: dict) -> "MixerState":
+        return cls(
+            running=bool(j.get("running", False)), control_port=int(j.get("controlPort", 0)),
+            inputs=tuple(Input.from_json(x) for x in j.get("inputs", [])),
+            groups=tuple(Group.from_json(x) for x in j.get("groups", [])),
+            outputs=tuple(Output.from_json(x) for x in j.get("outputs", [])),
+        )
+
+    def input(self, input_id: int) -> Input | None:
+        return next((i for i in self.inputs if i.id == input_id), None)
+
+    def group(self, group_id: int) -> Group | None:
+        return next((g for g in self.groups if g.id == group_id), None)
+
+    def group_named(self, name: str) -> Group | None:
+        return next((g for g in self.groups if g.name == name), None)
+
+    def output(self, name: str) -> Output | None:
+        return next((o for o in self.outputs if o.name == name), None)
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    id: str
+    name: str
+    is_render: bool
+    is_default: bool
+    is_anniaudio: bool = False
+
+    @classmethod
+    def from_json(cls, j: dict) -> "Endpoint":
+        return cls(id=j.get("id", ""), name=j["name"], is_render=bool(j.get("isRender")),
+                   is_default=bool(j.get("isDefault")), is_anniaudio=bool(j.get("isAnniAudio")))
+
+
+@dataclass(frozen=True)
+class Application:
+    pid: int
+    name: str
+    display_name: str = ""
+    window_title: str = ""
+    endpoint: str = ""
+    is_input: bool = False
+    is_active: bool = False
+    is_muted: bool = False
+    volume: float = 1.0
+    is_system: bool = False
+
+    @property
+    def label(self) -> str:
+        return self.window_title or self.display_name or self.name
+
+    @classmethod
+    def from_json(cls, j: dict) -> "Application":
+        return cls(
+            pid=int(j.get("processId", 0)), name=j.get("name", ""), display_name=j.get("displayName", ""),
+            window_title=j.get("windowTitle", ""), endpoint=j.get("endpoint", ""),
+            is_input=bool(j.get("isInput")), is_active=bool(j.get("isActive")),
+            is_muted=bool(j.get("isMuted")), volume=float(j.get("volume", 1.0)),
+            is_system=bool(j.get("isSystem")),
+        )
+
+
+LEVELS = ("debug", "info", "warn", "error")
+
+
+@dataclass(frozen=True)
+class LogEntry:
+    seq: int
+    time_ms: int
+    level: str
+    component: str
+    message: str
+
+    @property
+    def time(self) -> datetime:
+        return datetime.fromtimestamp(self.time_ms / 1000)
+
+    @property
+    def level_no(self) -> int:
+        return LEVELS.index(self.level) if self.level in LEVELS else 1
+
+    @classmethod
+    def from_json(cls, j: dict) -> "LogEntry":
+        return cls(seq=int(j["seq"]), time_ms=int(j.get("time", 0)), level=j.get("level", "info"),
+                   component=j.get("component", ""), message=j.get("message", ""))
+
+
+@dataclass(frozen=True)
+class Health:
+    version: str = ""
+    pid: int = 0
+    uptime_sec: int = 0
+    autosave_path: str = ""
+    log_file: str = ""
+    log_seq: int = 0
+
+    @classmethod
+    def from_json(cls, j: dict) -> "Health":
+        return cls(version=j.get("version", ""), pid=int(j.get("pid", 0)),
+                   uptime_sec=int(j.get("uptimeSec", 0)), autosave_path=j.get("autosavePath", ""),
+                   log_file=j.get("logFile", ""), log_seq=int(j.get("logSeq", 0)))

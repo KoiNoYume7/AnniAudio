@@ -1,0 +1,7 @@
+# AnniAudio TUI + test tooling (python -m pip install -r tui/requirements.txt)
+textual>=8.0
+httpx>=0.27
+pytest>=8
+pytest-asyncio>=0.24
+pyflakes>=3
+winappaudiorouter>=1.1  # per-app routing (optional; VAC cable routing needs it)

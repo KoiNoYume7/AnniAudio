@@ -72,6 +72,10 @@ struct InputSnapshot {
     std::string hrtfPath;
     float peak = 0.0f;
     float rms = 0.0f;
+    // "active" (capturing), "idle" (not routed to any open output),
+    // "error" (could not be opened; see error) or "lost" (device disappeared).
+    std::string status = "idle";
+    std::string error;
 };
 
 struct GroupSnapshot {
@@ -96,6 +100,10 @@ struct OutputSnapshot {
     std::vector<GroupId> groupIds;
     float masterPeak = 0.0f;
     float masterRms = 0.0f;
+    // "active" (rendering), "idle" (no group routed here, stream paused) or
+    // "lost" (device disappeared).
+    std::string status = "idle";
+    std::string error;
 };
 
 struct MixerStateSnapshot {
@@ -113,6 +121,12 @@ struct MixerStateSnapshot {
 // Inputs are captured and processed once by an InputProcessor, then mixed into
 // per-(group, output) GroupBus instances, and finally rendered by per-output
 // OutputMixers. The public API and persistence format are unchanged.
+// Level ranges, in percent. Setters clamp to these; the API rejects values
+// outside them.
+constexpr float kMaxGroupVolumePct = 200.0f;
+constexpr float kMaxSendGainPct   = 200.0f;
+constexpr float kMaxMasterPct      = 200.0f;
+
 class AudioMixerMatrix {
 public:
     using RouteId = uint64_t; // internal only; not exposed through the API
@@ -126,7 +140,8 @@ public:
     // -----------------------------------------------------------------------
     // Outputs
     // -----------------------------------------------------------------------
-    bool addOutput(const std::string& outputHint);
+    // On failure, *error (if given) receives the reason.
+    bool addOutput(const std::string& outputHint, std::string* error = nullptr);
     bool removeOutput(const std::string& outputName);
     std::vector<std::string> outputNames() const;
 
@@ -189,6 +204,9 @@ public:
     void setAutosavePath(const std::string& path);
     void setControlPort(uint16_t port);
     bool autosaveEnabled() const;
+    std::string autosavePath() const;
+    // Write any pending autosave now (autosave is otherwise debounced).
+    void flushAutosave();
 
 private:
     class Impl;
@@ -200,7 +218,8 @@ private:
 
     MixerStateSnapshot snapshotNoLock() const;
     bool saveSnapshot(const std::string& path, const MixerStateSnapshot& s) const;
-    void maybeAutosave() const;
+    void maybeAutosave() const;   // marks the config dirty; written by autosaveLoop()
+    void autosaveLoop();
     bool rebuildGroupRoutesLocked(GroupId id);
     bool addOutputLocked(const std::string& outputHint);
 };

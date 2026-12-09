@@ -25,6 +25,8 @@ public:
     ~GroupBus();
 
     void addInput(InputProcessor& input);
+    // Blocks until any mix() in progress has finished; afterwards the bus no
+    // longer touches `input`, so it may be destroyed.
     void removeInput(InputProcessor& input);
     void clearInputs();
 

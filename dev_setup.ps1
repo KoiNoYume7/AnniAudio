@@ -267,12 +267,19 @@ $script:Components = @(
 # Python interpreter (>=3.10) after it is present. Each entry maps the pip
 # package name to the module name used for the presence check:
 #   @{ Pip = 'windows-curses'; Import = 'curses' }
-# TUI needs: curses UI, HTTP client, per-app router (all require >=3.10).
+# TUI needs (all require >=3.10): the Textual app in tui/ (textual, httpx,
+# winappaudiorouter), its test suite (pytest, pytest-asyncio, pyflakes) and,
+# until it is retired, the legacy curses TUI (windows-curses, requests).
+# tui/requirements.txt lists the same set for plain pip installs.
 $script:PythonPackages = @(
-    @{ Pip = 'windows-curses';    Import = 'curses' },
-    @{ Pip = 'requests';          Import = 'requests' },
+    @{ Pip = 'textual';           Import = 'textual' },
+    @{ Pip = 'httpx';             Import = 'httpx' },
     @{ Pip = 'winappaudiorouter'; Import = 'winappaudiorouter' },
-    @{ Pip = 'pyflakes';          Import = 'pyflakes' }
+    @{ Pip = 'pytest';            Import = 'pytest' },
+    @{ Pip = 'pytest-asyncio';    Import = 'pytest_asyncio' },
+    @{ Pip = 'pyflakes';          Import = 'pyflakes' },
+    @{ Pip = 'windows-curses';    Import = 'curses' },
+    @{ Pip = 'requests';          Import = 'requests' }
 )
 
 # ------- Section: External command runner ------- #

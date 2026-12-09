@@ -65,18 +65,36 @@ struct Ctx {
         try { return nlohmann::json::parse(res->body); } catch (...) { return {}; }
     }
 
+    // Reason the last patch()/post() failed: the API's "error" message, or a
+    // transport error. Printed by fail().
+    std::string lastError;
+
+    bool check(const httplib::Result& res)
+    {
+        if (!res) { lastError = "mixer API not reachable"; return false; }
+        if (res->status >= 200 && res->status < 300) { lastError.clear(); return true; }
+        lastError = "HTTP " + std::to_string(res->status);
+        try {
+            auto j = nlohmann::json::parse(res->body);
+            if (j.contains("error") && j["error"].is_string()) lastError += ": " + j["error"].get<std::string>();
+        } catch (...) {}
+        return false;
+    }
+
     bool patch(const std::string& path, const nlohmann::json& body)
     {
-        auto j = body.dump();
-        auto res = client.Patch(path.c_str(), j, "application/json");
-        return res && (res->status == 200 || res->status == 204);
+        return check(client.Patch(path.c_str(), body.dump(), "application/json"));
     }
 
     bool post(const std::string& path, const nlohmann::json& body)
     {
-        auto j = body.dump();
-        auto res = client.Post(path.c_str(), j, "application/json");
-        return res && (res->status == 200 || res->status == 204);
+        return check(client.Post(path.c_str(), body.dump(), "application/json"));
+    }
+
+    int fail() const
+    {
+        std::fprintf(stderr, "failed: %s\n", lastError.empty() ? "unknown error" : lastError.c_str());
+        return 1;
     }
 
     std::optional<nlohmann::json> findGroup(const std::string& name)
@@ -245,7 +263,7 @@ int main(int argc, char* argv[])
         auto g = ctx.findGroup(positional[1]);
         if (!g) { std::fprintf(stderr, "group not found: %s\n", positional[1].c_str()); return 1; }
         int vol = toInt(positional[2]);
-        if (!ctx.patch("/api/groups/" + std::to_string(g->value("id", 0u)), {{"volume", vol}})) { std::fprintf(stderr, "failed\n"); return 1; }
+        if (!ctx.patch("/api/groups/" + std::to_string(g->value("id", 0u)), {{"volume", vol}})) { return ctx.fail(); }
         std::printf("group '%s' volume -> %d%%\n", positional[1].c_str(), vol);
         return 0;
     }
@@ -253,7 +271,7 @@ int main(int argc, char* argv[])
     if (cmd == "set-master") {
         if (positional.size() < 3) { std::fprintf(stderr, "usage: set-master <output> <0-200>\n"); return 1; }
         int vol = toInt(positional[2]);
-        if (!ctx.post("/api/outputs/master", {{"name", positional[1]}, {"volume", vol}})) { std::fprintf(stderr, "failed\n"); return 1; }
+        if (!ctx.post("/api/outputs/master", {{"name", positional[1]}, {"volume", vol}})) { return ctx.fail(); }
         std::printf("output '%s' master -> %d%%\n", positional[1].c_str(), vol);
         return 0;
     }
@@ -266,7 +284,7 @@ int main(int argc, char* argv[])
         if (positional.size() < 3) muted = !g->value("muted", false);
         else if (positional[2] == "toggle") muted = !g->value("muted", false);
         else muted = parseBool(positional[2]);
-        if (!ctx.patch("/api/groups/" + std::to_string(g->value("id", 0u)), {{"muted", muted}})) { std::fprintf(stderr, "failed\n"); return 1; }
+        if (!ctx.patch("/api/groups/" + std::to_string(g->value("id", 0u)), {{"muted", muted}})) { return ctx.fail(); }
         std::printf("group '%s' muted -> %s\n", positional[1].c_str(), muted ? "yes" : "no");
         return 0;
     }
@@ -284,7 +302,7 @@ int main(int argc, char* argv[])
         if (positional.size() < 3) muted = !current;
         else if (positional[2] == "toggle") muted = !current;
         else muted = parseBool(positional[2]);
-        if (!ctx.post("/api/outputs/master", {{"name", positional[1]}, {"muted", muted}})) { std::fprintf(stderr, "failed\n"); return 1; }
+        if (!ctx.post("/api/outputs/master", {{"name", positional[1]}, {"muted", muted}})) { return ctx.fail(); }
         std::printf("output '%s' muted -> %s\n", positional[1].c_str(), muted ? "yes" : "no");
         return 0;
     }
@@ -296,7 +314,7 @@ int main(int argc, char* argv[])
         double az = std::atof(positional[2].c_str());
         double el = positional.size() > 3 ? std::atof(positional[3].c_str()) : in->value("elevation", 0.0);
         if (!ctx.post("/api/inputs/" + std::to_string(in->value("id", 0u)) + "/direction",
-                      {{"azimuth", az}, {"elevation", el}})) { std::fprintf(stderr, "failed\n"); return 1; }
+                      {{"azimuth", az}, {"elevation", el}})) { return ctx.fail(); }
         std::printf("input '%s' direction -> az=%.1f el=%.1f\n", positional[1].c_str(), az, el);
         return 0;
     }
@@ -306,35 +324,35 @@ int main(int argc, char* argv[])
         auto in = ctx.findInput(positional[1]);
         if (!in) { std::fprintf(stderr, "input not found: %s\n", positional[1].c_str()); return 1; }
         if (!ctx.patch("/api/inputs/" + std::to_string(in->value("id", 0u)),
-                       {{"hrtfPath", positional[2]}})) { std::fprintf(stderr, "failed\n"); return 1; }
+                       {{"hrtfPath", positional[2]}})) { return ctx.fail(); }
         std::printf("input '%s' hrtfPath -> %s\n", positional[1].c_str(), positional[2].c_str());
         return 0;
     }
 
     if (cmd == "apply-scene") {
         if (positional.size() < 2) { std::fprintf(stderr, "usage: apply-scene <name>\n"); return 1; }
-        if (!ctx.post("/api/scenes/apply", {{"name", positional[1]}})) { std::fprintf(stderr, "failed\n"); return 1; }
+        if (!ctx.post("/api/scenes/apply", {{"name", positional[1]}})) { return ctx.fail(); }
         std::printf("scene '%s' applied\n", positional[1].c_str());
         return 0;
     }
 
     if (cmd == "save-scene") {
         if (positional.size() < 2) { std::fprintf(stderr, "usage: save-scene <name>\n"); return 1; }
-        if (!ctx.post("/api/scenes/save", {{"name", positional[1]}})) { std::fprintf(stderr, "failed\n"); return 1; }
+        if (!ctx.post("/api/scenes/save", {{"name", positional[1]}})) { return ctx.fail(); }
         std::printf("scene '%s' saved\n", positional[1].c_str());
         return 0;
     }
 
     if (cmd == "save-preset") {
         if (positional.size() < 2) { std::fprintf(stderr, "usage: save-preset <path>\n"); return 1; }
-        if (!ctx.post("/api/presets/save", {{"path", positional[1]}})) { std::fprintf(stderr, "failed\n"); return 1; }
+        if (!ctx.post("/api/presets/save", {{"path", positional[1]}})) { return ctx.fail(); }
         std::printf("preset saved to '%s'\n", positional[1].c_str());
         return 0;
     }
 
     if (cmd == "load-preset") {
         if (positional.size() < 2) { std::fprintf(stderr, "usage: load-preset <path>\n"); return 1; }
-        if (!ctx.post("/api/presets/load", {{"path", positional[1]}})) { std::fprintf(stderr, "failed\n"); return 1; }
+        if (!ctx.post("/api/presets/load", {{"path", positional[1]}})) { return ctx.fail(); }
         std::printf("preset loaded from '%s'\n", positional[1].c_str());
         return 0;
     }
