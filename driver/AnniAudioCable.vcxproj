@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
+AnniAudio Cable - virtual audio cable driver for AnniAudio
+Copyright (C) 2026 KoiNoYume7
+Portions Copyright (c) 2015 Microsoft (Windows-driver-samples, audio/sysvad)
+
+Licensed under the Microsoft Public License (MS-PL); see driver/LICENSE.
+
+SPDX-License-Identifier: MS-PL
+-->
+
+<!--
   AnniAudioCable.vcxproj
   Kernel-mode WDM driver built with the standard v143 (VS2022) toolset.
   No WDK VS extension required — all paths and flags are explicit.

@@ -1,3 +1,9 @@
+<!--
+AnniAudio - system-wide audio mixer for Windows 11
+Copyright (C) 2026 KoiNoYume7
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 # Multi-Cable Architecture
 
 ## Overview
@@ -73,7 +79,7 @@ The legacy `AudioEngine` single source→output engine and the `route_cli proces
 
 `config/cables.json.example` also contains a `settings` object with sample rate,
 bit depth, channels, and `allow_96k`. These fields are reserved but not currently
-parsed by `scripts/generate-inf.ps1`.
+parsed by `driver/tools/generate-inf.ps1`.
 
 ## Limitations
 

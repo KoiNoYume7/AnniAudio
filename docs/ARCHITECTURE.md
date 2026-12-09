@@ -1,3 +1,9 @@
+<!--
+AnniAudio - system-wide audio mixer for Windows 11
+Copyright (C) 2026 KoiNoYume7
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 # AnniAudio — Architecture
 
 This document describes the parts of AnniAudio that exist and run today. For the
@@ -23,14 +29,14 @@ long-term design that is not yet implemented, see `docs/DESIGN-FUTURE.md`.
 
 | Directory | What it is | Status |
 |---|---|---|
-| `src/core/` | `audio_core` static library: `AudioMixerMatrix`, `InputProcessor`, `GroupBus`, `OutputMixer`, `MixerControlServer`, `audio_utils`, `global_hotkeys`, `midi_input` | Active |
-| `src/dsp/` | `audio_dsp` static library: `EqChain`, `NoiseSuppressor`, `Spatializer` | Active |
-
-| `cli/` | `anniaudio.ps1` PowerShell control panel for driver install/signing/config (`tui` launches `mixer-tui.bat`). Not the Phase 4 API-wrapping CLI | Active |
-| `AnniAudioMixerPlugin/` | Loupedeck / Logi Actions C# plugin that talks to the control API | Active |
-| `scripts/` | TUI (`mixer_tui.py`), build/driver helpers, PowerShell mode toggles | Active |
-| `driver/` | WDM PortCls virtual audio driver source and `.inf` template | Built but unsigned |
-| `tests/` | Phase-0 POCs (`poc_*`) and verification tools (`test_input_processor`, `test_new_pipeline`, `test_mixer_matrix`) | Not built by default; see `docs/CONTRIBUTING.md` |
+| `engine/core/` | `audio_core` static library: `AudioMixerMatrix`, `InputProcessor`, `GroupBus`, `OutputMixer`, `MixerControlServer`, `audio_utils`, `global_hotkeys`, `midi_input` | Active |
+| `engine/dsp/` | `audio_dsp` static library: `EqChain`, `NoiseSuppressor`, `Spatializer` | Active |
+| `engine/cli/` | `anniaudio-cli`, the standalone command-line client of the control API | Active |
+| `src/anniaudio/` | Python package: Textual TUI (mixer + developer tabs), async API client, sandbox mixer, checks | Active |
+| `tests/` | pytest suites: control API against a sandbox mixer, TUI, project invariants | Active |
+| `integrations/loupedeck/` | Loupedeck / Logi Actions C# plugin that talks to the control API | Active |
+| `driver/` | WDM PortCls virtual audio driver source and `.inf` template (MS-PL); `driver/tools/` holds the build/sign/install scripts and the `anniaudio.ps1` control panel | Built but unsigned |
+| `engine/tests/` | Phase-0 POCs (`poc_*`) and verification tools (`test_input_processor`, `test_new_pipeline`, `test_mixer_matrix`) | Not built by default; see `docs/CONTRIBUTING.md` |
 | `config/` | Mixer configs, scenes, app-rules, presets, cables | Runtime state |
 
 ---
@@ -43,7 +49,7 @@ long-term design that is not yet implemented, see `docs/DESIGN-FUTURE.md`.
 
 **Starting point:** Microsoft's `sysvad` sample driver — a fully functional virtual audio device available at https://github.com/microsoft/Windows-driver-samples/tree/main/audio/sysvad. We build on top of it rather than from scratch. License is MIT.
 
-**What we expose:** N configurable virtual audio devices, each with a render and a capture endpoint. The number and names are controlled by `config/cables.json` and emitted into `AnniAudioCable.inf` by `scripts/generate-inf.ps1`.
+**What we expose:** N configurable virtual audio devices, each with a render and a capture endpoint. The number and names are controlled by `config/cables.json` and emitted into `AnniAudioCable.inf` by `driver/tools/generate-inf.ps1`.
 
 **Current status:** The driver builds and can be installed in test-signing mode. It is not Microsoft-signed, so the daily mixer path does not use it.
 
@@ -63,9 +69,9 @@ long-term design that is not yet implemented, see `docs/DESIGN-FUTURE.md`.
 **Key concepts:**
 - Capture side: a physical microphone, a render endpoint via `AUDCLNT_STREAMFLAGS_LOOPBACK`, or a specific process via `ActivateAudioInterfaceAsync` with `PROCESS_LOOPBACK_MODE`.
 - Render side: after processing, we push audio to the selected render endpoint via a WASAPI render client.
-- Each input is captured and processed by one `InputProcessor` instance (`src/core/InputProcessor.cpp`).
-- Each (group, output) pair is mixed by one `GroupBus` instance (`src/core/GroupBus.cpp`).
-- Each output is rendered by one `OutputMixer` instance (`src/core/OutputMixer.cpp`).
+- Each input is captured and processed by one `InputProcessor` instance (`engine/core/InputProcessor.cpp`).
+- Each (group, output) pair is mixed by one `GroupBus` instance (`engine/core/GroupBus.cpp`).
+- Each output is rendered by one `OutputMixer` instance (`engine/core/OutputMixer.cpp`).
 
 **Format handling:** WASAPI devices expose a mix format (typically 48 kHz / 32-bit float). `InputProcessor` opens capture clients in the device's preferred format and resamples to a fixed 48 kHz processing rate. `OutputMixer` renders at 48 kHz float and uses `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM` so WASAPI converts to the endpoint's native format. No external resampler library is used.
 
@@ -73,7 +79,7 @@ long-term design that is not yet implemented, see `docs/DESIGN-FUTURE.md`.
 
 ## Layer 2 — Routing Matrix
 
-**Implementation:** `AudioMixerMatrix` (`src/core/AudioMixerMatrix.cpp`) orchestrates `InputProcessor`, `GroupBus`, and `OutputMixer` instances.
+**Implementation:** `AudioMixerMatrix` (`engine/core/AudioMixerMatrix.cpp`) orchestrates `InputProcessor`, `GroupBus`, and `OutputMixer` instances.
 
 Audio flows one way: **inputs → groups → outputs**.
 
@@ -129,7 +135,7 @@ OutputMixer render loop (per output):
 
 ### DSP Node: Parametric EQ
 
-Implemented as a series of biquad IIR filters in series (`src/dsp/eq.cpp`).
+Implemented as a series of biquad IIR filters in series (`engine/dsp/eq.cpp`).
 
 Filter types: peaking EQ, low shelf, high shelf, low-pass, high-pass, notch, allpass.
 
@@ -151,7 +157,7 @@ RNNoise is the only noise-cancellation backend in the current code. It is skippe
 
 ### DSP Node: Spatial Audio (HRTF)
 
-`src/dsp/spatializer.cpp` performs FFT-based overlap-add convolution, once per ear per channel.
+`engine/dsp/spatializer.cpp` performs FFT-based overlap-add convolution, once per ear per channel.
 
 **HRTF dataset bundled:**
 - MIT KEMAR — default, no restrictions: http://sound.media.mit.edu/resources/KEMAR.html
@@ -159,7 +165,7 @@ RNNoise is the only noise-cancellation backend in the current code. It is skippe
 SOFA files can be loaded via `libmysofa`.
 
 **Libraries:**
-- `libmysofa` — reads SOFA format HRTF files, MIT license: https://github.com/hoene/libmysofa
+- `libmysofa` — reads SOFA format HRTF files, BSD-3-Clause license: https://github.com/hoene/libmysofa
 - `KissFFT` — FFT implementation, BSD license: https://github.com/mborgerding/kissfft
 
 ---
@@ -182,7 +188,7 @@ The server runs a thread pool for HTTP handlers and a dedicated broadcast thread
 - `config/app-rules.json` — semi-automatic app assignment rules for the TUI.
 - `config/presets/*.json` — biquad EQ band lists.
 - `config/hotkeys.json` — optional global hotkey bindings loaded by `route_cli mixer`.
-- `config/cables.json` — virtual cable list used by `scripts/generate-inf.ps1`.
+- `config/cables.json` — virtual cable list used by `driver/tools/generate-inf.ps1`.
 
 **Technology:** nlohmann/json — header-only, MIT licensed: https://github.com/nlohmann/json
 

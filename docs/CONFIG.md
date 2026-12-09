@@ -1,3 +1,9 @@
+<!--
+AnniAudio - system-wide audio mixer for Windows 11
+Copyright (C) 2026 KoiNoYume7
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 # AnniAudio — Configuration Files
 
 All user-facing configuration lives under `config/`. Files that contain personal
@@ -196,7 +202,7 @@ Defines the virtual cables the driver creates. Copy from `config/cables.json.exa
 }
 ```
 
-`scripts/generate-inf.ps1` parses only `id`, `name`, `enabled`, `hw_id`, and
+`driver/tools/generate-inf.ps1` parses only `id`, `name`, `enabled`, `hw_id`, and
 `endpoint_name` (defaulting `endpoint_name` to `name`). The `settings` object is
 present in the example but is not currently used by the generator.
 
@@ -244,7 +250,7 @@ Modifiers: `ctrl`, `alt`, `shift`, `win`. Combine with `+`.
 
 ---
 
-## TUI sidecar (`scripts/.routed_apps_<port>.json`)
+## TUI sidecar (`%LOCALAPPDATA%\AnniAudio\state\routed-apps-<port>.json`)
 
 Generated at runtime by the TUI to remember which applications have been routed to
 which cables. Gitignored.

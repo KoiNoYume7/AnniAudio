@@ -1,0 +1,294 @@
+# AnniAudio - system-wide audio mixer for Windows 11
+# Copyright (C) 2026 KoiNoYume7
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Project checks: what the Tests tab and `python -m anniaudio check` run.
+
+Each Suite expands to one or more Steps (a command line). After the steps run,
+the suite turns their exit codes and output into a SuiteResult with
+per-test failures where the tool provides them (pytest via JUnit XML).
+Nothing here touches the live mixer: API tests run against a sandbox.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .paths import build_dir, repo_root
+
+PASSED, FAILED, WARNING, SKIPPED, RUNNING, PENDING, CANCELLED = (
+    "passed", "failed", "warning", "skipped", "running", "pending", "cancelled")
+
+
+@dataclass
+class Step:
+    name: str
+    argv: list[str]
+    cwd: Path
+    env: dict[str, str] = field(default_factory=dict)
+    artifact: Path | None = None       # e.g. a JUnit XML file the step writes
+
+
+@dataclass
+class StepOutcome:
+    step: Step
+    returncode: int
+    output: str
+
+
+@dataclass
+class Failure:
+    name: str
+    detail: str
+
+
+@dataclass
+class SuiteResult:
+    status: str
+    summary: str
+    failures: list[Failure] = field(default_factory=list)
+    counts: dict[str, int] = field(default_factory=dict)
+
+
+class Suite:
+    id = ""
+    name = ""
+    description = ""
+
+    def steps(self) -> list[Step] | str:
+        """The commands to run, or a string explaining why the suite is skipped."""
+        raise NotImplementedError
+
+    def evaluate(self, outcomes: list[StepOutcome]) -> SuiteResult:
+        failed = [o for o in outcomes if o.returncode != 0]
+        if not failed:
+            return SuiteResult(PASSED, f"{len(outcomes)} step(s) ok")
+        return SuiteResult(FAILED, f"{len(failed)} of {len(outcomes)} step(s) failed",
+                           [Failure(o.step.name, _tail(o.output)) for o in failed])
+
+
+def _tail(text: str, lines: int = 40) -> str:
+    return "\n".join(text.rstrip().splitlines()[-lines:])
+
+
+def _release_exe(name: str) -> Path:
+    return build_dir() / "bin" / "Release" / f"{name}.exe"
+
+
+class PythonLint(Suite):
+    id = "lint"
+    name = "Python lint"
+    description = "pyflakes over src/ and tests/, licence headers on every file"
+
+    def steps(self):
+        root = repo_root()
+        return [
+            Step("pyflakes", [sys.executable, "-m", "pyflakes", "src", "tests", "tools"], root),
+            Step("licence headers", [sys.executable, str(root / "tools" / "license_headers.py"), "--check"], root),
+        ]
+
+    def evaluate(self, outcomes):
+        o = outcomes[0]
+        if "No module named pyflakes" in o.output:
+            return SuiteResult(SKIPPED, "pyflakes not installed (pip install pyflakes)")
+        issues = [ln for ln in o.output.splitlines() if re.match(r"^\S+:\d+:", ln)]
+        if o.returncode == 0 and not issues:
+            return SuiteResult(PASSED, "no issues")
+        return SuiteResult(FAILED, f"{len(issues)} issue(s)",
+                           [Failure(ln.split(":", 2)[0] + ":" + ln.split(":", 2)[1], ln) for ln in issues]
+                           or [Failure("pyflakes", _tail(o.output))])
+
+
+class BuildMixer(Suite):
+    id = "build"
+    name = "Build mixer"
+    description = "cmake --build (route_cli + anniaudio-cli, Release)"
+
+    def steps(self):
+        b = build_dir()
+        if not (b / "CMakeCache.txt").exists():
+            return f"no CMake build in {b} (run: cmake -B build -G \"Visual Studio 17 2022\" -A x64)"
+        return [Step("cmake --build", ["cmake", "--build", str(b), "--config", "Release",
+                                       "--target", "route_cli", "--target", "anniaudio-cli", "--parallel"],
+                     repo_root())]
+
+    def evaluate(self, outcomes):
+        o = outcomes[0]
+        errors = sorted({re.sub(r"\s*\[[^\]]*\]$", "", ln.strip())
+                         for ln in o.output.splitlines() if re.search(r": (fatal )?error [A-Z]+\d+", ln)})
+        compile_errors = [e for e in errors if "LNK1104" not in e]
+        warnings = {ln.strip() for ln in o.output.splitlines()
+                    if re.search(r": warning C\d+", ln) and "third_party" not in ln}
+        if o.returncode == 0:
+            return SuiteResult(WARNING if warnings else PASSED,
+                               f"built ({len(warnings)} warning(s))" if warnings else "built cleanly",
+                               [Failure("warning", w) for w in sorted(warnings)])
+        if errors and not compile_errors:
+            return SuiteResult(WARNING, "compiled; link skipped because route_cli.exe is in use (mixer running)")
+        return SuiteResult(FAILED, f"{len(compile_errors)} error(s)",
+                           [Failure(e.split("(")[0].split("\\")[-1] or "error", e) for e in compile_errors]
+                           or [Failure("cmake", _tail(o.output))])
+
+
+class DspChecks(Suite):
+    id = "dsp"
+    name = "DSP checks"
+    description = "EQ, RNNoise and HRTF verification programs (offline, no audio devices)"
+
+    def steps(self):
+        exes = {n: _release_exe(n) for n in ("poc_eq", "poc_rnnoise", "poc_hrtf")}
+        missing = [n for n, p in exes.items() if not p.exists()]
+        if missing:
+            return (f"not built: {', '.join(missing)} "
+                    "(configure with -DBUILD_TESTS=ON, then build those targets)")
+        root = repo_root()
+        tmp = Path(tempfile.gettempdir()) / "anniaudio-hrtf-check.wav"
+        return [Step("poc_eq", [str(exes["poc_eq"])], root),
+                Step("poc_rnnoise", [str(exes["poc_rnnoise"])], root),
+                Step("poc_hrtf", [str(exes["poc_hrtf"]), str(root / "assets" / "hrtf" / "mit_kemar.sofa"), str(tmp)],
+                     root)]
+
+    def evaluate(self, outcomes):
+        result = super().evaluate(outcomes)
+        if result.status == FAILED:
+            for f, o in zip(result.failures, [o for o in outcomes if o.returncode != 0]):
+                fails = [ln for ln in o.output.splitlines() if "FAIL" in ln]
+                if fails:
+                    f.detail = "\n".join(fails)
+        return result
+
+
+class PytestSuite(Suite):
+    paths: tuple[str, ...] = ()
+
+    def steps(self):
+        root = repo_root()
+        xml = Path(tempfile.gettempdir()) / f"anniaudio-{self.id}-junit.xml"
+        xml.unlink(missing_ok=True)
+        env = {"PYTHONIOENCODING": "utf-8"}
+        return [Step("pytest", [sys.executable, "-m", "pytest", *self.paths, "-q", "--color=no",
+                                "-p", "no:cacheprovider", f"--junitxml={xml}"], root, env, xml)]
+
+    def evaluate(self, outcomes):
+        o = outcomes[0]
+        if "No module named pytest" in o.output:
+            return SuiteResult(SKIPPED, "pytest not installed (pip install -e .[dev])")
+        xml = o.step.artifact
+        if not xml or not xml.exists():
+            return SuiteResult(FAILED, "pytest produced no report", [Failure("pytest", _tail(o.output))])
+        return parse_junit(xml, o)
+
+
+def parse_junit(xml: Path, outcome: StepOutcome) -> SuiteResult:
+    counts = {"passed": 0, "failed": 0, "skipped": 0}
+    failures: list[Failure] = []
+    root = ET.parse(xml).getroot()
+    for case in root.iter("testcase"):
+        name = f"{case.get('classname', '').split('.')[-1]}::{case.get('name')}"
+        bad = case.find("failure") if case.find("failure") is not None else case.find("error")
+        if bad is not None:
+            counts["failed"] += 1
+            failures.append(Failure(name, (bad.get("message") or "") + "\n\n" + (bad.text or "")))
+        elif case.find("skipped") is not None:
+            counts["skipped"] += 1
+        else:
+            counts["passed"] += 1
+    summary = f"{counts['passed']} passed"
+    if counts["failed"]:
+        summary += f", {counts['failed']} failed"
+    if counts["skipped"]:
+        summary += f", {counts['skipped']} skipped"
+    if counts["failed"] or (outcome.returncode not in (0, 5) and not failures):
+        if not failures:
+            failures.append(Failure("pytest", _tail(outcome.output)))
+        return SuiteResult(FAILED, summary, failures, counts)
+    return SuiteResult(PASSED if counts["passed"] else SKIPPED, summary, failures, counts)
+
+
+class ApiTests(PytestSuite):
+    id = "api"
+    name = "API tests"
+    description = "control API against a sandbox mixer (muted, separate port; live mixer untouched)"
+    paths = ("tests/api",)
+
+    def steps(self):
+        from .paths import route_cli_path
+        exe = route_cli_path()
+        if not exe.exists():
+            return f"mixer not built ({exe})"
+        steps = super().steps()
+        steps[0].env["ANNI_ROUTE_CLI"] = str(exe)
+        return steps
+
+
+class TuiTests(PytestSuite):
+    id = "tui"
+    name = "TUI tests"
+    description = "Python client and Textual app tests"
+    paths = ("tests/tui",)
+
+
+SUITES: list[Suite] = [PythonLint(), BuildMixer(), DspChecks(), ApiTests(), TuiTests()]
+
+
+def suite(suite_id: str) -> Suite:
+    return next(s for s in SUITES if s.id == suite_id)
+
+
+def step_env(step: Step) -> dict[str, str]:
+    return os.environ | step.env
+
+
+# -- command-line runner (`python -m anniaudio check`) --------------------
+
+def run_cli(ids: list[str] | None = None, verbose: bool = False) -> int:
+    import subprocess
+    import time
+
+    selected = [s for s in SUITES if not ids or s.id in ids]
+    worst = 0
+    icons = {PASSED: "ok  ", FAILED: "FAIL", WARNING: "warn", SKIPPED: "skip"}
+    for s in selected:
+        t0 = time.monotonic()
+        steps = s.steps()
+        if isinstance(steps, str):
+            result = SuiteResult(SKIPPED, steps)
+        else:
+            outcomes = []
+            for st in steps:
+                p = subprocess.run(st.argv, cwd=st.cwd, env=step_env(st), capture_output=True,
+                                   text=True, encoding="utf-8", errors="replace")
+                outcomes.append(StepOutcome(st, p.returncode, p.stdout + p.stderr))
+                if verbose:
+                    print(p.stdout + p.stderr)
+            result = s.evaluate(outcomes)
+        print(f"[{icons.get(result.status, result.status)}] {s.name:<12} {result.summary}  "
+              f"({time.monotonic() - t0:.1f}s)")
+        for f in result.failures[:20]:
+            if result.status == FAILED:
+                print(f"       - {f.name}")
+                for line in f.detail.strip().splitlines()[:8]:
+                    print(f"           {line}")
+        if result.status == FAILED:
+            worst = 1
+    return worst

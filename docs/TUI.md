@@ -1,6 +1,12 @@
+<!--
+AnniAudio - system-wide audio mixer for Windows 11
+Copyright (C) 2026 KoiNoYume7
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 # AnniAudio TUI
 
-`tui/anniaudio_tui` is a [Textual](https://textual.textualize.io/) app: one window
+`src/anniaudio` is a [Textual](https://textual.textualize.io/) app: one window
 for both mixing and developing. It is a thin client of the mixer control API
 (see `docs/MIXER-CONTROL-API.md`). It never touches audio itself, so it can be
 closed and reopened without affecting playback, and it stays in sync with any
@@ -9,15 +15,16 @@ other connected client (Loupedeck, CLI, a second TUI).
 ## Launch
 
 ```powershell
-.\anniaudio-tui.bat                  # Mixer tab, mixer on port 8850
-.\anniaudio-tui.bat dev              # same app, opened on the Logs tab
-.\anniaudio-tui.bat --port 8851      # another mixer
-.\anniaudio-tui.bat check            # run all checks headless (CI-style summary)
-.\anniaudio-tui.bat check api tui    # only some suites: lint build dsp api tui
+.\anniaudio.bat                  # Mixer tab, mixer on port 8850
+.\anniaudio.bat dev              # same app, opened on the Logs tab
+.\anniaudio.bat --port 8851      # another mixer
+.\anniaudio.bat check            # run all checks headless (CI-style summary)
+.\anniaudio.bat check api tui    # only some suites: lint build dsp api tui
 ```
 
-The launcher installs `tui/requirements.txt` on first run (Python 3.10+).
-Without the launcher: `$env:PYTHONPATH="tui"; python -m anniaudio_tui`.
+The launcher installs the `anniaudio` package (`pip install -e .[dev]`) on
+first run (Python 3.11+). Without the launcher: `pip install -e .[dev]`, then
+`anniaudio` or `python -m anniaudio`.
 
 ## Tabs
 
@@ -45,7 +52,7 @@ because it changes system-wide Windows settings.
 
 ## Mixer tab keys
 
-The keys match the old curses TUI.
+The keys match the original curses TUI, so muscle memory carries over.
 
 | Key | Action |
 |---|---|
@@ -106,10 +113,3 @@ for `n`. Elevated processes cannot be routed; that is reported, not retried.
 Tests: `tests/api` (control API against a sandbox) and `tests/tui` (client,
 helpers, and the app driven with Textual's Pilot). Run them with `python -m
 pytest` from the repo root, or from the Tests tab.
-
-## Legacy curses TUI
-
-`scripts/mixer_tui.py` (`mixer-tui.bat`, `cli/anniaudio.ps1 tui`) still works
-and uses the same `config/app-rules.json` and `scripts/.routed_apps_<port>.json`
-files, so you can switch back and forth. It is due to be retired once the
-Textual app has replaced it in daily use.

@@ -1,3 +1,21 @@
+# AnniAudio - system-wide audio mixer for Windows 11
+# Copyright (C) 2026 KoiNoYume7
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 #Requires -Version 7.0
 
 # Anni Dev Environment Setup
@@ -170,20 +188,6 @@ $script:Components = @(
         }
     }
     @{
-        Name     = 'Node.js'
-        WingetId = 'OpenJS.NodeJS.LTS'
-        Test     = {
-            $node = Find-DevExe 'node' @(
-                "$env:ProgramFiles\nodejs\node.exe",
-                "${env:ProgramFiles(x86)}\nodejs\node.exe"
-            )
-            if (-not $node) { return $false }
-            $ver = & $node --version 2>&1
-            Write-AnniLog -Level DEBUG -Message "node --version returned: $ver"
-            return $true
-        }
-    }
-    @{
         Name     = '.NET 8 SDK'
         WingetId = 'Microsoft.DotNet.SDK.8'
         Test     = {
@@ -267,10 +271,8 @@ $script:Components = @(
 # Python interpreter (>=3.10) after it is present. Each entry maps the pip
 # package name to the module name used for the presence check:
 #   @{ Pip = 'windows-curses'; Import = 'curses' }
-# TUI needs (all require >=3.10): the Textual app in tui/ (textual, httpx,
-# winappaudiorouter), its test suite (pytest, pytest-asyncio, pyflakes) and,
-# until it is retired, the legacy curses TUI (windows-curses, requests).
-# tui/requirements.txt lists the same set for plain pip installs.
+# The anniaudio Python package (src/anniaudio) and its dev tools; the same set
+# as pyproject.toml, which `pip install -e .[dev]` uses for plain installs.
 $script:PythonPackages = @(
     @{ Pip = 'textual';           Import = 'textual' },
     @{ Pip = 'httpx';             Import = 'httpx' },
@@ -278,8 +280,7 @@ $script:PythonPackages = @(
     @{ Pip = 'pytest';            Import = 'pytest' },
     @{ Pip = 'pytest-asyncio';    Import = 'pytest_asyncio' },
     @{ Pip = 'pyflakes';          Import = 'pyflakes' },
-    @{ Pip = 'windows-curses';    Import = 'curses' },
-    @{ Pip = 'requests';          Import = 'requests' }
+    @{ Pip = 'ruff';              Import = 'ruff' }
 )
 
 # ------- Section: External command runner ------- #

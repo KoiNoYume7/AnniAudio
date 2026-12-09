@@ -1,7 +1,13 @@
+<!--
+AnniAudio - system-wide audio mixer for Windows 11
+Copyright (C) 2026 KoiNoYume7
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 # AnniAudio — Mixer Control API
 
 The mixer (`route_cli mixer`) exposes an HTTP+SSE control API (default `127.0.0.1:8850`).
-Any client — the curses TUI, the Loupedeck plugin, the `anniaudio-cli` standalone CLI,
+Any client — the Textual TUI, the Loupedeck plugin, the `anniaudio-cli` standalone CLI,
 a future graphical UI, or a manual `curl` script — is just another consumer of this API.
 The bind address and API key are configurable in the mixer JSON (`bindAddress`, `apiKey`);
 This supersedes the earlier MIDI-CC-binding approach that lived directly inside
@@ -124,7 +130,7 @@ for no real benefit.
 
 ## Public API
 
-`AudioMixerMatrix` (`src/core/AudioMixerMatrix.hpp`) is the routing matrix. It owns
+`AudioMixerMatrix` (`engine/core/AudioMixerMatrix.hpp`) is the routing matrix. It owns
 `InputProcessor` capture/DSP instances (one per input), `GroupBus` mix instances
 (one per group+output pair), and `OutputMixer` render instances (one per output).
 It exposes the matrix-level identifiers `InputId` and `GroupId`.
@@ -267,7 +273,7 @@ Embedded HTTP server inside the `route_cli mixer` process, bound to
 `127.0.0.1:<port>` (default port **8850**, configurable via a `--port`/`-p` CLI
 flag or a `controlPort` field in the mixer JSON). A `controlPort` value of `0`
 disables the control API entirely. Built on **cpp-httplib** (single-header,
-MIT-licensed), vendored under `third_party/httplib/`.
+MIT-licensed), vendored under `engine/third_party/httplib/`.
 
 All bodies are JSON. Errors are `{ "error": "human-readable message" }` with a
 4xx/5xx status. Mutating routes validate their body before touching the matrix:
@@ -338,28 +344,25 @@ If a group has no `cable`, adding an `application` input falls back to process l
 
 ## TUI
 
-`tui/anniaudio_tui` is a Textual app (`anniaudio-tui.bat`) with a Mixer tab and
+`src/anniaudio` is a Textual app (`anniaudio.bat`) with a Mixer tab and
 developer tabs (Logs, Tests, Process, Events, API console). It uses
-`anniaudio_tui.client.MixerClient` (async httpx; `/api/events` and
+`anniaudio.client.MixerClient` (async httpx; `/api/events` and
 `/api/logs/stream` with automatic reconnect). See `docs/TUI.md`.
-
-The legacy curses TUI (`scripts/mixer_tui.py`, `mixer-tui.bat`) still works
-against the same API until it is retired.
 
 ---
 
 ## Loupedeck Live plugin
 
-`AnniAudioMixerPlugin/` is a C# Logi Actions SDK plugin and a pure HTTP client of
+`integrations/loupedeck/` is a C# Logi Actions SDK plugin and a pure HTTP client of
 the control API. It is built with:
 
 ```powershell
-dotnet build AnniAudioMixerPlugin/src/AnniAudioMixerPlugin.csproj -c Release
+dotnet build integrations/loupedeck/src/AnniAudioMixerPlugin.csproj -c Release
 ```
 
 Actions mirror live mixer state and update automatically when groups/outputs/scenes
 are renamed, added, or removed. The post-build step links the plugin into the Logi
-Plugin Service and hot-reloads it. See `AnniAudioMixerPlugin/README.md` for details.
+Plugin Service and hot-reloads it. See `integrations/loupedeck/README.md` for details.
 
 ---
 

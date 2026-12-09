@@ -1,3 +1,9 @@
+<!--
+AnniAudio - system-wide audio mixer for Windows 11
+Copyright (C) 2026 KoiNoYume7
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 # AnniAudio — Future Design (NOT IMPLEMENTED)
 
 This file contains design ideas and planned future directions. **Nothing here is
@@ -238,7 +244,7 @@ system tray.
 - System tray icon with quick actions
 
 *Current reality:* the only control surfaces are the curses TUI and the Loupedeck
-plugin. See `docs/TUI.md` and `AnniAudioMixerPlugin/README.md`.
+plugin. See `docs/TUI.md` and `integrations/loupedeck/README.md`.
 
 ---
 

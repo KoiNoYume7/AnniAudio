@@ -1,3 +1,9 @@
+<!--
+AnniAudio - system-wide audio mixer for Windows 11
+Copyright (C) 2026 KoiNoYume7
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 # AnniAudio — Roadmap
 
 Phases are defined by completion criteria, not dates. Work on phases can overlap where dependencies allow. Phase 0 is the most important — skipping it causes pain later.
@@ -62,12 +68,12 @@ Phases are defined by completion criteria, not dates. Work on phases can overlap
 **Goal:** HRTF-based spatial audio works, sounds noticeably good through headphones,
 and is a first-class node in the live mixer (not just a standalone POC).
 
-Built once as a reusable `Spatializer` DSP class (`src/dsp/spatializer.{hpp,cpp}`),
+Built once as a reusable `Spatializer` DSP class (`engine/dsp/spatializer.{hpp,cpp}`),
 then wired into the pipeline in two phases: per-input positioning first (daily value),
 per-output virtualization second (the Windows Sonic replacement). The engine — FFT
 overlap-add convolution on KissFFT, HRIRs from libmysofa — is shared by both.
 
-Dependencies vendored in `third_party/`: **KissFFT** (BSD, FFT), **libmysofa** 1.3.3
+Dependencies vendored in `engine/third_party/`: **KissFFT** (BSD, FFT), **libmysofa** 1.3.3
 (SOFA reader), **miniz** (zlib-compatible inflate for libmysofa's gzip'd HDF5 chunks,
 avoids a full zlib build). Default dataset: **MIT KEMAR** at `assets/hrtf/mit_kemar.sofa`.
 

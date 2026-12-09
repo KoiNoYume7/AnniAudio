@@ -1,4 +1,0 @@
-Screen { layers: base overlay; }
-TabbedContent { height: 1fr; }
-TabPane { padding: 0; height: 1fr; }
-TabbedContent ContentSwitcher { height: 1fr; }

@@ -1,3 +1,21 @@
+# AnniAudio - system-wide audio mixer for Windows 11
+# Copyright (C) 2026 KoiNoYume7
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Textual app driven with Pilot against the sandbox mixer.
 
 Outputs added here are muted at 0 % master: nothing is audible, and the live
@@ -8,13 +26,13 @@ import asyncio
 
 import pytest
 
-from anniaudio_tui.app import AnniAudioApp
-from anniaudio_tui.client import MixerClient
-from anniaudio_tui.sandbox import free_port
-from anniaudio_tui.tabs.events import diff_states
-from anniaudio_tui.tabs.logs import LogFilter, parse_log_line
-from anniaudio_tui.tabs.mixer import Overlay, build_rows, level_to_pct
-from anniaudio_tui.models import Group, Input, MixerState
+from anniaudio.app import AnniAudioApp
+from anniaudio.client import MixerClient
+from anniaudio.sandbox import free_port
+from anniaudio.tabs.events import diff_states
+from anniaudio.tabs.logs import LogFilter, parse_log_line
+from anniaudio.tabs.mixer import Overlay, build_rows, level_to_pct
+from anniaudio.models import Group, Input, MixerState
 
 SIZE = (160, 45)
 
@@ -102,7 +120,7 @@ async def test_offline_target_shows_hint():
     async with app.run_test(size=SIZE) as pilot:
         await pilot.pause(0.3)
         assert not app.connected
-        from anniaudio_tui.tabs.mixer import MixerPane
+        from anniaudio.tabs.mixer import MixerPane
         assert app.query_one(MixerPane).has_class("offline")
 
 
@@ -193,7 +211,7 @@ async def test_input_dsp_toggles(sandbox, clean, muted_output, capture_device):
 async def test_tabs_render(sandbox, clean):
     app = AnniAudioApp(port=sandbox.port, label="sandbox", start_tab="logs")
     async with app.run_test(size=SIZE) as pilot:
-        from anniaudio_tui.tabs.logs import LogsPane
+        from anniaudio.tabs.logs import LogsPane
         logs = app.query_one(LogsPane)
         await until(pilot, lambda: len(logs.entries) > 0, 8)
         app.query_one("#mx-groups").focus()          # focus inside a tab used to pin it
@@ -208,7 +226,7 @@ async def test_tabs_render(sandbox, clean):
 async def test_logs_tab_streams_new_entries(sandbox, clean):
     app = AnniAudioApp(port=sandbox.port, label="sandbox", start_tab="logs")
     async with app.run_test(size=SIZE) as pilot:
-        from anniaudio_tui.tabs.logs import LogsPane
+        from anniaudio.tabs.logs import LogsPane
         logs = app.query_one(LogsPane)
         await until(pilot, lambda: len(logs.entries) > 0, 8)
         try:
@@ -230,7 +248,7 @@ async def test_api_console(sandbox, clean):
 
 
 async def test_switch_target_to_sandbox_and_back(sandbox):
-    from anniaudio_tui.app import Target
+    from anniaudio.app import Target
     port = free_port()
     app = AnniAudioApp(port=port)                       # nothing listens here
     async with app.run_test(size=SIZE) as pilot:
@@ -246,6 +264,6 @@ async def test_switch_target_to_sandbox_and_back(sandbox):
 async def test_sandbox_target_never_routes_apps(sandbox, clean):
     app = AnniAudioApp(port=sandbox.port, label="sandbox")
     async with app.run_test(size=SIZE) as pilot:
-        from anniaudio_tui.tabs.mixer import MixerPane
+        from anniaudio.tabs.mixer import MixerPane
         await until(pilot, lambda: app.connected)
         assert not app.query_one(MixerPane).routing_enabled

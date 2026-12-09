@@ -1,3 +1,9 @@
+<!--
+AnniAudio - system-wide audio mixer for Windows 11
+Copyright (C) 2026 KoiNoYume7
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 # Anni Dev Environment Setup Template
 
 A reusable, self-contained Windows dev-environment bootstrap for Anni projects.

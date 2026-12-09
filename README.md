@@ -1,3 +1,9 @@
+<!--
+AnniAudio - system-wide audio mixer for Windows 11
+Copyright (C) 2026 KoiNoYume7
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 # AnniAudio
 
 One install. One config. Full control over your audio.
@@ -6,7 +12,7 @@ A system-wide audio processing suite for Windows 11. It ships a live routing mat
 
 The goal is to replace the fragmented stack of Voicemeeter, RTX Voice, VB-Cable, and Windows Sonic with one cohesive, API-first tool.
 
-Part of the [Anni Ecosystem](https://github.com/KoiNoYume7).
+Part of the [Anni Ecosystem](https://github.com/KoiNoYume7). Version: see [`VERSION`](VERSION) and the [changelog](CHANGELOG.md).
 
 ---
 
@@ -22,15 +28,15 @@ What works today:
 - **Per-output send gains and mute**: one group can play at different levels into different outputs (e.g. full on headphones, quiet on speakers) and each output has its own mute.
 - **Mic processing**: RNNoise suppression and a "voice" EQ preset run engine-side per input, so the cleaned signal follows the mic through every route (e.g. into Discord via a Mic cable).
 - **Scenes**: named level snapshots (volumes, mutes, send gains, output masters) applied instantly by name.
-- **Loupedeck plugin** (`AnniAudioMixerPlugin/`): a real Logi Actions C# SDK plugin with dials and touch buttons for group/output volume, mute, and scene recall, driven entirely through the control API.
+- **Loupedeck plugin** (`integrations/loupedeck/`): a real Logi Actions C# SDK plugin with dials and touch buttons for group/output volume, mute, and scene recall, driven entirely through the control API.
 - **HRTF spatial audio**: any input can be positioned in 3D (azimuth/elevation), convolved engine-side against MIT KEMAR HRIRs (FFT overlap-add), with live, glitch-free re-aiming over the API.
-- **Autostart at logon** (Task Scheduler logon task, no admin), a curses **TUI** front-end, **global hotkeys** (`config/hotkeys.json`), and Phase-0 POCs in `tests/` all still pass.
+- **Autostart at logon** (Task Scheduler logon task, no admin), a Textual **TUI** with mixer and developer tools, **global hotkeys** (`config/hotkeys.json`), and Phase-0 POCs in `engine/tests/` all still pass.
 
 Not yet finished:
 
 - The virtual driver is **built but not signed**. It cannot load on a normal Windows install without test signing or Microsoft attestation signing. Daily use currently relies on a third-party virtual cable driver plus WASAPI loopback.
 - **Per-output spatial virtualization** (a Windows Sonic-style 5.1/7.1 to binaural mix) is the next step for the HRTF engine.
-- An **Electron mixer GUI** exists as a stub under `gui/`; it is not yet polished. No installer.
+- No graphical mixer and no installer yet.
 
 ---
 
@@ -42,6 +48,7 @@ Not yet finished:
 - Windows SDK (tested with 10.0.26100.0)
 - Windows Driver Kit (WDK) — only needed to build the kernel driver
 - Git, with submodules support
+- Python 3.11+ for the TUI and the test suites
 
 ---
 
@@ -53,10 +60,10 @@ cd AnniAudio
 git submodule update --init --recursive
 
 # The RNNoise model data is not in git; download and extract it once:
-cd third_party/rnnoise
+cd engine/third_party/rnnoise
 curl -L -O https://media.xiph.org/rnnoise/models/rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz
 tar -xzf rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz
-cd ../..
+cd ../../..
 ```
 
 ### Build the user-mode core
@@ -70,7 +77,7 @@ Built binaries will be in `build/bin/Release/`.
 
 ### Build the Phase-0 POCs / manual test tools
 
-The POCs and manual verification tools live in `tests/` and are not built by default.
+The POCs and manual verification tools live in `engine/tests/` and are not built by default.
 
 ```powershell
 cmake -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTS=ON
@@ -107,7 +114,7 @@ The driver is a separate MSBuild project, not part of the CMake tree.
 copy config\cables.json.example config\cables.json
 
 # 2. Build/sign the driver (generate INF, MSBuild, signtool, inf2cat)
-.\scripts\build-driver.ps1
+.\driver\tools\build-driver.ps1
 ```
 
 If the build succeeds you will have:
@@ -118,7 +125,7 @@ build\driver\release\AnniAudioCable.inf
 build\driver\release\AnniAudioCable.cat
 ```
 
-See `driver/README.md` for details and `certs/README.md` for certificate setup.
+See `driver/README.md` for details and `driver/certs/README.md` for certificate setup.
 
 ---
 
@@ -131,15 +138,15 @@ Windows 11 will not load a new kernel-mode driver unless it is **Microsoft-signe
 Enable test signing and use a self-signed certificate:
 
 ```powershell
-.\cli\anniaudio.ps1 dev-mode
+.\driver\tools\anniaudio.ps1 dev-mode
 # reboot when prompted
-.\cli\anniaudio.ps1 install
+.\driver\tools\anniaudio.ps1 install
 ```
 
 This is free and fine for testing, but many games with anti-cheat will refuse to run while test signing is enabled. Use `gaming-mode` to disable it again:
 
 ```powershell
-.\cli\anniaudio.ps1 gaming-mode
+.\driver\tools\anniaudio.ps1 gaming-mode
 # reboot when prompted
 ```
 
@@ -186,51 +193,23 @@ The `mixer` command mixes any number of WASAPI sources into one or more outputs 
 
 Mixer config files live in `config/mixers/` and describe the full matrix: `inputs` (device or application sources, each with optional `denoise`, `eqPreset`, `spatial`, `azimuth`, `elevation`), `groups` (virtual cables with a fader, mute, colour, optional per-app `cable`, `inputIds`, `outputIds`, per-output `outputGains`, and optional `knobIndex`), and `outputs` (render endpoints with a `master` volume and `muted`). The running mixer autosaves to `config/mixers/main.json`.
 
-The mixer embeds a local HTTP+SSE control API (bound to `127.0.0.1`, default port `8850`) that any client can drive — see `docs/MIXER-CONTROL-API.md` for the full surface. Three clients ship today: the curses **TUI** (below), the **Loupedeck plugin** (`AnniAudioMixerPlugin/`), and any HTTP client. A graphical mixer GUI is still on the roadmap.
+The mixer embeds a local HTTP+SSE control API (bound to `127.0.0.1`, default port `8850`) that any client can drive — see `docs/MIXER-CONTROL-API.md` for the full surface. Three clients ship today: the Textual **TUI** (below), the **Loupedeck plugin** (`integrations/loupedeck/`), and any HTTP client. A graphical mixer GUI is still on the roadmap.
 
-#### Mixer TUI
+#### TUI
 
-`scripts/mixer_tui.py` is a curses terminal UI for the mixer control API: a live, color-coded view of every virtual cable and output with volume, mute, and routing, all driven from the keyboard while the mixer keeps running in the background. It's a thin REST/SSE client — it never touches audio directly, so it can be closed and reopened at any time without affecting playback, and it stays in sync with the Loupedeck plugin, any future graphical UI, or any other HTTP/SSE client over the same API.
+`anniaudio.bat` opens the Textual TUI: a Mixer tab to drive the mixer from the
+keyboard, plus developer tabs (Logs, Tests, Process, Events, API console). It is a
+thin client of the control API, so it never touches audio and can be closed and
+reopened at any time without affecting playback.
 
 ```powershell
-# 1. Start the mixer (opens its control API on port 8850 by default)
-.\start-mixer.bat
-
-# 2. In another terminal, start the TUI
-.\mixer-tui.bat
+.\start-mixer.bat          # 1. start the mixer (control API on port 8850)
+.\anniaudio.bat            # 2. open the TUI (installs its Python package on first run)
+.\anniaudio.bat dev        #    ...or open it on the Logs tab
+.\anniaudio.bat check      #    run every check headless: lint, build, DSP, API, TUI
 ```
 
-| Key | Action |
-|---|---|
-| `Tab` | Switch between the Virtual Cables and Outputs panes |
-| `j`/`k`, arrows | Move the selection |
-| `PgUp`/`PgDn` | Page the selection up/down |
-| `+`/`-` | Nudge volume by 5% |
-| `v` | Type an exact volume (0-200%) |
-| `m` | Toggle mute on the selected virtual cable / output |
-| `x` | Set the selected virtual cable's send level towards one of its outputs (e.g. 100% on headphones, 15% on speakers) |
-| `Enter`/`e` | Expand/collapse a virtual cable's application list |
-| `i` | Add a device source to the selected virtual cable (entries labeled `[cable]`, `[microphone]`, `[system audio (loopback)]`) |
-| `a` | Add a running application to the selected virtual cable (uses loopback capture, or per-app routing to the group cable if one is set) |
-| `g` | Add a virtual cable |
-| `C` | Set the selected virtual cable's group cable (render VAC) for per-app application routing |
-| `o` | Add an output |
-| `c` | Connect/disconnect the selected virtual cable and output |
-| `n` | Assign newly detected apps (semi-automatic routing; rules in `config/app-rules.json`) |
-| `N` / `E` | On a source row: toggle RNNoise suppression / the "voice" EQ preset for that input (processed engine-side, pre-mix; shown as `NS` / `EQ` tags) |
-| `H` / `Y` | On a source row: toggle HRTF 3D spatialization (`H`) and aim it (`Y`, azimuth 0=front/+90=left/-90=right); shown as a `3D±az` tag. Needs a stereo output |
-| `S` | Scenes: apply a saved level overlay or save the current levels as a new scene (`config/scenes/`) |
-| `r` | Rename the selected virtual cable |
-| `d` | Delete the selected virtual cable/application/output |
-| `s` | Save the current state as a preset (empty path = autosave) |
-| `R` | Refresh the endpoint and application lists |
-| `q` | Quit (`Esc` only cancels dialogs; pickers support type-to-filter) |
-
-When a group has a `cable` set, adding an application with `a` routes that application's Windows output to the cable (via `AudioPolicyConfig` / `winappaudiorouter`) and the mixer captures the cable. This avoids double audio. Without a cable, the application is captured via process loopback and will still be heard on its original device.
-
-Requires Python ≥ 3.10 and the `windows-curses`, `requests`, and `winappaudiorouter` packages. `dev_setup.bat` provisions all of them (including a newer Python if needed); `mixer-tui.bat` also tries to install missing packages at launch. Run it directly with `python scripts/mixer_tui.py [--port 8850] [--repair-routes]` if you'd rather skip the batch wrapper.
-
-Route repair is **off by default**. Some apps (e.g. Spotify) reassert their own output device, which makes the repair loop flip back and forth; use `--repair-routes` only if you want the TUI to keep rewriting per-app routes. See `docs/TUI.md` for the full keybinding reference.
+See `docs/TUI.md` for the tabs and the full keybinding reference.
 
 #### Dev environment setup
 
@@ -240,25 +219,25 @@ Route repair is **off by default**. Some apps (e.g. Spotify) reassert their own 
 .\dev_setup.bat -Unattended  # install everything silently
 ```
 
-Bootstraps the AnniAudio dev toolchain: PowerShell 7 (via `dev_setup.bat` if missing), Git, Python 3, Node.js, .NET 8 SDK, Visual Studio Build Tools 2022, Windows SDK, and CMake, plus `windows-curses` and `pyflakes` Python packages. Does **not** install the audio driver — that's covered separately in `cli/anniaudio.ps1`. See `docs/DEV-SETUP.md` for details.
+Bootstraps the AnniAudio dev toolchain: PowerShell 7 (via `dev_setup.bat` if missing), Git, Python 3, .NET 8 SDK, Visual Studio Build Tools 2022, Windows SDK, and CMake, plus the Python packages of the TUI and test suites. Does **not** install the audio driver — that's covered separately in `driver/tools/anniaudio.ps1`. See `docs/DEV-SETUP.md` for details.
 
 #### Autostart at logon
 
 ```powershell
 .\install-autostart.bat    # start the mixer hidden at every logon (no admin needed)
-.\uninstall-autostart.bat  # remove it again
+.\install-autostart.bat uninstall  # remove it again
 .\stop-mixer.bat           # stop a running mixer (e.g. before rebuilding route_cli)
 ```
 
 This registers a **Task Scheduler logon task** (`AnniAudioMixer`) that launches `route_cli.exe mixer` with a hidden window at logon. A logon task is handled outside the Run-key/Startup-folder startup *throttle* — the deliberate "let the desktop settle" delay Windows applies to Run entries — so the mixer comes up around the same time as your other tray apps instead of well after them. It runs at `Limited` (un-elevated) run level as the current interactive user, so **no admin is needed**, and with no execution time limit so a long session is never auto-killed (the Task Scheduler default is 3 days). It deliberately is not a boot-time Windows service: WASAPI audio endpoints only exist inside the user session, so the mixer has to start at logon, not at boot.
 
-The installer also adds an `HKCU\...\Run` entry pointing at the same launcher, purely so the item is visible in **Task Manager → Startup apps** (scheduled tasks never show there). The launcher is single-instance-guarded — it skips if `route_cli.exe` is already running — so the task and the Run entry can never double-start the mixer. Note that toggling the Task Manager entry off does *not* stop autostart; the scheduled task is the real mechanism, so use `.\uninstall-autostart.bat` (or disable/remove the `AnniAudioMixer` task in `taskschd.msc`) to fully turn it off.
+The installer also adds an `HKCU\...\Run` entry pointing at the same launcher, purely so the item is visible in **Task Manager → Startup apps** (scheduled tasks never show there). The launcher is single-instance-guarded — it skips if `route_cli.exe` is already running — so the task and the Run entry can never double-start the mixer. Note that toggling the Task Manager entry off does *not* stop autostart; the scheduled task is the real mechanism, so use `.\install-autostart.bat uninstall` (or disable/remove the `AnniAudioMixer` task in `taskschd.msc`) to fully turn it off.
 
 Config is loaded from `config/mixers/main.json` (autosaved continuously while running), so a force-stop never loses state.
 
 #### Loupedeck plugin
 
-`AnniAudioMixerPlugin/` is a Logi Actions C# SDK plugin (`.NET 8`) that controls the mixer from a Loupedeck / Razer Stream Controller device. It talks only to the control API — no direct audio access — so it stays in sync with the TUI and any other client. Build it with `dotnet build AnniAudioMixerPlugin/src/AnniAudioMixerPlugin.csproj -c Release`; a post-build step links it into the Logi Plugin Service and reloads it. Actions:
+`integrations/loupedeck/` is a Logi Actions C# SDK plugin (`.NET 8`) that controls the mixer from a Loupedeck / Razer Stream Controller device. It talks only to the control API — no direct audio access — so it stays in sync with the TUI and any other client. Build it with `dotnet build integrations/loupedeck/src/AnniAudioMixerPlugin.csproj -c Release`; a post-build step links it into the Logi Plugin Service and reloads it. Actions:
 
 - **Cable Volume** dial (one per group): turn = volume, press = mute.
 - **Output Master** dial (one per output): turn = master volume, press = mute.
@@ -307,16 +286,16 @@ See `docs/ROADMAP.md` for the full breakdown.
 
 Key components:
 
-- `src/core/AudioMixerMatrix.cpp` — the routing matrix: inputs, groups (cables), per-output send gains, scenes, and autosave.
-- `src/core/InputProcessor.cpp` — captures one device/loopback/application source and runs capture-side DSP (RNNoise, EQ, HRTF).
-- `src/core/GroupBus.cpp` — mixes processed inputs for a `(group, output)` pair.
-- `src/core/OutputMixer.cpp` — renders the summed groups to a single output endpoint.
-- `src/core/MixerControlServer.cpp` — local HTTP + SSE (+ experimental WebSocket) control API.
-- `src/dsp/` — `EqChain` (biquad parametric EQ), `NoiseSuppressor` (RNNoise), and `Spatializer` (HRTF FFT overlap-add convolution), built as the `audio_dsp` library and linked into the mixer.
-- `src/core/route_cli.cpp` — CLI entry point (`list`, `mixer`, `midi`, `default`).
-- `AnniAudioMixerPlugin/` — Loupedeck control plugin.
+- `engine/core/AudioMixerMatrix.cpp` — the routing matrix: inputs, groups (cables), per-output send gains, scenes, and autosave.
+- `engine/core/InputProcessor.cpp` — captures one device/loopback/application source and runs capture-side DSP (RNNoise, EQ, HRTF).
+- `engine/core/GroupBus.cpp` — mixes processed inputs for a `(group, output)` pair.
+- `engine/core/OutputMixer.cpp` — renders the summed groups to a single output endpoint.
+- `engine/core/MixerControlServer.cpp` — local HTTP + SSE (+ experimental WebSocket) control API.
+- `engine/dsp/` — `EqChain` (biquad parametric EQ), `NoiseSuppressor` (RNNoise), and `Spatializer` (HRTF FFT overlap-add convolution), built as the `audio_dsp` library and linked into the mixer.
+- `engine/core/route_cli.cpp` — CLI entry point (`list`, `mixer`, `midi`, `default`).
+- `integrations/loupedeck/` — Loupedeck control plugin.
 - `driver/` — WDM PortCls virtual audio driver.
-- `cli/anniaudio.ps1` — control panel for driver install, config, and test-signing mode.
+- `driver/tools/anniaudio.ps1` — control panel for driver install, config, and test-signing mode.
 
 Full technical breakdown in `docs/ARCHITECTURE.md`.
 
@@ -326,23 +305,23 @@ Full technical breakdown in `docs/ARCHITECTURE.md`.
 
 ```
 AnniAudio/
-├── src/
-│   ├── core/        # Engine, mixer matrix, control server, route_cli
-│   └── dsp/         # EQ chain + RNNoise + HRTF spatializer (audio_dsp library)
-├── tests/           # Phase-0 POCs and manual verification tools
-├── AnniAudioMixerPlugin/  # Loupedeck (Logi Actions C#) plugin
-├── gui/             # Electron mixer GUI (Phase 5 stub)
-├── driver/          # WDM PortCls virtual audio driver source + .inf template
-├── cli/             # PowerShell control panel (driver install / signing)
-├── scripts/         # TUI (mixer_tui.py, tui_*.py) and build/driver helpers
-├── config/          # mixers/ (matrix configs), scenes/, app-rules.json, presets/, cables
-├── docs/            # Architecture, API, TUI, scripts, config, roadmap
-├── certs/           # Code-signing certificate helpers (not the secrets; see certs/README.md)
-├── assets/          # HRTF SOFA data and other runtime assets
-├── third_party/     # Vendored dependencies (rnnoise, kissfft, libmysofa, ...)
-├── *.bat            # start/stop mixer, TUI/GUI launchers, autostart install, dev_setup
-├── CMakeLists.txt
-└── README.md
+├── engine/                  # C++ mixer (CMake)
+│   ├── core/                #   matrix, inputs, buses, outputs, control API, route_cli
+│   ├── dsp/                 #   EQ, RNNoise, HRTF spatializer (audio_dsp library)
+│   ├── cli/                 #   anniaudio-cli, a command-line API client
+│   ├── tests/               #   Phase-0 POCs and manual verification tools
+│   └── third_party/         #   vendored dependencies (rnnoise, kissfft, libmysofa, ...)
+├── src/anniaudio/           # Python package: Textual TUI, API client, sandbox, checks
+├── tests/                   # pytest suites: control API (sandbox mixer), TUI, project
+├── integrations/loupedeck/  # Loupedeck (Logi Actions C#) plugin
+├── driver/                  # Virtual cable WDM driver (MS-PL), its tools/ and certs/
+├── config/                  # mixers/, scenes/, app-rules.json, presets/, examples
+├── assets/                  # HRTF SOFA data
+├── docs/                    # architecture, API, TUI, config, versioning, roadmap
+├── tools/                   # repository maintenance (licence headers)
+├── *.bat                    # start/stop mixer, TUI, autostart, dev_setup
+├── CMakeLists.txt, pyproject.toml, VERSION, CHANGELOG.md
+└── LICENSE                  # GPL-3.0-or-later
 ```
 
 ---
@@ -356,7 +335,7 @@ AnniAudio/
 | 2 | DSP chain + routing matrix — EQ, RNNoise, per-app routing, scenes, control API, Loupedeck | Working end-to-end |
 | 3 | Spatial audio — HRTF convolution | Per-input spatial live in the mixer; per-output virtualization next |
 | 4 | API + hotkeys + CLI | Control API + TUI + Loupedeck done; global hotkeys done |
-| 5 | UI — graphical mixer | In progress (Electron stub in `gui/`) |
+| 5 | UI — graphical mixer | Planned (the TUI covers daily use until then) |
 | 6 | Installer, driver signing, packaging | Planned |
 
 Full detail in `docs/ROADMAP.md`.
@@ -365,6 +344,14 @@ Full detail in `docs/ROADMAP.md`.
 
 ## License
 
-MIT — open source, use it freely.
+Copyright (C) 2026 KoiNoYume7.
 
-If this is used commercially, consider contributing back.
+AnniAudio is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. See [`LICENSE`](LICENSE).
+
+The virtual cable driver in `driver/` is derived from Microsoft's sysvad sample
+and is distributed separately under the Microsoft Public License
+([`driver/LICENSE`](driver/LICENSE)). Bundled third-party components keep their
+own licences; see [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).

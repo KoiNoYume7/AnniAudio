@@ -1,3 +1,21 @@
+# AnniAudio - system-wide audio mixer for Windows 11
+# Copyright (C) 2026 KoiNoYume7
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # ── Build artifacts ──
 build/
 out/
@@ -29,27 +47,25 @@ driver/x86/
 *.dll
 
 # ── Code-signing certificates — never commit private keys ──
-certs/*.pfx
-certs/*.cer
-certs/*.p12
-certs/thumbprint.txt
+driver/certs/*.pfx
+driver/certs/*.cer
+driver/certs/*.p12
+driver/certs/thumbprint.txt
 
 # ── Config with user/local data — commit only .example files ──
 config/cables.json
 config/cables.local.json
 
 # ── Vendored PowerShell modules (installed, not source) ──
-scripts/modules/
 
 # ── RNNoise generated / downloaded data ──
-third_party/rnnoise/src/rnnoise_data.c
-third_party/rnnoise/src/rnnoise_data.h
-third_party/rnnoise/src/rnnoise_data_little.c
-third_party/rnnoise/src/rnnoise_data_little.h
-third_party/rnnoise/rnnoise_data*.tar.gz
+engine/third_party/rnnoise/src/rnnoise_data.c
+engine/third_party/rnnoise/src/rnnoise_data.h
+engine/third_party/rnnoise/src/rnnoise_data_little.c
+engine/third_party/rnnoise/src/rnnoise_data_little.h
+engine/third_party/rnnoise/rnnoise_data*.tar.gz
 
 # ── Dev scratch / throwaway scripts ──
-scripts/_*
 .devin_tmp*.py
 .devin_*.py
 
@@ -78,17 +94,16 @@ ehthumbs.db
 
 # ── Python (TUI, tests, scripts) ──
 __pycache__/
+*.egg-info/
+.ruff_cache/
 *.pyc
 .pytest_cache/
 
 # ── Node / Electron (Phase 5) ──
-node_modules/
 dist/
-.electron-builder/
 driver/AnniAudioCable.inf
 
 # TUI runtime sidecar (per-app route tracking)
-scripts/.routed_apps_*.json
 
 # Personal live mixer config (autosaved at runtime, e.g. main.json). The whole
 # dir is ignored EXCEPT the tracked base templates below, which are re-included

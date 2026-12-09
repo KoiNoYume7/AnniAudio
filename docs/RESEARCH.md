@@ -1,3 +1,9 @@
+<!--
+AnniAudio - system-wide audio mixer for Windows 11
+Copyright (C) 2026 KoiNoYume7
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 # AnniAudio — Research Notes (Historical Phase 0 Record)
 
 Links, findings, code snippets, and open questions gathered during Phase 0. This

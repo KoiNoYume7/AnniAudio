@@ -1,3 +1,9 @@
+<!--
+AnniAudio - system-wide audio mixer for Windows 11
+Copyright (C) 2026 KoiNoYume7
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 # AnniAudio — Commit Convention and Workflow
 
 ---
@@ -34,14 +40,14 @@
 |---|---|
 | `phase0` | Phase 0 planning artifacts |
 | `driver` | Virtual WDM driver (`driver/`) |
-| `core` | WASAPI mixer and audio engine (`src/core/`) |
+| `core` | WASAPI mixer and audio engine (`engine/core/`) |
 | `matrix` | Routing matrix and `AudioMixerMatrix` |
-| `dsp` | DSP chain, EQ, and spatializer (`src/dsp/`) |
-| `tui` | Curses TUI (`scripts/mixer_tui.py`, `scripts/tui_*.py`) |
-| `plugin` | Loupedeck C# plugin (`AnniAudioMixerPlugin/`) |
+| `dsp` | DSP chain, EQ, and spatializer (`engine/dsp/`) |
+| `tui` | Textual TUI and Python package (`src/anniaudio/`) |
+| `plugin` | Loupedeck C# plugin (`integrations/loupedeck/`) |
 | `config` | Config system (`config/` + loading code) |
 | `hotkeys` | Global hotkey engine (`config/hotkeys.json`; shipped) |
-| `ui` | Graphical UI (Electron stub in `gui/`; TUI and Loupedeck are current) |
+| `ui` | Graphical UI (not started; TUI and Loupedeck are current) |
 | `installer` | Installer and packaging (future; technology not yet chosen) |
 | `ci` | GitHub Actions |
 | `deps` | Third-party dependencies |
@@ -116,3 +122,19 @@ These are manual harnesses, not automated tests. They require real audio endpoin
 - `main` — kept close to releasable, but phase-boundary tags are cut from `dev`.
 - Use short-lived branches for risky experiments or reviewable chunks, then merge into `dev`.
 - PRs are welcome on `dev`.
+
+## Licence and copyright headers
+
+AnniAudio is GPL-3.0-or-later. Every file in the repository starts with the
+copyright notice of KoiNoYume7 and an SPDX identifier, in the comment style of
+its language. New files get it with:
+
+```powershell
+python tools/license_headers.py --fix
+```
+
+The lint check (`.\anniaudio.bat check lint`) and `tests/test_project.py` fail
+when a file is missing it. Exceptions: `driver/` sources are MS-PL (derived from
+Microsoft's sysvad sample) and carry both notices; vendored code under
+`engine/third_party/` keeps its own notices; JSON and binary files cannot carry
+comments.

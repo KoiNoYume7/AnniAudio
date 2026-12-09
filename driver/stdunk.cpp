@@ -1,3 +1,11 @@
+// AnniAudio Cable - virtual audio cable driver for AnniAudio
+// Copyright (C) 2026 KoiNoYume7
+// Portions Copyright (c) 2015 Microsoft (Windows-driver-samples, audio/sysvad)
+//
+// Licensed under the Microsoft Public License (MS-PL); see driver/LICENSE.
+//
+// SPDX-License-Identifier: MS-PL
+
 // stdunk.cpp
 // Implements CUnknown — the base COM object for kernel-mode PortCls drivers.
 // portcls.lib only exports the PortCls/KS factory/port functions; the driver

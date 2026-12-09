@@ -1,3 +1,9 @@
+<!--
+AnniAudio - system-wide audio mixer for Windows 11
+Copyright (C) 2026 KoiNoYume7
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 # AnniAudio — Per-Input DSP Refactor Design
 
 **Status:** ✅ Complete — merged and running in `route_cli mixer`. The legacy `AudioMixer`/`Strip` per-(input×output) path has been removed; `InputProcessor → GroupBus → OutputMixer` is the live pipeline. Retained as a design record.  
@@ -162,13 +168,13 @@ The internal mapping changes:
 
 ### Stage 1: Add new abstractions alongside the old ones
 
-- [x] Implement `InputProcessor` class in `src/core/InputProcessor.{hpp,cpp}`.
+- [x] Implement `InputProcessor` class in `engine/core/InputProcessor.{hpp,cpp}`.
 - [x] Capture from device or application loopback, resample to 48 kHz, run denoise/EQ/spatial/colorEq, write to `MultiReaderRingBuffer`.
-- [x] Implement `GroupBus` class in `src/core/GroupBus.{hpp,cpp}`.
+- [x] Implement `GroupBus` class in `engine/core/GroupBus.{hpp,cpp}`.
 - [x] Mix processed inputs, apply group volume/mute/send gains atomically, called from `OutputMixer`.
-- [x] Implement `OutputMixer` class in `src/core/OutputMixer.{hpp,cpp}`.
+- [x] Implement `OutputMixer` class in `engine/core/OutputMixer.{hpp,cpp}`.
 - [x] Sum group contributions, resample from 48 kHz to `renderRate`, apply master and render.
-- [x] Add verification tests: `tests/test_input_processor.cpp`, `tests/test_new_pipeline.cpp`.
+- [x] Add verification tests: `engine/tests/test_input_processor.cpp`, `engine/tests/test_new_pipeline.cpp`.
 
 ### Stage 2: New matrix backend
 
@@ -182,14 +188,14 @@ The internal mapping changes:
 
 - [x] `route_cli mixer` runs the new pipeline against the user's real `config/mixers/main.json`.
 - [x] Live state and control via `/api/state` and `PATCH /api/groups/{id}` verified.
-- [x] `tests/test_mixer_matrix.cpp` exercises add/output/input/group/start/snapshot/stop.
+- [x] `engine/tests/test_mixer_matrix.cpp` exercises add/output/input/group/start/snapshot/stop.
 - [x] Full TUI and Loupedeck plugin session.
 - [x] CPU comparison with the old `AudioMixer`/`Strip` path — no longer applicable; the legacy path was removed.
 
 ### Stage 4: Remove legacy `AudioMixer`/`Strip` path
 
 - [x] Delete `AudioMixer.cpp/hpp` and strip-based route logic from `AudioMixerMatrix`.
-- [x] Remove `tests/test_mixer_live_edit.cpp`.
+- [x] Remove `engine/tests/test_mixer_live_edit.cpp`.
 - [x] Keep `OutputMixer` name (clearer than reusing `AudioMixer`).
 
 ### Stage 5: Document and merge
@@ -213,10 +219,10 @@ The internal mapping changes:
 
 ## 11. Testing plan
 
-- `tests/test_input_processor.cpp` (new): feed captured sine/sweep, verify DSP output matches current `poc_eq`/`poc_hrtf`/`poc_rnnoise` results.
-- `tests/test_group_bus.cpp` (new): two inputs, one group, two outputs, verify gain/mute/send-gain math.
-- `tests/test_output_mixer.cpp` (new): render to a WASAPI endpoint, verify no dropouts and correct level.
-- `tests/test_mixer_matrix.exe`: run add/rename/volume/remove cycle against the new `AudioMixerMatrix` config end-to-end.
+- `engine/tests/test_input_processor.cpp` (new): feed captured sine/sweep, verify DSP output matches current `poc_eq`/`poc_hrtf`/`poc_rnnoise` results.
+- `engine/tests/test_group_bus.cpp` (new): two inputs, one group, two outputs, verify gain/mute/send-gain math.
+- `engine/tests/test_output_mixer.cpp` (new): render to a WASAPI endpoint, verify no dropouts and correct level.
+- `engine/tests/test_mixer_matrix.exe`: run add/rename/volume/remove cycle against the new `AudioMixerMatrix` config end-to-end.
 - Manual: start `route_cli mixer`, TUI, Loupedeck; run a real session with mic + music + Discord for 30 minutes.
 
 ## 12. Success criteria
