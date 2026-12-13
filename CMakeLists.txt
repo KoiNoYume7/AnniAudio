@@ -22,6 +22,9 @@ cmake_minimum_required(VERSION 3.20)
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" ANNI_VERSION_RAW LIMIT_COUNT 1)
 string(STRIP "${ANNI_VERSION_RAW}" ANNI_VERSION)
 project(AnniAudio VERSION ${ANNI_VERSION} LANGUAGES CXX C)
+# Re-run the configure step when VERSION changes. Without this an existing build
+# folder kept the version it was configured with, and the engine reported it.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 
 option(BUILD_TESTS "Build the engine test programs (engine/tests)" OFF)
 

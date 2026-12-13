@@ -16,7 +16,15 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
-## [0.5.1] - unreleased
+## [0.5.2] - unreleased
+
+### Fixed
+- The engine reported the version its build folder was first configured with
+  (e.g. 0.4.0 after building 0.5.1): CMake read `VERSION` only when
+  configuring. A change to `VERSION` now re-runs the configure step on the next
+  build.
+
+## [0.5.1] - 2026-12-13
 
 Fixes from the first real use of the 0.5.0 TUI.
 
