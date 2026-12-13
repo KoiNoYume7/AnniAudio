@@ -61,7 +61,7 @@ struct Ctx {
         : client(host + ":" + std::to_string(port))
     {
         if (!apiKey.empty()) {
-            client.set_default_headers({{"X-API-Key", apiKey}});
+            client.set_default_headers({ { "X-API-Key", apiKey } });
         }
     }
 
@@ -73,14 +73,20 @@ struct Ctx {
             state = nlohmann::json::parse(res->body);
             haveState = true;
             return true;
-        } catch (...) { return false; }
+        } catch (...) {
+            return false;
+        }
     }
 
     nlohmann::json get(const std::string& path)
     {
         auto res = client.Get(path.c_str());
         if (!res || res->status != 200) return {};
-        try { return nlohmann::json::parse(res->body); } catch (...) { return {}; }
+        try {
+            return nlohmann::json::parse(res->body);
+        } catch (...) {
+            return {};
+        }
     }
 
     // Reason the last patch()/post() failed: the API's "error" message, or a
@@ -89,13 +95,21 @@ struct Ctx {
 
     bool check(const httplib::Result& res)
     {
-        if (!res) { lastError = "mixer API not reachable"; return false; }
-        if (res->status >= 200 && res->status < 300) { lastError.clear(); return true; }
+        if (!res) {
+            lastError = "mixer API not reachable";
+            return false;
+        }
+        if (res->status >= 200 && res->status < 300) {
+            lastError.clear();
+            return true;
+        }
         lastError = "HTTP " + std::to_string(res->status);
         try {
             auto j = nlohmann::json::parse(res->body);
-            if (j.contains("error") && j["error"].is_string()) lastError += ": " + j["error"].get<std::string>();
-        } catch (...) {}
+            if (j.contains("error") && j["error"].is_string())
+                lastError += ": " + j["error"].get<std::string>();
+        } catch (...) {
+        }
         return false;
     }
 
@@ -186,7 +200,8 @@ Examples:
   %s set-hrtf Microphone assets/hrtf/sadie.sofa
   %s --api-key secret --port 8850 state
 
-)", prog, prog, prog, prog, prog, prog);
+)",
+                prog, prog, prog, prog, prog, prog);
 }
 
 } // namespace
@@ -194,7 +209,10 @@ Examples:
 int main(int argc, char* argv[])
 {
     auto args = toVector(argc, argv);
-    if (args.size() < 2) { printUsage(args[0].c_str()); return 1; }
+    if (args.size() < 2) {
+        printUsage(args[0].c_str());
+        return 1;
+    }
 
     int port = 8850;
     std::string apiKey;
@@ -205,13 +223,17 @@ int main(int argc, char* argv[])
         } else if (args[i] == "--api-key" && i + 1 < args.size()) {
             apiKey = args[++i];
         } else if (args[i] == "--help" || args[i] == "-h") {
-            printUsage(args[0].c_str()); return 0;
+            printUsage(args[0].c_str());
+            return 0;
         } else {
             positional.push_back(args[i]);
         }
     }
 
-    if (positional.empty()) { printUsage(args[0].c_str()); return 1; }
+    if (positional.empty()) {
+        printUsage(args[0].c_str());
+        return 1;
+    }
 
     Ctx ctx("http://127.0.0.1", port, apiKey);
     ctx.client.set_connection_timeout(2, 0);
@@ -220,37 +242,38 @@ int main(int argc, char* argv[])
 
     if (cmd == "state") {
         auto res = ctx.client.Get("/api/state");
-        if (!res || res->status != 200) { std::fprintf(stderr, "API not reachable (port %d)\n", port); return 1; }
+        if (!res || res->status != 200) {
+            std::fprintf(stderr, "API not reachable (port %d)\n", port);
+            return 1;
+        }
         auto j = nlohmann::json::parse(res->body);
         std::printf("running: %s\n", j.value("running", false) ? "true" : "false");
         std::printf("controlPort: %d\n", j.value("controlPort", 0));
         std::printf("inputs (%zu):\n", j["inputs"].size());
         for (const auto& i : j["inputs"]) {
-            std::printf("  [%u] %s (%s) peak=%.3f rms=%.3f\n",
-                i.value("id", 0u), i.value("name", "?").c_str(),
-                i.value("source", "?").c_str(),
-                i.value("peak", 0.0), i.value("rms", 0.0));
+            std::printf("  [%u] %s (%s) peak=%.3f rms=%.3f\n", i.value("id", 0u),
+                        i.value("name", "?").c_str(), i.value("source", "?").c_str(), i.value("peak", 0.0),
+                        i.value("rms", 0.0));
         }
         std::printf("groups (%zu):\n", j["groups"].size());
         for (const auto& g : j["groups"]) {
-            std::printf("  [%u] %s vol=%.0f%% muted=%s\n",
-                g.value("id", 0u), g.value("name", "?").c_str(),
-                g.value("volume", 0.0),
-                g.value("muted", false) ? "yes" : "no");
+            std::printf("  [%u] %s vol=%.0f%% muted=%s\n", g.value("id", 0u), g.value("name", "?").c_str(),
+                        g.value("volume", 0.0), g.value("muted", false) ? "yes" : "no");
         }
         std::printf("outputs (%zu):\n", j["outputs"].size());
         for (const auto& o : j["outputs"]) {
-            std::printf("  %s master=%.0f%% muted=%s\n",
-                o.value("name", "?").c_str(),
-                o.value("master", 0.0),
-                o.value("muted", false) ? "yes" : "no");
+            std::printf("  %s master=%.0f%% muted=%s\n", o.value("name", "?").c_str(), o.value("master", 0.0),
+                        o.value("muted", false) ? "yes" : "no");
         }
         return 0;
     }
 
     if (cmd == "inputs" || cmd == "groups" || cmd == "outputs") {
         auto j = ctx.get("/api/state");
-        if (j.empty()) { std::fprintf(stderr, "API not reachable (port %d)\n", port); return 1; }
+        if (j.empty()) {
+            std::fprintf(stderr, "API not reachable (port %d)\n", port);
+            return 1;
+        }
         auto key = cmd;
         for (const auto& item : j[key]) {
             std::cout << item.dump(2) << "\n";
@@ -277,100 +300,178 @@ int main(int argc, char* argv[])
     }
 
     if (cmd == "set-volume") {
-        if (positional.size() < 3) { std::fprintf(stderr, "usage: set-volume <group> <0-200>\n"); return 1; }
+        if (positional.size() < 3) {
+            std::fprintf(stderr, "usage: set-volume <group> <0-200>\n");
+            return 1;
+        }
         auto g = ctx.findGroup(positional[1]);
-        if (!g) { std::fprintf(stderr, "group not found: %s\n", positional[1].c_str()); return 1; }
+        if (!g) {
+            std::fprintf(stderr, "group not found: %s\n", positional[1].c_str());
+            return 1;
+        }
         int vol = toInt(positional[2]);
-        if (!ctx.patch("/api/groups/" + std::to_string(g->value("id", 0u)), {{"volume", vol}})) { return ctx.fail(); }
+        if (!ctx.patch("/api/groups/" + std::to_string(g->value("id", 0u)), { { "volume", vol } })) {
+            return ctx.fail();
+        }
         std::printf("group '%s' volume -> %d%%\n", positional[1].c_str(), vol);
         return 0;
     }
 
     if (cmd == "set-master") {
-        if (positional.size() < 3) { std::fprintf(stderr, "usage: set-master <output> <0-200>\n"); return 1; }
+        if (positional.size() < 3) {
+            std::fprintf(stderr, "usage: set-master <output> <0-200>\n");
+            return 1;
+        }
         int vol = toInt(positional[2]);
-        if (!ctx.post("/api/outputs/master", {{"name", positional[1]}, {"volume", vol}})) { return ctx.fail(); }
+        if (!ctx.post("/api/outputs/master", { { "name", positional[1] }, { "volume", vol } })) {
+            return ctx.fail();
+        }
         std::printf("output '%s' master -> %d%%\n", positional[1].c_str(), vol);
         return 0;
     }
 
     if (cmd == "mute") {
-        if (positional.size() < 2) { std::fprintf(stderr, "usage: mute <group> [on|off|toggle]\n"); return 1; }
+        if (positional.size() < 2) {
+            std::fprintf(stderr, "usage: mute <group> [on|off|toggle]\n");
+            return 1;
+        }
         auto g = ctx.findGroup(positional[1]);
-        if (!g) { std::fprintf(stderr, "group not found: %s\n", positional[1].c_str()); return 1; }
+        if (!g) {
+            std::fprintf(stderr, "group not found: %s\n", positional[1].c_str());
+            return 1;
+        }
         bool muted;
-        if (positional.size() < 3) muted = !g->value("muted", false);
-        else if (positional[2] == "toggle") muted = !g->value("muted", false);
-        else muted = parseBool(positional[2]);
-        if (!ctx.patch("/api/groups/" + std::to_string(g->value("id", 0u)), {{"muted", muted}})) { return ctx.fail(); }
+        if (positional.size() < 3)
+            muted = !g->value("muted", false);
+        else if (positional[2] == "toggle")
+            muted = !g->value("muted", false);
+        else
+            muted = parseBool(positional[2]);
+        if (!ctx.patch("/api/groups/" + std::to_string(g->value("id", 0u)), { { "muted", muted } })) {
+            return ctx.fail();
+        }
         std::printf("group '%s' muted -> %s\n", positional[1].c_str(), muted ? "yes" : "no");
         return 0;
     }
 
     if (cmd == "output-mute") {
-        if (positional.size() < 2) { std::fprintf(stderr, "usage: output-mute <output> [on|off|toggle]\n"); return 1; }
-        if (!ctx.fetchState()) { std::fprintf(stderr, "API not reachable\n"); return 1; }
+        if (positional.size() < 2) {
+            std::fprintf(stderr, "usage: output-mute <output> [on|off|toggle]\n");
+            return 1;
+        }
+        if (!ctx.fetchState()) {
+            std::fprintf(stderr, "API not reachable\n");
+            return 1;
+        }
         bool muted;
         bool found = false;
         bool current = false;
         for (const auto& o : ctx.state["outputs"]) {
-            if (o.value("name", std::string{}) == positional[1]) { current = o.value("muted", false); found = true; break; }
+            if (o.value("name", std::string{}) == positional[1]) {
+                current = o.value("muted", false);
+                found = true;
+                break;
+            }
         }
-        if (!found) { std::fprintf(stderr, "output not found: %s\n", positional[1].c_str()); return 1; }
-        if (positional.size() < 3) muted = !current;
-        else if (positional[2] == "toggle") muted = !current;
-        else muted = parseBool(positional[2]);
-        if (!ctx.post("/api/outputs/master", {{"name", positional[1]}, {"muted", muted}})) { return ctx.fail(); }
+        if (!found) {
+            std::fprintf(stderr, "output not found: %s\n", positional[1].c_str());
+            return 1;
+        }
+        if (positional.size() < 3)
+            muted = !current;
+        else if (positional[2] == "toggle")
+            muted = !current;
+        else
+            muted = parseBool(positional[2]);
+        if (!ctx.post("/api/outputs/master", { { "name", positional[1] }, { "muted", muted } })) {
+            return ctx.fail();
+        }
         std::printf("output '%s' muted -> %s\n", positional[1].c_str(), muted ? "yes" : "no");
         return 0;
     }
 
     if (cmd == "set-direction") {
-        if (positional.size() < 3) { std::fprintf(stderr, "usage: set-direction <input> <azimuth> [elevation]\n"); return 1; }
+        if (positional.size() < 3) {
+            std::fprintf(stderr, "usage: set-direction <input> <azimuth> [elevation]\n");
+            return 1;
+        }
         auto in = ctx.findInput(positional[1]);
-        if (!in) { std::fprintf(stderr, "input not found: %s\n", positional[1].c_str()); return 1; }
+        if (!in) {
+            std::fprintf(stderr, "input not found: %s\n", positional[1].c_str());
+            return 1;
+        }
         double az = std::atof(positional[2].c_str());
         double el = positional.size() > 3 ? std::atof(positional[3].c_str()) : in->value("elevation", 0.0);
         if (!ctx.post("/api/inputs/" + std::to_string(in->value("id", 0u)) + "/direction",
-                      {{"azimuth", az}, {"elevation", el}})) { return ctx.fail(); }
+                      { { "azimuth", az }, { "elevation", el } })) {
+            return ctx.fail();
+        }
         std::printf("input '%s' direction -> az=%.1f el=%.1f\n", positional[1].c_str(), az, el);
         return 0;
     }
 
     if (cmd == "set-hrtf") {
-        if (positional.size() < 3) { std::fprintf(stderr, "usage: set-hrtf <input> <sofa-path>\n"); return 1; }
+        if (positional.size() < 3) {
+            std::fprintf(stderr, "usage: set-hrtf <input> <sofa-path>\n");
+            return 1;
+        }
         auto in = ctx.findInput(positional[1]);
-        if (!in) { std::fprintf(stderr, "input not found: %s\n", positional[1].c_str()); return 1; }
+        if (!in) {
+            std::fprintf(stderr, "input not found: %s\n", positional[1].c_str());
+            return 1;
+        }
         if (!ctx.patch("/api/inputs/" + std::to_string(in->value("id", 0u)),
-                       {{"hrtfPath", positional[2]}})) { return ctx.fail(); }
+                       { { "hrtfPath", positional[2] } })) {
+            return ctx.fail();
+        }
         std::printf("input '%s' hrtfPath -> %s\n", positional[1].c_str(), positional[2].c_str());
         return 0;
     }
 
     if (cmd == "apply-scene") {
-        if (positional.size() < 2) { std::fprintf(stderr, "usage: apply-scene <name>\n"); return 1; }
-        if (!ctx.post("/api/scenes/apply", {{"name", positional[1]}})) { return ctx.fail(); }
+        if (positional.size() < 2) {
+            std::fprintf(stderr, "usage: apply-scene <name>\n");
+            return 1;
+        }
+        if (!ctx.post("/api/scenes/apply", { { "name", positional[1] } })) {
+            return ctx.fail();
+        }
         std::printf("scene '%s' applied\n", positional[1].c_str());
         return 0;
     }
 
     if (cmd == "save-scene") {
-        if (positional.size() < 2) { std::fprintf(stderr, "usage: save-scene <name>\n"); return 1; }
-        if (!ctx.post("/api/scenes/save", {{"name", positional[1]}})) { return ctx.fail(); }
+        if (positional.size() < 2) {
+            std::fprintf(stderr, "usage: save-scene <name>\n");
+            return 1;
+        }
+        if (!ctx.post("/api/scenes/save", { { "name", positional[1] } })) {
+            return ctx.fail();
+        }
         std::printf("scene '%s' saved\n", positional[1].c_str());
         return 0;
     }
 
     if (cmd == "save-preset") {
-        if (positional.size() < 2) { std::fprintf(stderr, "usage: save-preset <path>\n"); return 1; }
-        if (!ctx.post("/api/presets/save", {{"path", positional[1]}})) { return ctx.fail(); }
+        if (positional.size() < 2) {
+            std::fprintf(stderr, "usage: save-preset <path>\n");
+            return 1;
+        }
+        if (!ctx.post("/api/presets/save", { { "path", positional[1] } })) {
+            return ctx.fail();
+        }
         std::printf("preset saved to '%s'\n", positional[1].c_str());
         return 0;
     }
 
     if (cmd == "load-preset") {
-        if (positional.size() < 2) { std::fprintf(stderr, "usage: load-preset <path>\n"); return 1; }
-        if (!ctx.post("/api/presets/load", {{"path", positional[1]}})) { return ctx.fail(); }
+        if (positional.size() < 2) {
+            std::fprintf(stderr, "usage: load-preset <path>\n");
+            return 1;
+        }
+        if (!ctx.post("/api/presets/load", { { "path", positional[1] } })) {
+            return ctx.fail();
+        }
         std::printf("preset loaded from '%s'\n", positional[1].c_str());
         return 0;
     }

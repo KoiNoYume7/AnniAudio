@@ -94,7 +94,7 @@ void NoiseSuppressor::process(float* interleaved, uint32_t frames, uint32_t chan
 
             for (uint32_t i = 0; i < blockSize; ++i) {
                 float s = tmpOut_[i] / kInt16Scale;
-                if (s >  1.0f) s =  1.0f;
+                if (s > 1.0f) s = 1.0f;
                 if (s < -1.0f) s = -1.0f;
                 interleaved[(base + i) * channels + c] = s;
             }

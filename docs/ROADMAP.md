@@ -129,13 +129,13 @@ better than Windows Sonic.
 
 **Goal:** Everything is controllable programmatically, without touching a config file or UI.
 
-- [x] HTTP REST + SSE control API via cpp-httplib (`route_cli mixer`)
+- [x] HTTP REST + SSE control API via cpp-httplib (`anniaudio-engine mixer`)
 - [x] Mixer core operations exposed as endpoints (see `docs/MIXER-CONTROL-API.md`)
 - [x] WebSocket event stream (`/api/ws`) as an alternative to SSE
 - [x] API key auth, loopback-only by default, LAN as explicit opt-in
 - [x] Global hotkeys via Win32 `RegisterHotKey`
-- [x] All hotkey bindings configurable in `config/hotkeys.json`
-- [x] Standalone CLI client (`anniaudio-cli`) wrapping the API
+- [x] All hotkey bindings configurable in `%APPDATA%\AnniAudio\hotkeys.json`
+- [x] Standalone CLI client (`anniaudioctl`) wrapping the API
 - [x] CLI: list devices, get/set routes, load preset, toggle features, adjust gain
 
 **Exit criteria:** Every feature can be triggered from a PowerShell one-liner via a dedicated CLI.

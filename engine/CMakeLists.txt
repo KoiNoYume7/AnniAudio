@@ -112,23 +112,57 @@ add_library(audio_dsp STATIC
 target_include_directories(audio_dsp PUBLIC dsp third_party/rnnoise/include)
 target_link_libraries(audio_dsp PUBLIC rnnoise kissfft mysofa)
 
-# Routing CLI — lists endpoints and routes audio between cables / physical devices
-#
-# MixerControlServer.cpp (the mixer's local HTTP+SSE control API, built on the
-# vendored cpp-httplib) is compiled directly into this executable rather than
-# into audio_core: it's route_cli-specific plumbing, and audio_core should stay
-# a clean engine library with no networking dependency baked into it.
-add_executable(route_cli core/route_cli.cpp core/MixerControlServer.cpp)
-target_include_directories(route_cli PRIVATE core dsp)
-target_link_libraries(route_cli PRIVATE audio_core audio_dsp ole32 avrt ws2_32)
-target_compile_definitions(route_cli PRIVATE ANNI_VERSION_STR="${PROJECT_VERSION}")
-
-# Standalone command-line client for the mixer control API
-add_executable(anniaudio-cli cli/anniaudio-cli.cpp)
-target_include_directories(anniaudio-cli PRIVATE cli third_party)
-target_link_libraries(anniaudio-cli PRIVATE ws2_32)
+# --- Strict warnings for our own code --------------------------------------
+# /W4 as errors; headers included with <...> (Windows SDK, vendored libraries)
+# are treated as external and not warned about.
+function(anni_strict_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE
+            /W4 /WX /permissive- /utf-8
+            /external:anglebrackets /external:W0)
+    endif()
+endfunction()
+anni_strict_warnings(audio_dsp)
 
 add_subdirectory(core)
+
+# --- Control API (HTTP + SSE + WebSocket on the vendored cpp-httplib) --------
+add_library(audio_server STATIC
+    server/MixerControlServer.cpp
+    server/ApiJson.cpp
+    server/StateRoutes.cpp
+    server/InputRoutes.cpp
+    server/GroupRoutes.cpp
+    server/OutputRoutes.cpp
+    server/SceneRoutes.cpp)
+target_include_directories(audio_server PUBLIC server)
+target_link_libraries(audio_server PUBLIC audio_core ws2_32)
+anni_strict_warnings(audio_server)
+
+# --- anniaudio-engine: the mixer process -----------------------------------
+add_executable(anniaudio-engine
+    app/main.cpp
+    app/MixerCommand.cpp
+    app/DeviceCommands.cpp
+    app/AppPaths.cpp)
+target_include_directories(anniaudio-engine PRIVATE app)
+target_link_libraries(anniaudio-engine PRIVATE audio_server audio_core audio_dsp ole32 avrt)
+target_compile_definitions(anniaudio-engine PRIVATE ANNI_VERSION_STR="${PROJECT_VERSION}")
+anni_strict_warnings(anniaudio-engine)
+
+# --- anniaudioctl: command-line client of the control API -------------------
+add_executable(anniaudioctl cli/anniaudioctl.cpp)
+target_include_directories(anniaudioctl PRIVATE cli)
+target_link_libraries(anniaudioctl PRIVATE ws2_32)
+target_compile_definitions(anniaudioctl PRIVATE ANNI_VERSION_STR="${PROJECT_VERSION}")
+anni_strict_warnings(anniaudioctl)
+
+# --- Unit tests (fast, no audio devices) -------------------------------------
+option(ANNI_BUILD_UNIT_TESTS "Build the engine unit tests (engine/tests/unit)" ON)
+if(ANNI_BUILD_UNIT_TESTS)
+    enable_testing()
+    add_subdirectory(tests/unit)
+endif()
 
 if(BUILD_TESTS)
     add_subdirectory(tests)

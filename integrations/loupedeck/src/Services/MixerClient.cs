@@ -55,7 +55,7 @@ namespace Loupedeck.AnniAudioMixerPlugin
         public Double Elevation { get; set; }
     }
 
-    // Client for the mixer control API served by `route_cli mixer` on localhost
+    // Client for the mixer control API served by `anniaudio-engine mixer` on localhost
     // (see docs/MIXER-CONTROL-API.md in the AnniAudio repository).
     //
     // A poll thread keeps a snapshot of groups/outputs fresh and raises

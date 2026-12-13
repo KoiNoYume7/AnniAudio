@@ -37,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=DEFAULT_PORT, help="mixer control port (default 8850)")
     ap.add_argument("--api-key", default=None, help="X-API-Key if the mixer requires one")
     ap.add_argument("--tab", default=None, help="tab to open: mixer, logs, tests, process, events, api")
-    ap.add_argument("suites", nargs="*", help="(check) suite ids: lint build dsp api tui")
+    ap.add_argument("suites", nargs="*", help="(check) suite ids: lint build unit dsp api tui")
     ap.add_argument("-v", "--verbose", action="store_true", help="(check) print full tool output")
     args = ap.parse_args(argv)
 

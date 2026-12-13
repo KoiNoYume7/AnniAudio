@@ -223,7 +223,7 @@ If config is missing or corrupt, start with safe defaults and write a new file.
 }
 ```
 
-*Current reality:* the mixer stores its state in `config/mixers/main.json` and its
+*Current reality:* the mixer stores its state in `%APPDATA%\AnniAudio\mixers\main.json` and its
 DSP is per-input, not a configurable per-route chain. See `docs/CONFIG.md`.
 
 ---

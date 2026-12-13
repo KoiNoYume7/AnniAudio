@@ -30,7 +30,7 @@ mixer + dev tools), a Loupedeck C# plugin, and any HTTP client. Default branch o
 
 | Path | What |
 |---|---|
-| `engine/` | C++ mixer: `core/`, `dsp/`, `cli/`, `tests/` (POCs), `third_party/` (vendored) |
+| `engine/` | C++ mixer: `app/` (exe entry), `core/`, `server/` (control API), `dsp/`, `cli/`, `tests/` (`unit/` + POCs), `third_party/` (vendored) |
 | `src/anniaudio/` | Python package: Textual TUI, API client, sandbox, checks |
 | `tests/` | pytest: `api/` (sandbox mixer), `tui/` (client + Pilot), `test_project.py` |
 | `integrations/loupedeck/` | Loupedeck / Logi Actions C# plugin |
@@ -57,20 +57,31 @@ Audio flows one way: **inputs → groups → outputs**.
 - `engine/core/AudioMixerMatrix.cpp` — orchestrates the above. Holds `inputs`,
   `groups`, `outputs`, and the `groupBuses` map. A group's effective volume into an
   output = `group.volume × outputGains[output]`. Structural changes are guarded by
-  one `mtx`; `maybeAutosave()` writes after every mutation.
-- `engine/core/MixerControlServer.cpp` — httplib HTTP + SSE server on `127.0.0.1:8850`.
+  one `mtx`; `maybeAutosave()` writes after every mutation. A maintenance thread
+  (`maintainDevices()`, every 2 s) re-opens lost or missing devices with back-off
+  (5 s doubling to 60 s); a missing output stays in the config as status `error`.
+- `GroupBus` bounds each source cursor's lag (`kMaxLagMs`/`kKeepLagMs`): after a
+  stall (sleep/resume) it skips ahead instead of playing seconds late.
+- `engine/server/` (`audio_server` lib) — httplib HTTP + SSE server on `127.0.0.1:8850`,
+  one `*Routes.cpp` per resource; JSON helpers in `ApiJson.*`.
   SSE broadcasts full state on any `markDirty()`. Full endpoint list in
   `docs/MIXER-CONTROL-API.md` — **keep that doc in sync when you touch routes**.
 - `engine/dsp/` (`audio_dsp` lib) — `EqChain` (biquads), `NoiseSuppressor` (RNNoise),
   and `Spatializer` (HRTF FFT overlap-add convolution). Real-time-safe after
   `prepare()`.
 - `engine/core/global_hotkeys.cpp` — Windows `RegisterHotKey` integration loaded by
-  `route_cli mixer` from `config/hotkeys.json`.
+  `anniaudio-engine mixer` from `%APPDATA%\AnniAudio\hotkeys.json`.
 - `driver/tools/anniaudio.ps1` — PowerShell driver/signing control panel (`install`, `uninstall`,
   `dev-mode`, `gaming-mode`, `config`, `status`, `build`, `version`, `restore-default`,
   `tui`). The `tui` subcommand launches `anniaudio.bat`.
-- `engine/cli/anniaudio-cli.cpp` — Phase 4 standalone CLI client for the mixer API
-  (built as `anniaudio-cli.exe`).
+- `engine/app/` — the `anniaudio-engine.exe` entry point (`list`, `default`, `midi`,
+  `mixer`). `AppPaths.cpp` owns the data locations: config in `%APPDATA%\AnniAudio`,
+  logs/state in `%LOCALAPPDATA%\AnniAudio` (overridable with `ANNIAUDIO_CONFIG_DIR` /
+  `ANNIAUDIO_DATA_DIR`), plus the one-time copy of the pre-0.4.0 repo config.
+- `engine/cli/anniaudioctl.cpp` — Phase 4 standalone CLI client for the mixer API
+  (built as `anniaudioctl.exe`).
+- `engine/tests/unit/` — C++ unit tests (`anniaudio-unit-tests.exe`, small in-tree
+  harness in `UnitTest.hpp`; built by default, run by `check unit`).
 - `engine/tests/` — Phase-0 POCs and verification tools. Not built by default; use
   `-DBUILD_TESTS=ON`. `test_mixer_matrix` loads and runs the new `AudioMixerMatrix`
   pipeline end-to-end; `test_new_pipeline` tests `InputProcessor → GroupBus →
@@ -81,7 +92,7 @@ Audio flows one way: **inputs → groups → outputs**.
   client every Python tool should use; `routing.py` holds per-app routing (no UI);
   `sandbox.py` runs a throwaway mixer. See `docs/TUI.md`.
 - `engine/core/log.cpp` — structured logger: ring buffer served at `/api/logs` and
-  `/api/logs/stream`, rotating file `logs/mixer.log`. Use `ANNI_LOGI/W/E/D(component, ...)`,
+  `/api/logs/stream`, rotating file `%LOCALAPPDATA%\AnniAudio\logs\mixer.log`. Use `ANNI_LOGI/W/E/D(component, ...)`,
   never `fprintf`.
 - `tests/api/`, `tests/tui/` — pytest suites (control API against a sandbox mixer;
   client + Textual Pilot tests). Config in `pyproject.toml`.
@@ -95,14 +106,14 @@ outputs. See `docs/CONFIG.md` for the config file reference.
 
 ```powershell
 cmake -B build -G "Visual Studio 17 2022" -A x64      # once
-cmake --build build --target route_cli --config Release
+cmake --build build --target anniaudio-engine --config Release
 ```
 
-- **The running mixer locks `build/bin/Release/route_cli.exe`.** Builds compile fine
-  but fail at link with `LNK1104: cannot open file ... route_cli.exe`. This is
+- **The running mixer locks `build/bin/Release/anniaudio-engine.exe`.** Builds compile fine
+  but fail at link with `LNK1104: cannot open file ... anniaudio-engine.exe`. This is
   expected, not a code error — it means compilation succeeded. To actually relink,
   stop the mixer first: `.\stop-mixer.bat` (autosave makes the force-kill lossless),
-  or check `Get-Process route_cli`. Don't kill it blindly if the user is mid-session;
+  or check `Get-Process anniaudio-engine`. Don't kill it blindly if the user is mid-session;
   a clean compile is enough to verify C++ changes.
 - Loupedeck plugin: `dotnet build integrations/loupedeck/src/AnniAudioMixerPlugin.csproj
   -c Release`. Post-build links it into the Logi Plugin Service and hot-reloads it.
@@ -113,9 +124,9 @@ cmake --build build --target route_cli --config Release
 
 ```powershell
 .\dev_setup.bat              # one-time dev env bootstrap (pwsh, toolchain, python pkgs)
-.\start-mixer.bat            # mixer + control API on 8850 (loads config/mixers/main.json)
+.\start-mixer.bat            # mixer + control API on 8850 (loads %APPDATA%\AnniAudio\mixers\main.json)
 .\anniaudio.bat              # Textual TUI (mixer + dev tabs); `dev` opens on Logs, `check` runs all checks
-.\anniaudio-cli.exe state    # standalone CLI: state, groups, outputs, set-volume, mute, etc.
+.\anniaudioctl.exe state    # standalone CLI: state, groups, outputs, set-volume, mute, etc.
 .\stop-mixer.bat             # stop it (before rebuilding)
 .\install-autostart.bat      # hidden-at-logon launcher via Task Scheduler task (user session, not a service; no admin). `uninstall` arg removes it
 ```
@@ -124,21 +135,24 @@ The mixer is usually already running on 8850 with the user's real audio. You can
 inspect live state read-only with `curl -s http://127.0.0.1:8850/api/state` and
 `/api/applications`, `/api/endpoints`, `/api/scenes`, `/api/health`, `/api/logs`.
 Prefer this over guessing. **Never mutate the live mixer or play audio to test
-something**: use a sandbox (`anniaudio.sandbox.SandboxMixer`, or `route_cli mixer
+something**: use a sandbox (`anniaudio.sandbox.SandboxMixer`, or `anniaudio-engine mixer
 <cfg> --port <free> --headless`), add outputs muted at 0 %, and stop it with
 `POST /api/shutdown`. Per-app routing (`winappaudiorouter`) changes system-wide
 Windows settings, so it is never exercised against a sandbox.
 
-`route_cli mixer` options: `--port`, `--headless` (no stdin console; stop via
-`/api/shutdown` or Ctrl+C), `--log-file` (default `logs/mixer.log`), `--log-level`.
+`anniaudio-engine mixer` options: `--port`, `--headless` (no stdin console; stop via
+`/api/shutdown` or Ctrl+C), `--log-file` (default `%LOCALAPPDATA%\AnniAudio\logs\mixer.log`), `--log-level`.
 
 ## Checks before committing
 
-- Everything at once: `.\anniaudio.bat check` (lint, build, DSP checks, API tests,
-  TUI tests; the API tests use a sandbox, never the live mixer). Or `python -m pytest`
-  from the repo root (set `ANNI_ROUTE_CLI` to test a different `route_cli.exe`).
+- Everything at once: `.\anniaudio.bat check` (lint, build, C++ unit tests, DSP
+  checks, API tests, TUI tests; the API tests use a sandbox, never the live mixer). Or `python -m pytest`
+  from the repo root (set `ANNI_ENGINE` to test a different `anniaudio-engine.exe`).
 - Python lint alone: `python -m pyflakes src tests tools`; licence headers:
-  `python tools/license_headers.py --check`.
+  `python tools/license_headers.py --check`; C++ formatting:
+  `python tools/clang_format.py --check` (`--fix` to apply; style in `.clang-format`).
+- C++ builds with `/W4 /WX` (`anni_strict_warnings` in `engine/CMakeLists.txt`):
+  a warning is a build failure.
 - Python setup: `pip install -e .[dev]` (the launcher does this on first run).
 - C++: a clean *compile* (link may fail on the exe lock — that's fine).
 - Plugin: `dotnet build ... -c Release` (0 warnings/errors).
@@ -178,8 +192,8 @@ Windows settings, so it is never exercised against a sandbox.
 
 ## Config files
 
-- `config/mixers/main.json` — the live autosaved matrix (gitignored; personal).
-- `config/scenes/*.json` — named level overlays (gitignored).
+- `%APPDATA%\AnniAudio\mixers\main.json` — the live autosaved matrix (gitignored; personal).
+- `%APPDATA%\AnniAudio\scenes\*.json` — named level overlays (gitignored).
 - `config/app-rules.json` — semi-auto assignment: `rules` (`match` → group,
   wildcards ok) and `ignore`. Tracked; seeded as a base template.
 - `%LOCALAPPDATA%\AnniAudio\state\routed-apps-<port>.json` — TUI record of per-app routes

@@ -6,18 +6,42 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # AnniAudio — Configuration Files
 
-All user-facing configuration lives under `config/`. Files that contain personal
-audio layouts or autosaved state are tracked as examples only (`.gitignore`
-excludes the live copies).
+Your configuration lives outside the repository, in the user profile. The
+repository's `config/` folder only holds examples and starter files.
 
-## Mixer configs (`config/mixers/`)
+| Location | What |
+|---|---|
+| `%APPDATA%\AnniAudio\mixers\main.json` | **Your mixer**: inputs, groups, outputs, levels. Autosaved on every change |
+| `%APPDATA%\AnniAudio\scenes\*.json` | Saved scenes |
+| `%APPDATA%\AnniAudio\hotkeys.json` | Global hotkeys (optional) |
+| `%APPDATA%\AnniAudio\app-rules.json` | Automatic app assignment rules (TUI) |
+| `%LOCALAPPDATA%\AnniAudio\logs\mixer.log` | Engine log (rotated) |
+| `%LOCALAPPDATA%\AnniAudio\state\` | Machine-local runtime state (per-app route records) |
+
+`ANNIAUDIO_CONFIG_DIR` and `ANNIAUDIO_DATA_DIR` override the two roots
+(the test sandbox uses them).
+
+**First run and migration.** Started without a config argument, the engine
+uses `mixers\main.json`. If it does not exist yet, the engine copies the
+pre-0.4.0 repository config (`config\mixers\main.json`, `config\scenes\`,
+`config\hotkeys.json`) once, leaving the originals in place; with nothing to
+migrate it creates an empty mixer.
+
+**Missing devices.** An output or input whose device is not available (for
+example unplugged headphones) stays in the config with its settings and shows
+status `error`. The engine retries it after 5 s, then with a growing back-off
+up to once a minute, and picks it up again when the device returns.
+
+## Example mixer configs (`config/mixers/`)
 
 | File | Purpose |
 |---|---|
 | `config/mixers/default.json` | Example 2-group mixer layout |
 | `config/mixers/loupedeck.json` | 6-group layout matching the Loupedeck plugin actions |
-| `config/mixers/main.json` | **Live autosaved mixer state** (gitignored; created at first run) |
 | `config/mixers/test_matrix.json` | Test matrix used by manual verification |
+
+Starting the engine with one of these (`anniaudio-engine mixer config\mixers\default.json`)
+loads it but autosaves to your `main.json`, so the examples stay untouched.
 
 A mixer JSON file has these top-level fields:
 
@@ -118,19 +142,22 @@ Each element is an `OutputSnapshot`:
 
 ---
 
-## Scenes (`config/scenes/`)
+## Scenes (`%APPDATA%\AnniAudio\scenes\`)
 
 Named level overlays saved at runtime. Each scene stores group volumes/mutes,
 send gains, and output masters/mutes. Applied via the TUI `S` key or
 `POST /api/scenes/apply`.
 
-`config/scenes/` itself is gitignored; examples may be added later.
+Scenes are stored next to the mixer config's `mixers\` folder, so a config
+loaded from elsewhere (a sandbox) keeps its own scenes.
 
 ---
 
-## App rules (`config/app-rules.json`)
+## App rules (`%APPDATA%\AnniAudio\app-rules.json`)
 
-Semi-automatic application assignment rules used by the TUI.
+Semi-automatic application assignment rules used by the TUI. Until the TUI
+first saves a rule, the starter file `config/app-rules.json` from the
+repository is used.
 
 ```json
 {
@@ -171,7 +198,7 @@ Supported types: `peak`, `lowpass`, `highpass`, `lowshelf`, `highshelf`, `notch`
 
 ## Profiles
 
-The legacy `config/profiles/*.json` format and the `route_cli process` command were
+The legacy `config/profiles/*.json` format and the `anniaudio-engine process` command were
 removed. Use a mixer config (`config/mixers/*.json`) to bundle source, output,
 volume, preset, and RNNoise on a per-input basis; see the `inputs` field above.
 
@@ -208,11 +235,12 @@ present in the example but is not currently used by the generator.
 
 ---
 
-## Global hotkeys (`config/hotkeys.json`)
+## Global hotkeys (`%APPDATA%\AnniAudio\hotkeys.json`)
 
-`route_cli mixer` loads `config/hotkeys.json` (sibling to `config/mixers/`).
+`anniaudio-engine mixer` loads `hotkeys.json` from the config root, next to the `mixers\` folder
+(`%APPDATA%\AnniAudio\hotkeys.json` for your own mixer).
 The file is optional; if it is missing, no hotkeys are registered. Copy
-`config/hotkeys.example.json` to `config/hotkeys.json` and edit the bindings.
+`config/hotkeys.example.json` to `%APPDATA%\AnniAudio\hotkeys.json` and edit the bindings.
 
 ```json
 {

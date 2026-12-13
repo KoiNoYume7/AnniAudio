@@ -28,8 +28,8 @@ namespace anniaudio::midi {
 
 struct MidiMessage {
     uint8_t status = 0;
-    uint8_t data1  = 0;
-    uint8_t data2  = 0;
+    uint8_t data1 = 0;
+    uint8_t data2 = 0;
 };
 
 // Lightweight Windows MIDI input wrapper.

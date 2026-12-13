@@ -20,7 +20,7 @@
 .SYNOPSIS
     Restore the default Windows playback (render) endpoint.
 .DESCRIPTION
-    Uses route_cli default to switch the default render endpoint back to a
+    Uses anniaudio-engine default to switch the default render endpoint back to a
     physical device such as headphones or speakers. This is the safe fallback
     command after routing an app through the AnniAudio virtual cable.
 
@@ -43,10 +43,10 @@ param(
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Resolve-Path "$PSScriptRoot\..\.."
-$RouteCli = "$RepoRoot\build\bin\Release\route_cli.exe"
+$RouteCli = "$RepoRoot\build\bin\Release\anniaudio-engine.exe"
 
 if (!(Test-Path $RouteCli)) {
-    Write-Error "route_cli.exe not found at $RouteCli. Build the project in Release first."
+    Write-Error "anniaudio-engine.exe not found at $RouteCli. Build the project in Release first."
     exit 1
 }
 
@@ -55,7 +55,7 @@ Write-Host "[restore-default] Restoring default playback to endpoint matching: $
 $exit = $LASTEXITCODE
 if ($exit -ne 0) {
     Write-Host "[restore-default] No endpoint matched '$Hint'. Run one of the following:" -ForegroundColor Yellow
-    Write-Host "  route_cli list" -ForegroundColor Yellow
+    Write-Host "  anniaudio-engine list" -ForegroundColor Yellow
     Write-Host "  .\driver\tools\anniaudio.ps1 restore-default '<exact name>'" -ForegroundColor Yellow
     exit $exit
 }

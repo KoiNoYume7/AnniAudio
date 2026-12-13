@@ -57,7 +57,7 @@ The mixer (`AudioMixerMatrix`) can route any capture endpoint to any render endp
 - Cable N Capture → Physical Output (monitor): a virtual cable's capture endpoint is mixed to speakers/headphones.
 - Cable N Render → Cable N Capture (loopback) is also technically reachable, but it creates a feedback loop and is not a normal use case.
 
-The legacy `AudioEngine` single source→output engine and the `route_cli process` command were removed; the live mixer uses `AudioMixerMatrix`.
+The legacy `AudioEngine` single source→output engine and the `anniaudio-engine process` command were removed; the live mixer uses `AudioMixerMatrix`.
 
 ## Configuration
 

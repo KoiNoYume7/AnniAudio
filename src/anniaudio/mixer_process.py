@@ -26,7 +26,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from .paths import live_config_path, repo_root, route_cli_path
+from .paths import ENGINE_EXE, LEGACY_ENGINE_EXE, engine_path, repo_root
 
 
 @dataclass(frozen=True)
@@ -36,38 +36,44 @@ class MixerProcess:
 
 
 def find_mixer_processes() -> list[MixerProcess]:
-    """All running route_cli.exe processes (live mixer, sandboxes, test tools)."""
-    try:
-        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq route_cli.exe", "/FO", "CSV", "/NH"],
-                             capture_output=True, text=True, timeout=5,
-                             creationflags=subprocess.CREATE_NO_WINDOW).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return []
+    """All running engine processes (live mixer, sandboxes, test tools).
+
+    Includes route_cli.exe, the engine's name before 0.4.0.
+    """
     procs = []
-    for row in csv.reader(io.StringIO(out)):
-        if len(row) >= 5 and row[0].lower() == "route_cli.exe":
-            mem = int("".join(ch for ch in row[4] if ch.isdigit()) or 0)
-            procs.append(MixerProcess(int(row[1]), mem))
+    for image in (ENGINE_EXE, LEGACY_ENGINE_EXE):
+        try:
+            out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"],
+                                 capture_output=True, text=True, timeout=5,
+                                 creationflags=subprocess.CREATE_NO_WINDOW).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        for row in csv.reader(io.StringIO(out)):
+            if len(row) >= 5 and row[0].lower() == image:
+                mem = int("".join(ch for ch in row[4] if ch.isdigit()) or 0)
+                procs.append(MixerProcess(int(row[1]), mem))
     return procs
 
 
 def start_mixer(port: int = 8850, config: Path | None = None) -> subprocess.Popen:
     """Launch the mixer detached and headless; it outlives the TUI.
 
-    Runs from the repo root (relative preset/scene paths resolve there) and
-    logs to logs/mixer.log, which the Logs tab follows through the API.
+    Without `config` the engine uses the user's main.json (creating or
+    migrating it on first run) and logs to %LOCALAPPDATA%/AnniAudio/logs.
+    Runs from the repo root so relative preset paths resolve there.
     """
-    exe = route_cli_path()
+    exe = engine_path()
     if not exe.exists():
         raise FileNotFoundError(f"mixer not built: {exe}")
-    cfg = config or live_config_path()
-    if not cfg.exists():
-        raise FileNotFoundError(f"config not found: {cfg}")
+    args = [str(exe), "mixer"]
+    if config is not None:
+        if not config.exists():
+            raise FileNotFoundError(f"config not found: {config}")
+        args.append(str(config))
+    args += ["--port", str(port), "--headless"]
     flags = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
              | subprocess.CREATE_NO_WINDOW)
-    return subprocess.Popen([str(exe), "mixer", str(cfg.relative_to(repo_root()) if cfg.is_relative_to(repo_root()) else cfg),
-                             "--port", str(port), "--headless"],
-                            cwd=repo_root(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    return subprocess.Popen(args, cwd=repo_root(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True)
 
 

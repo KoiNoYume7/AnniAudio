@@ -45,9 +45,9 @@ class EqChain {
 public:
     struct Band {
         FilterType type;
-        double     freq;    // Hz
-        double     gainDb;  // ignored by LPF/HPF/notch/allpass
-        double     q;       // Q factor (slope S=1 for shelves)
+        double freq;   // Hz
+        double gainDb; // ignored by LPF/HPF/notch/allpass
+        double q;      // Q factor (slope S=1 for shelves)
     };
 
     // Add a band. Call before prepare().
@@ -62,7 +62,7 @@ public:
     void process(float* interleaved, uint32_t frames, uint32_t channels) noexcept;
 
     size_t bandCount() const noexcept { return bands_.size(); }
-    bool   prepared() const noexcept { return prepared_; }
+    bool prepared() const noexcept { return prepared_; }
 
 private:
     double sampleRate_ = 0.0;

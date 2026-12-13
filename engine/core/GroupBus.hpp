@@ -65,6 +65,14 @@ public:
     // Current inputs feeding this bus.
     std::vector<InputProcessor*> inputProcessors() const;
 
+    // How often a source's read cursor was pulled forward because it had
+    // fallen too far behind (sleep/resume, clock drift). Diagnostics only.
+    uint64_t resyncCount() const { return resyncs_.load(); }
+
+    // Latency bounds for each source, in milliseconds of audio.
+    static constexpr uint32_t kMaxLagMs = 100; // resync when more is waiting
+    static constexpr uint32_t kKeepLagMs = 20; // ...down to this much
+
 private:
     struct Source {
         InputProcessor* input = nullptr;
@@ -75,10 +83,11 @@ private:
     std::vector<std::shared_ptr<Source>> sources_;
     mutable std::mutex sourceMutex_;
 
-    std::atomic<float> gain_{1.0f};
-    std::atomic<bool> muted_{false};
-    std::atomic<float> peak_{0.0f};
-    std::atomic<float> rms_{0.0f};
+    std::atomic<float> gain_{ 1.0f };
+    std::atomic<bool> muted_{ false };
+    std::atomic<float> peak_{ 0.0f };
+    std::atomic<float> rms_{ 0.0f };
+    std::atomic<uint64_t> resyncs_{ 0 };
 };
 
 } // namespace anniaudio::core

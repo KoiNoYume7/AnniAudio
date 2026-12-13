@@ -16,6 +16,54 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.4.0] - unreleased
+
+The engine release: your settings move out of the repository, the executables
+get their final names, and the engine recovers on its own from sleep and
+unplugged devices.
+
+### Changed
+- **Your configuration now lives in your user profile**, not in the repository:
+  `%APPDATA%\AnniAudio` (mixer, scenes, hotkeys, app rules) and
+  `%LOCALAPPDATA%\AnniAudio` (logs, machine-local state). On first start the
+  engine copies the old `config\mixers\main.json`, `config\scenes\` and
+  `config\hotkeys.json` there once; the originals are left untouched.
+  `ANNIAUDIO_CONFIG_DIR` / `ANNIAUDIO_DATA_DIR` override both locations.
+- **Executables renamed:** `route_cli.exe` is now `anniaudio-engine.exe`, and
+  `anniaudio-cli.exe` is now `anniaudioctl.exe`. The launchers, autostart, TUI,
+  and checks use the new names; `stop-mixer.bat` still stops an old `route_cli`.
+  `ANNI_ROUTE_CLI` is now `ANNI_ENGINE`.
+- `anniaudio-engine mixer` no longer needs a config argument: without one it uses
+  your `main.json` (creating an empty mixer if there is none). Starting it with
+  one of the example configs in `config\mixers\` autosaves to your `main.json`,
+  so the examples stay unchanged.
+- The app rules are read from `%APPDATA%\AnniAudio\app-rules.json`; until the
+  TUI first saves a rule, `config\app-rules.json` is used as the starting point.
+- Engine source split for maintainability: the control API moved to
+  `engine/server/` (one file per resource) and the executable's entry point to
+  `engine/app/`. No API change.
+
+### Fixed
+- **Audio plays seconds late after sleep/resume.** A stalled output could fall
+  up to 4 s behind its inputs and stay that far behind. Each output now skips
+  ahead when it lags more than 100 ms, so the delay is gone within one render
+  period.
+- **Devices that disappear come back by themselves.** Unplugged or reset inputs
+  and outputs (including after sleep) are re-opened automatically when they
+  return, with a back-off from 5 s up to once a minute so a missing device does
+  not flood the log. Previously they stayed "lost" until the mixer restarted.
+- **An output that is unplugged at startup is no longer deleted** from the
+  config. It stays, with its level and mute, shows status `error`, and is used
+  again once the device returns.
+- The lint check ignored a failing licence-header check.
+
+### Added
+- C++ unit tests (`anniaudio-unit-tests.exe`, `.\anniaudio.bat check unit`).
+- clang-format style (`.clang-format`, `tools/clang_format.py`), applied to the
+  engine and enforced by the lint check.
+- The engine builds with `/W4 /WX`: compiler warnings are build failures.
+- `anniaudio-engine --help`; the engine reports its version at startup.
+
 ## [0.3.0] - unreleased
 
 The foundation release: licence, versioning and repository layout, so every

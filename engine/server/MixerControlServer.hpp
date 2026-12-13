@@ -46,12 +46,11 @@ public:
     // be bound (e.g. already in use or invalid address).
     // If apiKey is non-empty, every request must carry an "X-API-Key" header
     // matching it (SSE and WebSocket upgrades included).
-    bool start(uint16_t port,
-               const std::string& bindAddress = "127.0.0.1",
+    bool start(uint16_t port, const std::string& bindAddress = "127.0.0.1",
                const std::string& apiKey = std::string{});
     void stop();
 
-    bool     running() const noexcept { return m_running.load(); }
+    bool running() const noexcept { return m_running.load(); }
     uint16_t port() const noexcept { return m_port; }
 
     void setAutosavePath(const std::string& path);
@@ -64,9 +63,9 @@ public:
     void setShutdownHandler(std::function<void()> handler);
 
 private:
-    class Impl;
+    struct Impl;
     std::unique_ptr<Impl> m_impl;
-    std::atomic<bool> m_running{false};
+    std::atomic<bool> m_running{ false };
     uint16_t m_port = 0;
 };
 

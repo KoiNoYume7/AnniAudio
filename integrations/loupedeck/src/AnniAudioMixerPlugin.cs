@@ -26,7 +26,7 @@ namespace Loupedeck.AnniAudioMixerPlugin
     using System;
 
     // Loupedeck plugin for the AnniAudio mixer. All actions talk to the mixer
-    // control API on localhost (route_cli mixer, default port 8850) through a
+    // control API on localhost (anniaudio-engine mixer, default port 8850) through a
     // shared MixerClient; nothing touches audio devices directly.
     public class AnniAudioMixerPlugin : Plugin
     {

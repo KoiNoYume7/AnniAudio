@@ -1,0 +1,71 @@
+// AnniAudio - system-wide audio mixer for Windows 11
+// Copyright (C) 2026 KoiNoYume7
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Control API request validation.
+
+#include "UnitTest.hpp"
+
+#include "ApiJson.hpp"
+
+using namespace anniaudio::core::api;
+
+TEST_CASE("api: scene names are restricted to a safe alphabet")
+{
+    CHECK(isSafeSceneName("Night mode"));
+    CHECK(isSafeSceneName("game_2-loud"));
+    CHECK(!isSafeSceneName(""));
+    CHECK(!isSafeSceneName("../evil"));
+    CHECK(!isSafeSceneName("a/b"));
+    CHECK(!isSafeSceneName("c:\\x"));
+}
+
+TEST_CASE("api: preset paths stay relative, inside the working directory")
+{
+    CHECK(isSafePresetPath("config/presets/stream.json"));
+    CHECK(!isSafePresetPath("../outside.json"));
+    CHECK(!isSafePresetPath("C:/Windows/evil.json"));
+}
+
+TEST_CASE("api: route ids parse or answer 400")
+{
+    httplib::Response res;
+    uint32_t id = 0;
+    CHECK(parseRouteId("42", id, "group id", res));
+    CHECK(id == 42);
+    CHECK(!parseRouteId("42x", id, "group id", res));
+    CHECK(res.status == 400);
+    uint8_t tiny = 0;
+    httplib::Response res2;
+    CHECK(!parseRouteId("300", tiny, "id", res2));
+    CHECK(res2.status == 400);
+}
+
+TEST_CASE("api: field type checks name the offending field")
+{
+    httplib::Response res;
+    CHECK(checkString(nlohmann::json{ { "name", "Mic" } }, "name", res));
+    CHECK(checkString(nlohmann::json::object(), "name", res)); // absent is fine
+    CHECK(!checkString(nlohmann::json{ { "name", 5 } }, "name", res));
+    CHECK(res.status == 400);
+    CHECK(res.body.find("name") != std::string::npos);
+
+    httplib::Response res2;
+    CHECK(checkPercent(nlohmann::json{ { "volume", 150 } }, "volume", 200.0f, res2));
+    CHECK(!checkPercent(nlohmann::json{ { "volume", 250 } }, "volume", 200.0f, res2));
+    CHECK(!checkPercent(nlohmann::json{ { "volume", -1 } }, "volume", 200.0f, res2));
+}

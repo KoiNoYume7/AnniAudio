@@ -28,34 +28,42 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <filesystem>
 #include <string>
 #include <vector>
 
 namespace anniaudio::core {
 
+// A filesystem path from a UTF-8 string (config paths, scene names, JSON
+// values). Replaces std::filesystem::u8path, which C++20 deprecates.
+inline std::filesystem::path utf8Path(const std::string& s)
+{
+    return std::filesystem::path(std::u8string(s.begin(), s.end()));
+}
+
 using Microsoft::WRL::ComPtr;
 
 struct EndpointInfo {
-    std::string id;          // WASAPI device ID (e.g. \\{...}.#{...})
-    std::string name;        // Friendly name (e.g. "AnniAudio Cable 1")
-    bool        isRender;    // true = render (playback), false = capture (recording)
-    bool        isAnniAudio; // true if name contains "AnniAudio" or matches a cable config name
-    bool        isDefault;   // true if this is the Windows default for its direction
+    std::string id;   // WASAPI device ID (e.g. \\{...}.#{...})
+    std::string name; // Friendly name (e.g. "AnniAudio Cable 1")
+    bool isRender;    // true = render (playback), false = capture (recording)
+    bool isAnniAudio; // true if name contains "AnniAudio" or matches a cable config name
+    bool isDefault;   // true if this is the Windows default for its direction
 };
 
 // A running audio application session. Process loopback capture can target
 // the process ID; render/capture sessions for the same process are deduplicated.
 struct ApplicationInfo {
-    uint32_t    processId = 0;
+    uint32_t processId = 0;
     std::string name;        // executable name (e.g. "chrome.exe")
     std::string displayName; // session display name (may be empty)
     std::string windowTitle; // main window title, as an identification helper (may be empty)
     std::string endpoint;    // friendly name of the device the session lives on
-    bool        isInput = false; // true = capture, false = render
-    bool        isActive = false; // true if the reported session is currently playing
-    bool        isMuted = false;
-    float       volume = 1.0f;
-    bool        isSystem = false; // true if process id is 0 (system sounds session)
+    bool isInput = false;    // true = capture, false = render
+    bool isActive = false;   // true if the reported session is currently playing
+    bool isMuted = false;
+    float volume = 1.0f;
+    bool isSystem = false; // true if process id is 0 (system sounds session)
 };
 
 // Enumerate all active endpoints (render + capture) into EndpointInfo structs.
@@ -71,7 +79,9 @@ std::vector<ApplicationInfo> enumAudioSessions(IMMDeviceEnumerator* enumerator);
 extern const GUID KSCONST_SUBTYPE_IEEE_FLOAT;
 extern const GUID KSCONST_SUBTYPE_PCM;
 
-struct WfxDeleter { void operator()(WAVEFORMATEX* p) { CoTaskMemFree(p); } };
+struct WfxDeleter {
+    void operator()(WAVEFORMATEX* p) { CoTaskMemFree(p); }
+};
 using WfxPtr = std::unique_ptr<WAVEFORMATEX, WfxDeleter>;
 
 std::string wideToUtf8(const wchar_t* w);
@@ -84,11 +94,9 @@ bool isPcm16Wfx(const WAVEFORMATEX* wfx);
 WfxPtr makeFloatFormat(const WAVEFORMATEX* mix);
 WfxPtr tryForceFloat(IAudioClient* client, const WAVEFORMATEX* mix);
 
-ComPtr<IMMDevice> findDevice(IMMDeviceEnumerator* enumerator,
-                              EDataFlow flow, const std::string& hint);
-ComPtr<IMMDevice> findAnyDevice(IMMDeviceEnumerator* enumerator,
-                                 const std::string& hint,
-                                 EDataFlow* foundFlow);
+ComPtr<IMMDevice> findDevice(IMMDeviceEnumerator* enumerator, EDataFlow flow, const std::string& hint);
+ComPtr<IMMDevice> findAnyDevice(IMMDeviceEnumerator* enumerator, const std::string& hint,
+                                EDataFlow* foundFlow);
 
 // Initialize COM as multi-threaded on the current thread once. Safe to call
 // from any worker thread; does nothing after the first call.
@@ -110,11 +118,8 @@ std::string resolveHrtfPath(const std::string& userPath = std::string{});
 // Format conversion: src (float) -> dst (float), handling sample-rate
 // mismatch and channel-count mismatch via linear interpolation.
 // phase persists between calls.
-uint32_t convertBuffer(
-    const float* src, uint32_t srcFrames, uint32_t srcCh,
-    float*       dst, uint32_t dstMaxFrames, uint32_t dstCh,
-    double srcToDstRatio,
-    double& phase);
+uint32_t convertBuffer(const float* src, uint32_t srcFrames, uint32_t srcCh, float* dst,
+                       uint32_t dstMaxFrames, uint32_t dstCh, double srcToDstRatio, double& phase);
 
 void pcm16ToFloat(const BYTE* src, size_t sampleCount, float* dst);
 
@@ -127,7 +132,8 @@ void pcm16ToFloat(const BYTE* src, size_t sampleCount, float* dst);
 // consumers read from a snapshot of m_head and may see a slightly stale head.
 class MultiReaderRingBuffer {
 public:
-    void init(size_t capacity) {
+    void init(size_t capacity)
+    {
         m_buf.assign(capacity, 0.0f);
         m_cap = capacity;
         m_head.store(0);
@@ -135,7 +141,8 @@ public:
 
     size_t capacity() const { return m_cap; }
 
-    size_t write(const float* src, size_t n) {
+    size_t write(const float* src, size_t n)
+    {
         size_t head = m_head.load();
         for (size_t i = 0; i < n; ++i) {
             m_buf[(head + i) % m_cap] = src[i];
@@ -149,13 +156,12 @@ public:
     size_t head() const { return m_head.load(); }
 
     // Number of samples available to read from `tail`.
-    size_t available(size_t tail) const {
-        return m_head.load() - tail;
-    }
+    size_t available(size_t tail) const { return m_head.load() - tail; }
 
     // Read up to `n` samples into `dst`, advancing `tail`. Missing samples are
     // zero-filled. Returns the number of non-silent samples read.
-    size_t readOrSilence(float* dst, size_t n, size_t& tail) {
+    size_t readOrSilence(float* dst, size_t n, size_t& tail)
+    {
         size_t head = m_head.load();
         if (head - tail > m_cap) {
             // Producer has lapped this consumer; skip the overwritten samples.
@@ -170,10 +176,28 @@ public:
         return got;
     }
 
+    // readOrSilence() for a real-time consumer that must not fall behind:
+    // when more than `maxLag` samples are waiting (after a stall such as
+    // system sleep, or after clock drift between capture and render devices
+    // has accumulated), the cursor jumps forward so only `keepLag` samples
+    // remain. Without this, any backlog smaller than the buffer capacity
+    // persists forever as extra latency. Returns the samples read; sets
+    // `resynced` when the cursor jumped.
+    size_t readBounded(float* dst, size_t n, size_t& tail, size_t maxLag, size_t keepLag, bool& resynced)
+    {
+        resynced = false;
+        const size_t head = m_head.load();
+        if (head - tail > maxLag && keepLag < maxLag) {
+            tail = head - keepLag;
+            resynced = true;
+        }
+        return readOrSilence(dst, n, tail);
+    }
+
 private:
     std::vector<float> m_buf;
-    std::atomic<size_t> m_head{0};
-    size_t m_cap{0};
+    std::atomic<size_t> m_head{ 0 };
+    size_t m_cap{ 0 };
 };
 
 } // namespace anniaudio::core

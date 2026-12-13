@@ -45,8 +45,8 @@ void GroupBus::removeInput(InputProcessor& input)
 {
     std::lock_guard<std::mutex> lk(sourceMutex_);
     sources_.erase(std::remove_if(sources_.begin(), sources_.end(),
-        [&input](const std::shared_ptr<Source>& s) { return s->input == &input; }),
-        sources_.end());
+                                  [&input](const std::shared_ptr<Source>& s) { return s->input == &input; }),
+                   sources_.end());
 }
 
 void GroupBus::clearInputs()
@@ -103,14 +103,21 @@ void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels
 
     const uint32_t srcCh = InputProcessor::kProcessingChannels;
     const size_t needSamples = static_cast<size_t>(frames) * srcCh;
+    // Sources are produced at the fixed processing rate; bound how far each
+    // cursor may trail the producer (see MultiReaderRingBuffer::readBounded).
+    const size_t samplesPerMs = static_cast<size_t>(InputProcessor::kProcessingRate) * srcCh / 1000;
+    const size_t maxLag = needSamples + samplesPerMs * kMaxLagMs;
+    const size_t keepLag = needSamples + samplesPerMs * kKeepLagMs;
 
     for (auto& s : local) {
         if (!s || !s->input) continue;
         auto& ring = s->input->outputRing();
-        if (s->srcBuf.size() < needSamples)
-            s->srcBuf.resize(needSamples + static_cast<size_t>(srcCh) * 2);
+        if (s->srcBuf.size() < needSamples) s->srcBuf.resize(needSamples + static_cast<size_t>(srcCh) * 2);
 
-        size_t gotSamples = ring.readOrSilence(s->srcBuf.data(), needSamples, s->readCursor);
+        bool resynced = false;
+        size_t gotSamples =
+            ring.readBounded(s->srcBuf.data(), needSamples, s->readCursor, maxLag, keepLag, resynced);
+        if (resynced) resyncs_.fetch_add(1, std::memory_order_relaxed);
         uint32_t gotFrames = static_cast<uint32_t>(gotSamples / srcCh);
         if (gotFrames == 0) continue;
 

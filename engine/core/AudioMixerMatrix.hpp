@@ -142,8 +142,8 @@ struct MixerStateSnapshot {
 // Level ranges, in percent. Setters clamp to these; the API rejects values
 // outside them.
 constexpr float kMaxGroupVolumePct = 200.0f;
-constexpr float kMaxSendGainPct   = 200.0f;
-constexpr float kMaxMasterPct      = 200.0f;
+constexpr float kMaxSendGainPct = 200.0f;
+constexpr float kMaxMasterPct = 200.0f;
 
 class AudioMixerMatrix {
 public:
@@ -166,7 +166,7 @@ public:
     float outputMasterVolume(const std::string& outputName) const;
     float outputMasterPeak(const std::string& outputName) const;
     float outputMasterRms(const std::string& outputName) const;
-    void  setOutputMasterVolume(const std::string& outputName, float v);
+    void setOutputMasterVolume(const std::string& outputName, float v);
 
     // -----------------------------------------------------------------------
     // Inputs
@@ -226,8 +226,15 @@ public:
     // Write any pending autosave now (autosave is otherwise debounced).
     void flushAutosave();
 
+    // Device recovery, run every kMaintenanceInterval by a background thread
+    // (public so tests and tools can trigger a pass). Re-opens inputs and
+    // outputs whose device disappeared (unplugged, sleep/resume, driver reset)
+    // or could not be opened, with a growing back-off so a device that stays
+    // missing is not retried, or logged, more than once a minute.
+    void maintainDevices();
+
 private:
-    class Impl;
+    struct Impl;
     std::unique_ptr<Impl> m_impl;
     mutable std::string m_autosavePath;
     mutable uint16_t m_controlPort = 8850;
@@ -236,10 +243,11 @@ private:
 
     MixerStateSnapshot snapshotNoLock() const;
     bool saveSnapshot(const std::string& path, const MixerStateSnapshot& s) const;
-    void maybeAutosave() const;   // marks the config dirty; written by autosaveLoop()
+    void maybeAutosave() const; // marks the config dirty; written by autosaveLoop()
     void autosaveLoop();
+    void maintenanceLoop();
     bool rebuildGroupRoutesLocked(GroupId id);
-    bool addOutputLocked(const std::string& outputHint);
+    bool addOutputLocked(const std::string& outputHint, std::string* error = nullptr);
 };
 
 } // namespace anniaudio::core

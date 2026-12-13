@@ -1,0 +1,126 @@
+// AnniAudio - system-wide audio mixer for Windows 11
+// Copyright (C) 2026 KoiNoYume7
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Control API: /api/outputs.
+
+#include "ServerImpl.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace anniaudio::core {
+
+using namespace anniaudio::core::api;
+
+void MixerControlServer::Impl::registerOutputRoutes()
+{
+    svr.Post("/api/outputs", [this](const httplib::Request& req, httplib::Response& res) {
+        EnsureComInitializedOnThisThread();
+        nlohmann::json body;
+        try {
+            body = nlohmann::json::parse(req.body);
+        } catch (const std::exception&) {
+            sendError(res, 400, "invalid JSON body");
+            return;
+        }
+
+        if (!body.contains("name") || !body["name"].is_string() || body["name"].get<std::string>().empty()) {
+            sendError(res, 400, "missing required field 'name'");
+            return;
+        }
+
+        std::string name = body["name"].get<std::string>();
+        for (const auto& existing : matrix.outputNames()) {
+            if (existing == name) {
+                sendError(res, 409, "output already exists");
+                return;
+            }
+        }
+
+        std::string why;
+        if (!matrix.addOutput(name, &why)) {
+            sendError(res, 400, why.empty() ? "could not open output endpoint" : why);
+            return;
+        }
+
+        markDirty();
+        nlohmann::json j;
+        j["name"] = name;
+        j["master"] = matrix.outputMasterVolume(name);
+        sendJson(res, j, 201);
+    });
+
+    svr.Delete("/api/outputs", [this](const httplib::Request& req, httplib::Response& res) {
+        EnsureComInitializedOnThisThread();
+        nlohmann::json body;
+        try {
+            body = nlohmann::json::parse(req.body);
+        } catch (const std::exception&) {
+            sendError(res, 400, "invalid JSON body");
+            return;
+        }
+        if (!body.contains("name") || !body["name"].is_string()) {
+            sendError(res, 400, "missing required field 'name'");
+            return;
+        }
+        if (!matrix.removeOutput(body["name"].get<std::string>())) {
+            sendError(res, 404, "output not found");
+            return;
+        }
+        markDirty();
+        res.status = 204;
+    });
+
+    svr.Post("/api/outputs/master", [this](const httplib::Request& req, httplib::Response& res) {
+        nlohmann::json body;
+        try {
+            body = nlohmann::json::parse(req.body);
+        } catch (const std::exception&) {
+            sendError(res, 400, "invalid JSON body");
+            return;
+        }
+        if (!body.is_object() || !body.contains("name") ||
+            (!body.contains("volume") && !body.contains("muted"))) {
+            sendError(res, 400, "missing required field 'name' plus 'volume' and/or 'muted'");
+            return;
+        }
+        if (!checkString(body, "name", res) || !checkBool(body, "muted", res) ||
+            !checkPercent(body, "volume", kMaxMasterPct, res))
+            return;
+        std::string name = body["name"].get<std::string>();
+        const auto names = matrix.outputNames(); // one copy: find() needs a single range
+        if (std::find(names.begin(), names.end(), name) == names.end()) {
+            sendError(res, 404, "output not found");
+            return;
+        }
+        if (body.contains("volume")) matrix.setOutputMasterVolume(name, body["volume"].get<float>());
+        if (body.contains("muted")) matrix.setOutputMuted(name, body["muted"].get<bool>());
+        markDirty();
+        nlohmann::json j;
+        j["name"] = name;
+        j["master"] = matrix.outputMasterVolume(name);
+        j["muted"] = matrix.outputMuted(name);
+        sendJson(res, j);
+    });
+}
+
+} // namespace anniaudio::core

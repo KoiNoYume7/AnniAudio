@@ -34,11 +34,11 @@ namespace {
 
 struct State {
     std::mutex mtx;
-    std::condition_variable newEntry;   // waitForNew() listeners
-    std::condition_variable pendingCv;  // writer thread
+    std::condition_variable newEntry;  // waitForNew() listeners
+    std::condition_variable pendingCv; // writer thread
 
-    std::deque<Entry> ring;             // last kRingCapacity entries
-    std::deque<Entry> pending;          // not yet written to console/file
+    std::deque<Entry> ring;    // last kRingCapacity entries
+    std::deque<Entry> pending; // not yet written to console/file
     uint64_t seq = 0;
 
     Level consoleLevel = Level::Info;
@@ -63,9 +63,8 @@ std::string formatLine(const Entry& e)
     std::tm tm{};
     localtime_s(&tm, &secs);
     char ts[32];
-    std::snprintf(ts, sizeof(ts), "%04d-%02d-%02d %02d:%02d:%02d.%03d",
-                  tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
-                  tm.tm_hour, tm.tm_min, tm.tm_sec, static_cast<int>(e.timeMs % 1000));
+    std::snprintf(ts, sizeof(ts), "%04d-%02d-%02d %02d:%02d:%02d.%03d", tm.tm_year + 1900, tm.tm_mon + 1,
+                  tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, static_cast<int>(e.timeMs % 1000));
     std::string line;
     line.reserve(e.message.size() + 48);
     line += ts;
@@ -142,20 +141,36 @@ void writerLoop()
 const char* levelName(Level level)
 {
     switch (level) {
-    case Level::Debug: return "debug";
-    case Level::Info:  return "info";
-    case Level::Warn:  return "warn";
-    case Level::Error: return "error";
+    case Level::Debug:
+        return "debug";
+    case Level::Info:
+        return "info";
+    case Level::Warn:
+        return "warn";
+    case Level::Error:
+        return "error";
     }
     return "info";
 }
 
 bool parseLevel(const std::string& s, Level& out)
 {
-    if (s == "debug") { out = Level::Debug; return true; }
-    if (s == "info")  { out = Level::Info;  return true; }
-    if (s == "warn" || s == "warning") { out = Level::Warn; return true; }
-    if (s == "error") { out = Level::Error; return true; }
+    if (s == "debug") {
+        out = Level::Debug;
+        return true;
+    }
+    if (s == "info") {
+        out = Level::Info;
+        return true;
+    }
+    if (s == "warn" || s == "warning") {
+        out = Level::Warn;
+        return true;
+    }
+    if (s == "error") {
+        out = Level::Error;
+        return true;
+    }
     return false;
 }
 
@@ -218,7 +233,8 @@ void write(Level level, const char* component, const char* fmt, ...)
 
     Entry e;
     e.timeMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
+                   std::chrono::system_clock::now().time_since_epoch())
+                   .count();
     e.level = level;
     e.component = component ? component : "";
     e.message = std::move(message);
@@ -246,7 +262,10 @@ std::vector<Entry> since(uint64_t afterSeq, size_t maxCount)
     // The ring is ordered by seq; find the first entry newer than afterSeq.
     size_t first = s.ring.size();
     for (size_t i = 0; i < s.ring.size(); ++i) {
-        if (s.ring[i].seq > afterSeq) { first = i; break; }
+        if (s.ring[i].seq > afterSeq) {
+            first = i;
+            break;
+        }
     }
     size_t count = s.ring.size() - first;
     if (count > maxCount) first += count - maxCount;

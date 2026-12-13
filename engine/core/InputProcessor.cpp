@@ -47,13 +47,16 @@ namespace {
 constexpr UINT64 kDefaultBuffer100Ns = 2000000; // 200 ms shared buffer
 constexpr float kSpatialSpreadDeg = 30.0f;
 
-struct CompBand { anniaudio::dsp::FilterType type; double freq, gainDb, q; };
+struct CompBand {
+    anniaudio::dsp::FilterType type;
+    double freq, gainDb, q;
+};
 constexpr CompBand kColorComp[] = {
-    { anniaudio::dsp::FilterType::LowShelf,    70.0,   7.0, 0.707 },
-    { anniaudio::dsp::FilterType::Peak,       160.0,  -3.0, 1.2   },
-    { anniaudio::dsp::FilterType::Peak,      2500.0, -12.0, 0.8   },
-    { anniaudio::dsp::FilterType::Peak,      4000.0, -13.0, 1.1   },
-    { anniaudio::dsp::FilterType::HighShelf, 8000.0,  -4.0, 0.707 },
+    { anniaudio::dsp::FilterType::LowShelf, 70.0, 7.0, 0.707 },
+    { anniaudio::dsp::FilterType::Peak, 160.0, -3.0, 1.2 },
+    { anniaudio::dsp::FilterType::Peak, 2500.0, -12.0, 0.8 },
+    { anniaudio::dsp::FilterType::Peak, 4000.0, -13.0, 1.1 },
+    { anniaudio::dsp::FilterType::HighShelf, 8000.0, -4.0, 0.707 },
 };
 
 bool parseApplicationPid(const std::string& s, uint32_t& pid)
@@ -83,7 +86,8 @@ public:
 
     MultiReaderRingBuffer& outputRing() { return ring_; }
 
-    void setDirection(float az, float el) {
+    void setDirection(float az, float el)
+    {
         reqAz_.store(az);
         reqEl_.store(el);
         dirDirty_.store(true);
@@ -148,20 +152,20 @@ private:
 
     MultiReaderRingBuffer ring_;
 
-    std::atomic<bool> running_{false};
-    std::atomic<bool> started_{false};
-    std::atomic<bool> dirDirty_{false};
-    std::atomic<float> reqAz_{0.0f};
-    std::atomic<float> reqEl_{0.0f};
+    std::atomic<bool> running_{ false };
+    std::atomic<bool> started_{ false };
+    std::atomic<bool> dirDirty_{ false };
+    std::atomic<float> reqAz_{ 0.0f };
+    std::atomic<float> reqEl_{ 0.0f };
     float appliedAz_ = 0.0f;
     float appliedEl_ = 0.0f;
 
-    std::atomic<float> peak_{0.0f};
-    std::atomic<float> rms_{0.0f};
+    std::atomic<float> peak_{ 0.0f };
+    std::atomic<float> rms_{ 0.0f };
 
     // Set when WASAPI reports the endpoint gone (unplugged/disabled); the
     // capture thread then exits and the input stays silent until re-created.
-    std::atomic<bool> deviceLost_{false};
+    std::atomic<bool> deviceLost_{ false };
     // Reason the last init()/start() failed; written only on the control thread.
     std::string lastError_;
 };
@@ -169,16 +173,46 @@ private:
 InputProcessor::InputProcessor() : p(std::make_unique<Impl>()) {}
 InputProcessor::~InputProcessor() = default;
 
-bool InputProcessor::init(const InputProcessorConfig& cfg) { return p->init(cfg); }
-bool InputProcessor::start() { return p->start(); }
-void InputProcessor::stop() { p->stop(); }
-bool InputProcessor::running() const { return p->running(); }
-MultiReaderRingBuffer& InputProcessor::outputRing() { return p->outputRing(); }
-void InputProcessor::setDirection(float az, float el) { p->setDirection(az, el); }
-float InputProcessor::peak() const { return p->peak(); }
-float InputProcessor::rms() const { return p->rms(); }
-bool InputProcessor::deviceLost() const { return p->deviceLost(); }
-std::string InputProcessor::lastError() const { return p->lastError(); }
+bool InputProcessor::init(const InputProcessorConfig& cfg)
+{
+    return p->init(cfg);
+}
+bool InputProcessor::start()
+{
+    return p->start();
+}
+void InputProcessor::stop()
+{
+    p->stop();
+}
+bool InputProcessor::running() const
+{
+    return p->running();
+}
+MultiReaderRingBuffer& InputProcessor::outputRing()
+{
+    return p->outputRing();
+}
+void InputProcessor::setDirection(float az, float el)
+{
+    p->setDirection(az, el);
+}
+float InputProcessor::peak() const
+{
+    return p->peak();
+}
+float InputProcessor::rms() const
+{
+    return p->rms();
+}
+bool InputProcessor::deviceLost() const
+{
+    return p->deviceLost();
+}
+std::string InputProcessor::lastError() const
+{
+    return p->lastError();
+}
 
 // Log an error for this input and remember it as lastError_. Always returns false
 // so init paths can `return fail(...)`.
@@ -203,8 +237,8 @@ bool InputProcessor::Impl::init(const InputProcessorConfig& cfg)
 
     EnsureComInitializedOnThisThread();
 
-    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
-                                  CLSCTX_ALL, IID_PPV_ARGS(&enumerator_));
+    HRESULT hr =
+        CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator_));
     if (FAILED(hr) || !enumerator_) {
         return fail("CoCreateInstance(MMDeviceEnumerator) failed 0x%08X", (unsigned)hr);
     }
@@ -235,7 +269,8 @@ bool InputProcessor::Impl::openEndpointCapture(const std::string& sourceHint)
 
     HRESULT hr = dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
                                reinterpret_cast<void**>(captureAC_.GetAddressOf()));
-    if (FAILED(hr) || !captureAC_) return fail("could not activate '%s' (0x%08X)", sourceHint.c_str(), (unsigned)hr);
+    if (FAILED(hr) || !captureAC_)
+        return fail("could not activate '%s' (0x%08X)", sourceHint.c_str(), (unsigned)hr);
 
     WAVEFORMATEX* raw = nullptr;
     hr = captureAC_->GetMixFormat(&raw);
@@ -245,15 +280,15 @@ bool InputProcessor::Impl::openEndpointCapture(const std::string& sourceHint)
     WfxPtr forced = tryForceFloat(captureAC_.Get(), captureFmt_.get());
     if (forced) captureFmt_ = std::move(forced);
 
-    captureCh_      = captureFmt_->nChannels;
-    captureRate_    = captureFmt_->nSamplesPerSec;
+    captureCh_ = captureFmt_->nChannels;
+    captureRate_ = captureFmt_->nSamplesPerSec;
     captureIsFloat_ = isFloatWfx(captureFmt_.get());
 
     DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
     if (captureIsLoopback_) flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
 
-    hr = captureAC_->Initialize(AUDCLNT_SHAREMODE_SHARED, flags,
-                                kDefaultBuffer100Ns, 0, captureFmt_.get(), nullptr);
+    hr = captureAC_->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, kDefaultBuffer100Ns, 0, captureFmt_.get(),
+                                nullptr);
     if (FAILED(hr)) {
         captureAC_.Reset();
         return fail("capture Initialize failed 0x%08X (device busy or in exclusive mode?)", (unsigned)hr);
@@ -266,14 +301,16 @@ bool InputProcessor::Impl::openEndpointCapture(const std::string& sourceHint)
     }
     hr = captureAC_->SetEventHandle(captureEvent_);
     if (FAILED(hr)) {
-        CloseHandle(captureEvent_); captureEvent_ = nullptr;
+        CloseHandle(captureEvent_);
+        captureEvent_ = nullptr;
         captureAC_.Reset();
         return fail("capture SetEventHandle failed 0x%08X", (unsigned)hr);
     }
 
     hr = captureAC_->GetService(IID_PPV_ARGS(&captureSvc_));
     if (FAILED(hr) || !captureSvc_) {
-        CloseHandle(captureEvent_); captureEvent_ = nullptr;
+        CloseHandle(captureEvent_);
+        captureEvent_ = nullptr;
         captureAC_.Reset();
         return false;
     }
@@ -282,7 +319,8 @@ bool InputProcessor::Impl::openEndpointCapture(const std::string& sourceHint)
     if (FAILED(hr) || captureBufFrames_ == 0) captureBufFrames_ = captureRate_ / 100;
 
     ANNI_LOGI("input", "'%s' capturing %s%s: %u Hz, %u ch, %s", cfg_.name.c_str(), sourceHint.c_str(),
-              captureIsLoopback_ ? " (loopback)" : "", captureRate_, captureCh_, captureIsFloat_ ? "float" : "pcm");
+              captureIsLoopback_ ? " (loopback)" : "", captureRate_, captureCh_,
+              captureIsFloat_ ? "float" : "pcm");
     return true;
 }
 
@@ -294,7 +332,8 @@ bool InputProcessor::Impl::openApplicationLoopback(uint32_t pid)
     WAVEFORMATEXTENSIBLE wfex;
     initProcessLoopbackFormat(wfex);
 
-    DWORD flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
+    DWORD flags =
+        AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
     HRESULT hr = captureAC_->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 0, 0,
                                         reinterpret_cast<const WAVEFORMATEX*>(&wfex), nullptr);
     if (FAILED(hr)) {
@@ -309,14 +348,16 @@ bool InputProcessor::Impl::openApplicationLoopback(uint32_t pid)
     }
     hr = captureAC_->SetEventHandle(captureEvent_);
     if (FAILED(hr)) {
-        CloseHandle(captureEvent_); captureEvent_ = nullptr;
+        CloseHandle(captureEvent_);
+        captureEvent_ = nullptr;
         captureAC_.Reset();
         return fail("SetEventHandle failed for pid %u: 0x%08X", pid, (unsigned)hr);
     }
 
     hr = captureAC_->GetService(IID_PPV_ARGS(&captureSvc_));
     if (FAILED(hr) || !captureSvc_) {
-        CloseHandle(captureEvent_); captureEvent_ = nullptr;
+        CloseHandle(captureEvent_);
+        captureEvent_ = nullptr;
         captureAC_.Reset();
         return false;
     }
@@ -324,19 +365,21 @@ bool InputProcessor::Impl::openApplicationLoopback(uint32_t pid)
     hr = captureAC_->GetBufferSize(&captureBufFrames_);
     if (FAILED(hr) || captureBufFrames_ == 0) captureBufFrames_ = wfex.Format.nSamplesPerSec / 100;
 
-    captureCh_      = wfex.Format.nChannels;
-    captureRate_    = wfex.Format.nSamplesPerSec;
+    captureCh_ = wfex.Format.nChannels;
+    captureRate_ = wfex.Format.nSamplesPerSec;
     captureIsFloat_ = true;
     captureIsLoopback_ = true;
 
-    ANNI_LOGI("input", "'%s' capturing pid %u: %u Hz, %u ch, float", cfg_.name.c_str(), pid, captureRate_, captureCh_);
+    ANNI_LOGI("input", "'%s' capturing pid %u: %u Hz, %u ch, float", cfg_.name.c_str(), pid, captureRate_,
+              captureCh_);
     return true;
 }
 
 bool InputProcessor::Impl::setupDsp(const InputProcessorConfig& cfg)
 {
     srcToProcRatio_ = static_cast<double>(kProcessingRate) / static_cast<double>(captureRate_);
-    cvtMax_ = static_cast<uint32_t>(std::ceil(static_cast<double>(captureBufFrames_) * srcToProcRatio_)) + kProcessingChannels;
+    cvtMax_ = static_cast<uint32_t>(std::ceil(static_cast<double>(captureBufFrames_) * srcToProcRatio_)) +
+              kProcessingChannels;
 
     setupDspBuffers(captureBufFrames_);
 
@@ -351,8 +394,8 @@ bool InputProcessor::Impl::setupDsp(const InputProcessorConfig& cfg)
                 ANNI_LOGI("input", "'%s': denoise enabled (%u ch)", cfg_.name.c_str(), captureCh_);
             }
         } else {
-            ANNI_LOGW("input", "'%s': denoise skipped, capture rate %u Hz != 48000 Hz",
-                      cfg_.name.c_str(), captureRate_);
+            ANNI_LOGW("input", "'%s': denoise skipped, capture rate %u Hz != 48000 Hz", cfg_.name.c_str(),
+                      captureRate_);
         }
     }
 
@@ -365,8 +408,8 @@ bool InputProcessor::Impl::setupDsp(const InputProcessorConfig& cfg)
         dsp_.eq->prepare(static_cast<double>(captureRate_), captureCh_);
         ANNI_LOGI("input", "'%s': voice EQ enabled", cfg_.name.c_str());
     } else if (!cfg.eqPreset.empty()) {
-        ANNI_LOGW("input", "'%s': unknown eq preset '%s' (available: voice)",
-                  cfg_.name.c_str(), cfg.eqPreset.c_str());
+        ANNI_LOGW("input", "'%s': unknown eq preset '%s' (available: voice)", cfg_.name.c_str(),
+                  cfg.eqPreset.c_str());
     }
 
     if (cfg.spatial) {
@@ -387,11 +430,11 @@ bool InputProcessor::Impl::setupDsp(const InputProcessorConfig& cfg)
             for (const auto& b : kColorComp) dsp_.colorEq->addBand(b.type, b.freq, b.gainDb, b.q);
             dsp_.colorEq->prepare(static_cast<double>(kProcessingRate), kProcessingChannels);
 
-            ANNI_LOGI("input", "'%s': spatial enabled (az=%.0f el=%.0f, %u taps @ %u Hz)",
-                      cfg_.name.c_str(), cfg.azimuth, cfg.elevation,
-                         dsp_.spatialL->irLength(), kProcessingRate);
+            ANNI_LOGI("input", "'%s': spatial enabled (az=%.0f el=%.0f, %u taps @ %u Hz)", cfg_.name.c_str(),
+                      cfg.azimuth, cfg.elevation, dsp_.spatialL->irLength(), kProcessingRate);
         } else {
-            ANNI_LOGW("input", "'%s': spatial disabled, HRTF '%s' failed to load", cfg_.name.c_str(), sofa.c_str());
+            ANNI_LOGW("input", "'%s': spatial disabled, HRTF '%s' failed to load", cfg_.name.c_str(),
+                      sofa.c_str());
             dsp_.spatialL.reset();
             dsp_.spatialR.reset();
         }
@@ -422,7 +465,8 @@ bool InputProcessor::Impl::start()
 
     HRESULT hr = captureAC_->Start();
     if (FAILED(hr)) {
-        CloseHandle(stopEvent_); stopEvent_ = nullptr;
+        CloseHandle(stopEvent_);
+        stopEvent_ = nullptr;
         return fail("capture Start failed 0x%08X", (unsigned)hr);
     }
 
@@ -449,8 +493,14 @@ void InputProcessor::Impl::stop()
 
 void InputProcessor::Impl::cleanup()
 {
-    if (captureEvent_) { CloseHandle(captureEvent_); captureEvent_ = nullptr; }
-    if (stopEvent_) { CloseHandle(stopEvent_); stopEvent_ = nullptr; }
+    if (captureEvent_) {
+        CloseHandle(captureEvent_);
+        captureEvent_ = nullptr;
+    }
+    if (stopEvent_) {
+        CloseHandle(stopEvent_);
+        stopEvent_ = nullptr;
+    }
     captureSvc_.Reset();
     captureAC_.Reset();
     captureFmt_.reset();
@@ -528,18 +578,20 @@ void InputProcessor::Impl::processPacket()
     if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
         std::fill_n(captureTmp_.data(), sampleCount, 0.0f);
     } else if (captureIsFloat_) {
-        std::copy(reinterpret_cast<const float*>(data),
-                  reinterpret_cast<const float*>(data) + sampleCount,
+        std::copy(reinterpret_cast<const float*>(data), reinterpret_cast<const float*>(data) + sampleCount,
                   captureTmp_.data());
     } else {
         pcm16ToFloat(data, sampleCount, captureTmp_.data());
     }
 
     if (dsp_.denoiser) dsp_.denoiser->process(captureTmp_.data(), frames, captureCh_);
-    if (dsp_.eq)       dsp_.eq->process(captureTmp_.data(), frames, captureCh_);
+    if (dsp_.eq) dsp_.eq->process(captureTmp_.data(), frames, captureCh_);
 
     // Extract front left/right (mono -> duplicate) at capture rate.
-    if (chL_.size() < frames) { chL_.resize(frames); chR_.resize(frames); }
+    if (chL_.size() < frames) {
+        chL_.resize(frames);
+        chR_.resize(frames);
+    }
     const uint32_t cc = captureCh_;
     for (uint32_t f = 0; f < frames; ++f) {
         const float* fr = &captureTmp_[static_cast<size_t>(f) * cc];
@@ -548,16 +600,16 @@ void InputProcessor::Impl::processPacket()
     }
 
     if (dsp_.spatialL) {
-        uint32_t oL = convertBuffer(chL_.data(), frames, 1,
-                                    resL_.data(), static_cast<uint32_t>(resL_.size()), 1,
-                                    srcToProcRatio_, srcPhaseL_);
-        uint32_t oR = convertBuffer(chR_.data(), frames, 1,
-                                    resR_.data(), static_cast<uint32_t>(resR_.size()), 1,
-                                    srcToProcRatio_, srcPhaseR_);
+        uint32_t oL = convertBuffer(chL_.data(), frames, 1, resL_.data(), static_cast<uint32_t>(resL_.size()),
+                                    1, srcToProcRatio_, srcPhaseL_);
+        uint32_t oR = convertBuffer(chR_.data(), frames, 1, resR_.data(), static_cast<uint32_t>(resR_.size()),
+                                    1, srcToProcRatio_, srcPhaseR_);
         const uint32_t outFrames = std::min(oL, oR);
 
-        if (spkTmp_.size() < static_cast<size_t>(outFrames) * 2) spkTmp_.resize(static_cast<size_t>(outFrames) * 2 + 2);
-        if (mixTmp_.size() < static_cast<size_t>(outFrames) * 2) mixTmp_.resize(static_cast<size_t>(outFrames) * 2 + 2);
+        if (spkTmp_.size() < static_cast<size_t>(outFrames) * 2)
+            spkTmp_.resize(static_cast<size_t>(outFrames) * 2 + 2);
+        if (mixTmp_.size() < static_cast<size_t>(outFrames) * 2)
+            mixTmp_.resize(static_cast<size_t>(outFrames) * 2 + 2);
 
         std::fill_n(mixTmp_.data(), static_cast<size_t>(outFrames) * 2, 0.0f);
         dsp_.spatialL->process(resL_.data(), spkTmp_.data(), outFrames);
@@ -571,11 +623,9 @@ void InputProcessor::Impl::processPacket()
         ring_.write(mixTmp_.data(), static_cast<size_t>(outFrames) * kProcessingChannels);
     } else {
         // Non-spatial: resample the stereo L/R pair directly into mixTmp.
-        uint32_t outFrames = convertBuffer(
-            captureTmp_.data(), frames, captureCh_,
-            mixTmp_.data(), static_cast<uint32_t>(mixTmp_.size() / kProcessingChannels),
-            kProcessingChannels,
-            srcToProcRatio_, srcPhaseL_);
+        uint32_t outFrames = convertBuffer(captureTmp_.data(), frames, captureCh_, mixTmp_.data(),
+                                           static_cast<uint32_t>(mixTmp_.size() / kProcessingChannels),
+                                           kProcessingChannels, srcToProcRatio_, srcPhaseL_);
 
         // convertBuffer zeros extra channels, but for mono it only copies L and zeroes R.
         // Duplicate mono to both channels for a proper stereo feed.

@@ -18,7 +18,7 @@
 
 """Shared fixtures: one sandbox mixer per test session.
 
-The sandbox is a separate route_cli process on a free port with a temporary
+The sandbox is a separate engine process on a free port with a temporary
 config; it never touches the live mixer or config/mixers/main.json.
 """
 

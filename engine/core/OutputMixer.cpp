@@ -42,15 +42,19 @@ namespace anniaudio::core {
 namespace {
 
 constexpr UINT64 kDefaultBuffer100Ns = 2000000; // 200 ms shared buffer
-constexpr float  kLimiterCeilingDb = -0.1f;     // brickwall limiter ceiling
-constexpr float  kLimiterCeiling = 0.988553f;   // 10^(-0.1/20)
+constexpr float kLimiterCeilingDb = -0.1f;      // brickwall limiter ceiling
+constexpr float kLimiterCeiling = 0.988553f;    // 10^(-0.1/20)
 
 } // namespace
 
 class OutputMixer::Impl {
 public:
     Impl() = default;
-    ~Impl() { stop(); release(); }
+    ~Impl()
+    {
+        stop();
+        release();
+    }
 
     bool init(const std::string& outputHint);
     bool start();
@@ -59,18 +63,20 @@ public:
     bool deviceLost() const { return deviceLost_.load(); }
     const std::string& lastError() const { return lastError_; }
 
-    void addGroupBus(std::shared_ptr<GroupBus> bus) {
+    void addGroupBus(std::shared_ptr<GroupBus> bus)
+    {
         std::lock_guard<std::mutex> lk(busesMutex_);
-        if (std::find(buses_.begin(), buses_.end(), bus) == buses_.end())
-            buses_.push_back(bus);
+        if (std::find(buses_.begin(), buses_.end(), bus) == buses_.end()) buses_.push_back(bus);
     }
-    void removeGroupBus(const GroupBus* bus) {
+    void removeGroupBus(const GroupBus* bus)
+    {
         std::lock_guard<std::mutex> lk(busesMutex_);
         buses_.erase(std::remove_if(buses_.begin(), buses_.end(),
-            [bus](const std::shared_ptr<GroupBus>& b) { return b.get() == bus; }),
-            buses_.end());
+                                    [bus](const std::shared_ptr<GroupBus>& b) { return b.get() == bus; }),
+                     buses_.end());
     }
-    void clearGroupBuses() {
+    void clearGroupBuses()
+    {
         std::lock_guard<std::mutex> lk(busesMutex_);
         buses_.clear();
     }
@@ -112,35 +118,83 @@ private:
     std::mutex busesMutex_;
     std::vector<std::shared_ptr<GroupBus>> buses_;
 
-    std::atomic<bool> running_{false};
-    std::atomic<bool> started_{false};
-    std::atomic<float> masterVolume_{1.0f};
-    std::atomic<bool> masterMuted_{false};
-    std::atomic<float> masterPeak_{0.0f};
-    std::atomic<float> masterRms_{0.0f};
-    std::atomic<bool> deviceLost_{false};
+    std::atomic<bool> running_{ false };
+    std::atomic<bool> started_{ false };
+    std::atomic<float> masterVolume_{ 1.0f };
+    std::atomic<bool> masterMuted_{ false };
+    std::atomic<float> masterPeak_{ 0.0f };
+    std::atomic<float> masterRms_{ 0.0f };
+    std::atomic<bool> deviceLost_{ false };
     std::string lastError_;
 };
 
 OutputMixer::OutputMixer() : p(std::make_unique<Impl>()) {}
 OutputMixer::~OutputMixer() = default;
 
-bool OutputMixer::init(const std::string& outputHint) { return p->init(outputHint); }
-bool OutputMixer::start() { return p->start(); }
-void OutputMixer::stop() { p->stop(); }
-bool OutputMixer::running() const { return p->running(); }
-void OutputMixer::addGroupBus(std::shared_ptr<GroupBus> bus) { p->addGroupBus(bus); }
-void OutputMixer::removeGroupBus(const GroupBus* bus) { p->removeGroupBus(bus); }
-void OutputMixer::clearGroupBuses() { p->clearGroupBuses(); }
-void OutputMixer::setMasterVolume(float v) { p->setMasterVolume(v); }
-void OutputMixer::setMasterMuted(bool muted) { p->setMasterMuted(muted); }
-float OutputMixer::masterVolume() const { return p->masterVolume(); }
-bool OutputMixer::masterMuted() const { return p->masterMuted(); }
-float OutputMixer::masterPeak() const { return p->masterPeak(); }
-float OutputMixer::masterRms() const { return p->masterRms(); }
-const std::string& OutputMixer::outputName() const { return p->outputName(); }
-bool OutputMixer::deviceLost() const { return p->deviceLost(); }
-std::string OutputMixer::lastError() const { return p->lastError(); }
+bool OutputMixer::init(const std::string& outputHint)
+{
+    return p->init(outputHint);
+}
+bool OutputMixer::start()
+{
+    return p->start();
+}
+void OutputMixer::stop()
+{
+    p->stop();
+}
+bool OutputMixer::running() const
+{
+    return p->running();
+}
+void OutputMixer::addGroupBus(std::shared_ptr<GroupBus> bus)
+{
+    p->addGroupBus(bus);
+}
+void OutputMixer::removeGroupBus(const GroupBus* bus)
+{
+    p->removeGroupBus(bus);
+}
+void OutputMixer::clearGroupBuses()
+{
+    p->clearGroupBuses();
+}
+void OutputMixer::setMasterVolume(float v)
+{
+    p->setMasterVolume(v);
+}
+void OutputMixer::setMasterMuted(bool muted)
+{
+    p->setMasterMuted(muted);
+}
+float OutputMixer::masterVolume() const
+{
+    return p->masterVolume();
+}
+bool OutputMixer::masterMuted() const
+{
+    return p->masterMuted();
+}
+float OutputMixer::masterPeak() const
+{
+    return p->masterPeak();
+}
+float OutputMixer::masterRms() const
+{
+    return p->masterRms();
+}
+const std::string& OutputMixer::outputName() const
+{
+    return p->outputName();
+}
+bool OutputMixer::deviceLost() const
+{
+    return p->deviceLost();
+}
+std::string OutputMixer::lastError() const
+{
+    return p->lastError();
+}
 
 bool OutputMixer::Impl::fail(const char* fmt, ...)
 {
@@ -163,8 +217,8 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
 
     EnsureComInitializedOnThisThread();
 
-    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
-                                  CLSCTX_ALL, IID_PPV_ARGS(&enumerator_));
+    HRESULT hr =
+        CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator_));
     if (FAILED(hr) || !enumerator_) {
         return fail("CoCreateInstance(MMDeviceEnumerator) failed 0x%08X", (unsigned)hr);
     }
@@ -176,7 +230,8 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
 
     hr = renderDev_->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
                               reinterpret_cast<void**>(renderAC_.GetAddressOf()));
-    if (FAILED(hr) || !renderAC_) return fail("could not activate '%s' (0x%08X)", outputHint.c_str(), (unsigned)hr);
+    if (FAILED(hr) || !renderAC_)
+        return fail("could not activate '%s' (0x%08X)", outputHint.c_str(), (unsigned)hr);
 
     // Render at a fixed 48 kHz stereo float format and let the WASAPI engine
     // resample/channel-convert to the endpoint. This keeps the OutputMixer path
@@ -188,12 +243,12 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
     std::memcpy(raw, &wfex, sizeof(WAVEFORMATEXTENSIBLE));
     renderFmt_.reset(raw);
 
-    renderCh_      = wfex.Format.nChannels;
-    renderRate_    = wfex.Format.nSamplesPerSec;
+    renderCh_ = wfex.Format.nChannels;
+    renderRate_ = wfex.Format.nSamplesPerSec;
 
     DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
-    hr = renderAC_->Initialize(AUDCLNT_SHAREMODE_SHARED, flags,
-                               kDefaultBuffer100Ns, 0, renderFmt_.get(), nullptr);
+    hr = renderAC_->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, kDefaultBuffer100Ns, 0, renderFmt_.get(),
+                               nullptr);
     if (FAILED(hr)) {
         renderAC_.Reset();
         return fail("render Initialize for '%s' failed 0x%08X (device busy or in exclusive mode?)",
@@ -210,14 +265,16 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
     }
     hr = renderAC_->SetEventHandle(renderEvent_);
     if (FAILED(hr)) {
-        CloseHandle(renderEvent_); renderEvent_ = nullptr;
+        CloseHandle(renderEvent_);
+        renderEvent_ = nullptr;
         renderAC_.Reset();
         return fail("render SetEventHandle failed 0x%08X", (unsigned)hr);
     }
 
     hr = renderAC_->GetService(IID_PPV_ARGS(&renderSvc_));
     if (FAILED(hr) || !renderSvc_) {
-        CloseHandle(renderEvent_); renderEvent_ = nullptr;
+        CloseHandle(renderEvent_);
+        renderEvent_ = nullptr;
         renderAC_.Reset();
         return false;
     }
@@ -243,7 +300,8 @@ bool OutputMixer::Impl::start()
 
     HRESULT hr = renderAC_->Start();
     if (FAILED(hr)) {
-        CloseHandle(stopEvent_); stopEvent_ = nullptr;
+        CloseHandle(stopEvent_);
+        stopEvent_ = nullptr;
         return fail("render Start for '%s' failed 0x%08X", outputName_.c_str(), (unsigned)hr);
     }
 
@@ -266,7 +324,10 @@ void OutputMixer::Impl::stop()
         started_.store(false);
     }
 
-    if (stopEvent_) { CloseHandle(stopEvent_); stopEvent_ = nullptr; }
+    if (stopEvent_) {
+        CloseHandle(stopEvent_);
+        stopEvent_ = nullptr;
+    }
     thread_ = std::thread();
     masterPeak_.store(0.0f);
     masterRms_.store(0.0f);
@@ -276,7 +337,10 @@ void OutputMixer::Impl::stop()
 
 void OutputMixer::Impl::release()
 {
-    if (renderEvent_) { CloseHandle(renderEvent_); renderEvent_ = nullptr; }
+    if (renderEvent_) {
+        CloseHandle(renderEvent_);
+        renderEvent_ = nullptr;
+    }
     renderSvc_.Reset();
     renderAC_.Reset();
     renderDev_.Reset();
@@ -361,14 +425,14 @@ void OutputMixer::Impl::processRender()
         float scale = ceiling / maxAbs;
         for (size_t i = 0; i < outSamples; ++i) {
             float v = fbuf[i] * scale;
-            if (v >  1.0f) v =  1.0f;
+            if (v > 1.0f) v = 1.0f;
             if (v < -1.0f) v = -1.0f;
             fbuf[i] = v;
         }
     } else {
         for (size_t i = 0; i < outSamples; ++i) {
             float v = fbuf[i];
-            if (v >  1.0f) v =  1.0f;
+            if (v > 1.0f) v = 1.0f;
             if (v < -1.0f) v = -1.0f;
             fbuf[i] = v;
         }

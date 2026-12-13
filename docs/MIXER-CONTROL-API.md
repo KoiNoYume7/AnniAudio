@@ -6,8 +6,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # AnniAudio — Mixer Control API
 
-The mixer (`route_cli mixer`) exposes an HTTP+SSE control API (default `127.0.0.1:8850`).
-Any client — the Textual TUI, the Loupedeck plugin, the `anniaudio-cli` standalone CLI,
+The mixer (`anniaudio-engine mixer`) exposes an HTTP+SSE control API (default `127.0.0.1:8850`).
+Any client — the Textual TUI, the Loupedeck plugin, the `anniaudioctl` standalone CLI,
 a future graphical UI, or a manual `curl` script — is just another consumer of this API.
 The bind address and API key are configurable in the mixer JSON (`bindAddress`, `apiKey`);
 This supersedes the earlier MIDI-CC-binding approach that lived directly inside
@@ -22,7 +22,7 @@ If `apiKey` is set in the mixer config, every request must include the header:
 X-API-Key: <apiKey>
 ```
 
-`anniaudio-cli` accepts `--api-key <key>` for this. Requests without a matching
+`anniaudioctl` accepts `--api-key <key>` for this. Requests without a matching
 key are rejected with `401 Unauthorized`. The same header must be sent during the
 WebSocket handshake (`/api/ws`). Binding to `0.0.0.0` (or any non-loopback
 address) without an `apiKey` produces a warning log but is not blocked.
@@ -31,14 +31,14 @@ address) without an `apiKey` produces a warning log but is not blocked.
 
 ## Why not MIDI-in-the-mixer-config
 
-The first pass wired MIDI CC/note messages directly into `route_cli mixer` (a
+The first pass wired MIDI CC/note messages directly into `anniaudio-engine mixer` (a
 `"midi"` block in the mixer JSON, parsed and bound to mixer controls at startup).
 It worked, but it was the wrong shape:
 
-- It only worked while `route_cli mixer` itself was running with stdin attached —
+- It only worked while `anniaudio-engine mixer` itself was running with stdin attached —
   no GUI, no multi-client access, no way for a Logitech/Loupedeck **plugin** (which
   runs inside the Logi Plugin Service host process, not as a child of
-  `route_cli`) to participate.
+  `anniaudio-engine`) to participate.
 - MIDI CC numbers are not a stable, discoverable protocol — every user has to go
   run a separate "monitor raw MIDI" tool and hand-edit numbers into JSON.
 - It coupled a specific input device's protocol (MIDI) to the mixer's core, when
@@ -46,7 +46,7 @@ It worked, but it was the wrong shape:
 
 The correct shape: the mixer exposes a **generic control API**. Anything — a
 graphical UI, a Loupedeck plugin, a future physical device, our own CLI — becomes
-just another client of that API. `route_cli midi` remains as a small standalone
+just another client of that API. `anniaudio-engine midi` remains as a small standalone
 diagnostic (list MIDI devices, print raw messages) with no special relationship to
 the mixer.
 
@@ -261,7 +261,7 @@ public:
 };
 ```
 
-`route_cli mixer`'s interactive text commands (`o <n>`, `+`, `-`, `v <n> <vol>`,
+`anniaudio-engine mixer`'s interactive text commands (`o <n>`, `+`, `-`, `v <n> <vol>`,
 `m <n>`) still address groups and outputs by their **1-based position in the
 current listing** for human convenience at a terminal.
 
@@ -269,7 +269,7 @@ current listing** for human convenience at a terminal.
 
 ## Control API surface
 
-Embedded HTTP server inside the `route_cli mixer` process, bound to
+Embedded HTTP server inside the `anniaudio-engine mixer` process, bound to
 `127.0.0.1:<port>` (default port **8850**, configurable via a `--port`/`-p` CLI
 flag or a `controlPort` field in the mixer JSON). A `controlPort` value of `0`
 disables the control API entirely. Built on **cpp-httplib** (single-header,
@@ -303,7 +303,7 @@ and nothing is changed.
 | `POST`   | `/api/outputs`          | `{ name }`                                      | Add a render output by endpoint name |
 | `DELETE` | `/api/outputs`          | `{ name }`                                      | Remove an output and disconnect every group from it |
 | `POST`   | `/api/outputs/master`   | `{ name, volume?, muted? }`                     | Set an output's master volume and/or mute (at least one of `volume`/`muted` required) |
-| `GET`    | `/api/scenes`           | —                                               | List saved scenes (`config/scenes/*.json`) |
+| `GET`    | `/api/scenes`           | —                                               | List saved scenes (`%APPDATA%\AnniAudio\scenes\*.json`) |
 | `POST`   | `/api/scenes/save`      | `{ name }`                                      | Snapshot current levels (group volumes/mutes/send gains, output masters/mutes) as a named scene |
 | `POST`   | `/api/scenes/apply`     | `{ name }`                                      | Apply a scene by matching group/output NAMES; instant level overlay, never a topology change. Returns `{ applied, missing }` |
 | `POST`   | `/api/presets/save`     | `{ path? }`                                     | Write current live state to a preset file; empty `path` writes the autosave file. Saving elsewhere does **not** change where autosave writes. Returns `{ path }` |
@@ -321,7 +321,7 @@ and nothing is changed.
 A failed input is retried when its config changes, otherwise at most every 5 s
 (on the next change), so a missing device does not flood the log.
 
-**Logging.** `route_cli mixer` writes `logs/mixer.log` (rotated at 5 MB, 3 kept;
+**Logging.** `anniaudio-engine mixer` writes `%LOCALAPPDATA%\AnniAudio\logs\mixer.log` (rotated at 5 MB, 3 kept;
 `--log-file`, `--log-level debug|info|warn|error`). Every 4xx/5xx response and
 every mutation (at debug level) is logged with component `http`.
 
@@ -372,9 +372,9 @@ Plugin Service and hot-reloads it. See `integrations/loupedeck/README.md` for de
   `cmdMixer`. Mixer JSON files are now pure presets. The current shape is
   `inputs`, `groups`, and `outputs`. Legacy shapes (`output` + `strips`, or
   `outputs` + `routes`) may still be accepted and converted automatically on load.
-- Kept: `route_cli midi list` / `route_cli midi <device-hint>` as a standalone
+- Kept: `anniaudio-engine midi list` / `anniaudio-engine midi <device-hint>` as a standalone
   diagnostic with no relationship to the mixer.
-- `route_cli mixer` drives `AudioMixerMatrix`, which owns `InputProcessor`
+- `anniaudio-engine mixer` drives `AudioMixerMatrix`, which owns `InputProcessor`
   (one per input), `GroupBus` (one per group+output pair), and `OutputMixer` (one
   per output). The interactive text commands resolve position → group/output at the
   point of use.

@@ -36,9 +36,8 @@ public:
     HMIDIIN handle = nullptr;
     Callback callback;
 
-    static void CALLBACK midiInProc(HMIDIIN hMidiIn, UINT wMsg,
-                                    DWORD_PTR dwInstance,
-                                    DWORD_PTR dwParam1, DWORD_PTR dwParam2)
+    static void CALLBACK midiInProc(HMIDIIN hMidiIn, UINT wMsg, DWORD_PTR dwInstance, DWORD_PTR dwParam1,
+                                    DWORD_PTR dwParam2)
     {
         (void)hMidiIn;
         (void)dwParam2;
@@ -48,8 +47,8 @@ public:
         if (wMsg == MIM_DATA) {
             MidiMessage msg;
             msg.status = static_cast<uint8_t>(dwParam1 & 0xFF);
-            msg.data1  = static_cast<uint8_t>((dwParam1 >> 8) & 0xFF);
-            msg.data2  = static_cast<uint8_t>((dwParam1 >> 16) & 0xFF);
+            msg.data1 = static_cast<uint8_t>((dwParam1 >> 8) & 0xFF);
+            msg.data2 = static_cast<uint8_t>((dwParam1 >> 16) & 0xFF);
             self->callback(msg);
         }
     }
@@ -60,8 +59,9 @@ namespace {
 static bool nameContains(const std::string& hay, const std::string& needle)
 {
     if (needle.empty()) return true;
-    auto it = std::search(hay.begin(), hay.end(), needle.begin(), needle.end(),
-        [](char a, char b){ return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); });
+    auto it = std::search(hay.begin(), hay.end(), needle.begin(), needle.end(), [](char a, char b) {
+        return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+    });
     return it != hay.end();
 }
 
@@ -78,7 +78,10 @@ static std::string wideToUtf8(const wchar_t* w)
 } // anonymous namespace
 
 MidiInput::MidiInput() : m_impl(std::make_unique<Impl>()) {}
-MidiInput::~MidiInput() { close(); }
+MidiInput::~MidiInput()
+{
+    close();
+}
 
 std::vector<std::string> MidiInput::listDevices()
 {
@@ -118,8 +121,7 @@ bool MidiInput::open(const std::string& nameHint, Callback cb)
 
     MMRESULT r = midiInOpen(&m_impl->handle, static_cast<UINT>(deviceId),
                             reinterpret_cast<DWORD_PTR>(&Impl::midiInProc),
-                            reinterpret_cast<DWORD_PTR>(m_impl.get()),
-                            CALLBACK_FUNCTION);
+                            reinterpret_cast<DWORD_PTR>(m_impl.get()), CALLBACK_FUNCTION);
     if (r != MMSYSERR_NOERROR) {
         ANNI_LOGE("midi", "midiInOpen failed: %u", static_cast<unsigned>(r));
         return false;

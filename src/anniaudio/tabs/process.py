@@ -33,7 +33,7 @@ from textual.widgets import Button, RichLog, Static
 from .. import checks
 from ..client import MixerClient, MixerUnavailable
 from ..mixer_process import find_mixer_processes, kill, start_mixer
-from ..paths import live_config_path, route_cli_path
+from ..paths import engine_path, live_config_path
 from ..widgets.confirm import ConfirmScreen
 from ..widgets.header import format_uptime
 
@@ -87,7 +87,7 @@ class ProcessPane(Vertical):
         procs = await asyncio.to_thread(find_mixer_processes)
         app = self.app
         h = app.health
-        exe = route_cli_path()
+        exe = engine_path()
         t = Text()
         t.append("Target    ", style="bold")
         t.append(f"{app.target.label} on 127.0.0.1:{app.target.port}\n")
@@ -104,7 +104,7 @@ class ProcessPane(Vertical):
         if procs:
             t.append(", ".join(f"pid {p.pid} ({p.memory_kb // 1024} MB)" for p in procs) + "\n")
         else:
-            t.append("no route_cli.exe running\n", style="dim")
+            t.append("no engine running\n", style="dim")
         t.append("Binary    ", style="bold")
         if exe.exists():
             from datetime import datetime
@@ -174,7 +174,7 @@ class ProcessPane(Vertical):
         except FileNotFoundError as e:
             self.log(str(e), "red")
             return
-        self.log(f"Started route_cli (pid {p.pid}), waiting for the API…")
+        self.log(f"Started the engine (pid {p.pid}), waiting for the API…")
         if await self._wait_up(port, 15):
             self.log("Mixer is up.", "bold green")
         else:
@@ -241,7 +241,7 @@ class ProcessPane(Vertical):
         except FileNotFoundError as e:
             self.log(str(e), "red")
             return
-        self.log(f"Started route_cli (pid {p.pid})…")
+        self.log(f"Started the engine (pid {p.pid})…")
         ok = await self._wait_up(self._live_port(), 15)
         self.log("Mixer is up." if ok else "Mixer did not come back; see Logs → Log file.",
                  "bold green" if ok else "bold red")

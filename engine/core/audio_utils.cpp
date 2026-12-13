@@ -34,10 +34,12 @@
 
 namespace anniaudio::core {
 
-const GUID KSCONST_SUBTYPE_IEEE_FLOAT =
-    { 0x00000003, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 } };
-const GUID KSCONST_SUBTYPE_PCM =
-    { 0x00000001, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 } };
+const GUID KSCONST_SUBTYPE_IEEE_FLOAT = {
+    0x00000003, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 }
+};
+const GUID KSCONST_SUBTYPE_PCM = {
+    0x00000001, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 }
+};
 
 std::string wideToUtf8(const wchar_t* w)
 {
@@ -63,7 +65,8 @@ std::string friendlyName(IMMDevice* dev)
 {
     ComPtr<IPropertyStore> props;
     if (FAILED(dev->OpenPropertyStore(STGM_READ, &props))) return {};
-    PROPVARIANT pv; PropVariantInit(&pv);
+    PROPVARIANT pv;
+    PropVariantInit(&pv);
     props->GetValue(PKEY_Device_FriendlyName, &pv);
     std::string name = (pv.vt == VT_LPWSTR) ? wideToUtf8(pv.pwszVal) : std::string{};
     PropVariantClear(&pv);
@@ -73,16 +76,17 @@ std::string friendlyName(IMMDevice* dev)
 bool nameContains(const std::string& hay, const std::string& needle)
 {
     if (needle.empty()) return true;
-    return std::search(hay.begin(), hay.end(), needle.begin(), needle.end(),
-        [](char a, char b){ return std::tolower((unsigned char)a) == std::tolower((unsigned char)b); })
-        != hay.end();
+    return std::search(hay.begin(), hay.end(), needle.begin(), needle.end(), [](char a, char b) {
+               return std::tolower((unsigned char)a) == std::tolower((unsigned char)b);
+           }) != hay.end();
 }
 
 bool isFloatWfx(const WAVEFORMATEX* wfx)
 {
     if (!wfx) return false;
     if (wfx->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) return true;
-    if (wfx->wFormatTag == WAVE_FORMAT_EXTENSIBLE && wfx->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) {
+    if (wfx->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
+        wfx->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) {
         auto wfex = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(wfx);
         return IsEqualGUID(wfex->SubFormat, KSCONST_SUBTYPE_IEEE_FLOAT);
     }
@@ -93,7 +97,8 @@ bool isPcm16Wfx(const WAVEFORMATEX* wfx)
 {
     if (!wfx) return false;
     if (wfx->wFormatTag == WAVE_FORMAT_PCM) return wfx->wBitsPerSample == 16;
-    if (wfx->wFormatTag == WAVE_FORMAT_EXTENSIBLE && wfx->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) {
+    if (wfx->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
+        wfx->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) {
         auto wfex = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(wfx);
         return IsEqualGUID(wfex->SubFormat, KSCONST_SUBTYPE_PCM) && wfex->Format.wBitsPerSample == 16;
     }
@@ -110,16 +115,16 @@ WfxPtr makeFloatFormat(const WAVEFORMATEX* mix)
     DWORD rate = mix->nSamplesPerSec;
     WORD bytes = ch * sizeof(float);
 
-    wfex->Format.wFormatTag      = WAVE_FORMAT_EXTENSIBLE;
-    wfex->Format.nChannels       = ch;
-    wfex->Format.nSamplesPerSec  = rate;
+    wfex->Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+    wfex->Format.nChannels = ch;
+    wfex->Format.nSamplesPerSec = rate;
     wfex->Format.nAvgBytesPerSec = rate * bytes;
-    wfex->Format.nBlockAlign     = bytes;
-    wfex->Format.wBitsPerSample  = 32;
-    wfex->Format.cbSize          = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+    wfex->Format.nBlockAlign = bytes;
+    wfex->Format.wBitsPerSample = 32;
+    wfex->Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
     wfex->Samples.wValidBitsPerSample = 32;
-    wfex->dwChannelMask          = (ch == 1) ? SPEAKER_FRONT_CENTER : (SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT);
-    wfex->SubFormat              = KSCONST_SUBTYPE_IEEE_FLOAT;
+    wfex->dwChannelMask = (ch == 1) ? SPEAKER_FRONT_CENTER : (SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT);
+    wfex->SubFormat = KSCONST_SUBTYPE_IEEE_FLOAT;
 
     return WfxPtr(reinterpret_cast<WAVEFORMATEX*>(wfex));
 }
@@ -142,26 +147,29 @@ WfxPtr tryForceFloat(IAudioClient* client, const WAVEFORMATEX* mix)
     return nullptr;
 }
 
-ComPtr<IMMDevice> findDevice(IMMDeviceEnumerator* enumerator,
-                              EDataFlow flow, const std::string& hint)
+ComPtr<IMMDevice> findDevice(IMMDeviceEnumerator* enumerator, EDataFlow flow, const std::string& hint)
 {
     ComPtr<IMMDevice> result;
-    if (hint.empty()) { enumerator->GetDefaultAudioEndpoint(flow, eConsole, &result); return result; }
+    if (hint.empty()) {
+        enumerator->GetDefaultAudioEndpoint(flow, eConsole, &result);
+        return result;
+    }
     ComPtr<IMMDeviceCollection> col;
     if (FAILED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &col))) return result;
-    UINT count = 0; col->GetCount(&count);
+    UINT count = 0;
+    col->GetCount(&count);
     for (UINT i = 0; i < count; ++i) {
         ComPtr<IMMDevice> dev;
         if (SUCCEEDED(col->Item(i, &dev)) && nameContains(friendlyName(dev.Get()), hint)) {
-            result = dev; break;
+            result = dev;
+            break;
         }
     }
     return result;
 }
 
-ComPtr<IMMDevice> findAnyDevice(IMMDeviceEnumerator* enumerator,
-                                 const std::string& hint,
-                                 EDataFlow* foundFlow)
+ComPtr<IMMDevice> findAnyDevice(IMMDeviceEnumerator* enumerator, const std::string& hint,
+                                EDataFlow* foundFlow)
 {
     ComPtr<IMMDevice> renderDev;
     ComPtr<IMMDevice> captureDev;
@@ -169,23 +177,33 @@ ComPtr<IMMDevice> findAnyDevice(IMMDeviceEnumerator* enumerator,
     for (EDataFlow flow : flows) {
         ComPtr<IMMDeviceCollection> col;
         if (FAILED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &col))) continue;
-        UINT count = 0; col->GetCount(&count);
+        UINT count = 0;
+        col->GetCount(&count);
         for (UINT i = 0; i < count; ++i) {
             ComPtr<IMMDevice> dev;
             if (SUCCEEDED(col->Item(i, &dev)) && nameContains(friendlyName(dev.Get()), hint)) {
-                if (flow == eRender) renderDev = dev;
-                else captureDev = dev;
+                if (flow == eRender)
+                    renderDev = dev;
+                else
+                    captureDev = dev;
                 break;
             }
         }
     }
     if (captureDev && renderDev) {
-        ANNI_LOGW("devices", "name '%s' matches both render and capture endpoints. Using capture.", hint.c_str());
+        ANNI_LOGW("devices", "name '%s' matches both render and capture endpoints. Using capture.",
+                  hint.c_str());
         *foundFlow = eCapture;
         return captureDev;
     }
-    if (captureDev) { *foundFlow = eCapture; return captureDev; }
-    if (renderDev) { *foundFlow = eRender; return renderDev; }
+    if (captureDev) {
+        *foundFlow = eCapture;
+        return captureDev;
+    }
+    if (renderDev) {
+        *foundFlow = eRender;
+        return renderDev;
+    }
     *foundFlow = eAll;
     return nullptr;
 }
@@ -200,18 +218,21 @@ void EnsureComInitializedOnThisThread()
 
 namespace {
 
-class ProcessLoopbackActivationHandler :
-    public IActivateAudioInterfaceCompletionHandler,
-    public IAgileObject {
+class ProcessLoopbackActivationHandler : public IActivateAudioInterfaceCompletionHandler,
+                                         public IAgileObject {
 public:
     ProcessLoopbackActivationHandler() : m_ref(1), m_event(CreateEvent(nullptr, FALSE, FALSE, nullptr)) {}
-    ~ProcessLoopbackActivationHandler() { if (m_event) CloseHandle(m_event); }
+    ~ProcessLoopbackActivationHandler()
+    {
+        if (m_event) CloseHandle(m_event);
+    }
 
     HANDLE eventHandle() const { return m_event; }
     HRESULT result() const { return m_result; }
     IAudioClient* client() const { return m_client.Get(); }
 
-    STDMETHOD(QueryInterface)(REFIID riid, void** ppv) override {
+    STDMETHOD(QueryInterface)(REFIID riid, void** ppv) override
+    {
         if (IsEqualIID(riid, IID_IUnknown) ||
             IsEqualIID(riid, __uuidof(IActivateAudioInterfaceCompletionHandler))) {
             *ppv = static_cast<IActivateAudioInterfaceCompletionHandler*>(this);
@@ -226,13 +247,15 @@ public:
     }
 
     STDMETHOD_(ULONG, AddRef)() override { return InterlockedIncrement(&m_ref); }
-    STDMETHOD_(ULONG, Release)() override {
+    STDMETHOD_(ULONG, Release)() override
+    {
         ULONG c = InterlockedDecrement(&m_ref);
         if (c == 0) delete this;
         return c;
     }
 
-    STDMETHOD(ActivateCompleted)(IActivateAudioInterfaceAsyncOperation* operation) override {
+    STDMETHOD(ActivateCompleted)(IActivateAudioInterfaceAsyncOperation* operation) override
+    {
         m_result = E_FAIL;
         if (!operation) {
             SetEvent(m_event);
@@ -279,12 +302,8 @@ ComPtr<IAudioClient> activateProcessLoopbackClient(uint32_t pid, DWORD timeoutMs
     handler.Attach(new ProcessLoopbackActivationHandler());
 
     ComPtr<IActivateAudioInterfaceAsyncOperation> asyncOp;
-    HRESULT hr = ActivateAudioInterfaceAsync(
-        VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-        __uuidof(IAudioClient),
-        &pv,
-        handler.Get(),
-        &asyncOp);
+    HRESULT hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient),
+                                             &pv, handler.Get(), &asyncOp);
     if (FAILED(hr)) {
         ANNI_LOGW("devices", "ActivateAudioInterfaceAsync failed 0x%08X", (unsigned)hr);
         return nullptr;
@@ -310,16 +329,16 @@ ComPtr<IAudioClient> activateProcessLoopbackClient(uint32_t pid, DWORD timeoutMs
 
 bool initProcessLoopbackFormat(WAVEFORMATEXTENSIBLE& wfex)
 {
-    wfex.Format.wFormatTag      = WAVE_FORMAT_EXTENSIBLE;
-    wfex.Format.nChannels       = 2;
-    wfex.Format.nSamplesPerSec  = 48000;
-    wfex.Format.wBitsPerSample  = 32;
-    wfex.Format.nBlockAlign     = wfex.Format.nChannels * sizeof(float);
+    wfex.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+    wfex.Format.nChannels = 2;
+    wfex.Format.nSamplesPerSec = 48000;
+    wfex.Format.wBitsPerSample = 32;
+    wfex.Format.nBlockAlign = wfex.Format.nChannels * sizeof(float);
     wfex.Format.nAvgBytesPerSec = wfex.Format.nSamplesPerSec * wfex.Format.nBlockAlign;
-    wfex.Format.cbSize          = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+    wfex.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
     wfex.Samples.wValidBitsPerSample = 32;
-    wfex.dwChannelMask          = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
-    wfex.SubFormat              = KSCONST_SUBTYPE_IEEE_FLOAT;
+    wfex.dwChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+    wfex.SubFormat = KSCONST_SUBTYPE_IEEE_FLOAT;
     return true;
 }
 
@@ -333,9 +352,10 @@ std::string resolveHrtfPath(const std::string& userPath)
     // directory and the repo root (<root>/build/bin/<Config>/route_cli.exe), so
     // they work no matter where the mixer was started from (e.g. autostart).
     std::vector<std::string> bases{ "" };
-    char rootEnv[MAX_PATH] = {0};
-    if (GetEnvironmentVariableA("ANNI_ROOT", rootEnv, MAX_PATH) > 0) bases.push_back(std::string(rootEnv) + "/");
-    char exePath[MAX_PATH] = {0};
+    char rootEnv[MAX_PATH] = { 0 };
+    if (GetEnvironmentVariableA("ANNI_ROOT", rootEnv, MAX_PATH) > 0)
+        bases.push_back(std::string(rootEnv) + "/");
+    char exePath[MAX_PATH] = { 0 };
     if (GetModuleFileNameA(nullptr, exePath, MAX_PATH) > 0) {
         std::string dir(exePath);
         size_t slash = dir.find_last_of("\\/");
@@ -373,7 +393,8 @@ std::vector<EndpointInfo> enumEndpoints(IMMDeviceEnumerator* enumerator)
     enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &defRender);
     enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, &defCapture);
 
-    wchar_t* defRenderId = nullptr; wchar_t* defCaptureId = nullptr;
+    wchar_t* defRenderId = nullptr;
+    wchar_t* defCaptureId = nullptr;
     if (defRender) defRender->GetId(&defRenderId);
     if (defCapture) defCapture->GetId(&defCaptureId);
     std::string defRenderStr = defRenderId ? wideToUtf8(defRenderId) : "";
@@ -385,34 +406,30 @@ std::vector<EndpointInfo> enumEndpoints(IMMDeviceEnumerator* enumerator)
         EDataFlow flow = (pass == 0) ? eRender : eCapture;
         ComPtr<IMMDeviceCollection> col;
         if (FAILED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &col))) continue;
-        UINT count = 0; col->GetCount(&count);
+        UINT count = 0;
+        col->GetCount(&count);
         for (UINT i = 0; i < count; ++i) {
             ComPtr<IMMDevice> dev;
             if (FAILED(col->Item(i, &dev))) continue;
-            wchar_t* id = nullptr; dev->GetId(&id);
+            wchar_t* id = nullptr;
+            dev->GetId(&id);
             std::string idStr = id ? wideToUtf8(id) : "";
             if (id) CoTaskMemFree(id);
             std::string name = friendlyName(dev.Get());
-            bool isDefault = (flow == eRender)
-                ? (idStr == defRenderStr)
-                : (idStr == defCaptureStr);
-            out.push_back({ idStr, name, flow == eRender,
-                            nameContains(name, "AnniAudio"), isDefault });
+            bool isDefault = (flow == eRender) ? (idStr == defRenderStr) : (idStr == defCaptureStr);
+            out.push_back({ idStr, name, flow == eRender, nameContains(name, "AnniAudio"), isDefault });
         }
     }
     return out;
 }
 
-uint32_t convertBuffer(
-    const float* src, uint32_t srcFrames, uint32_t srcCh,
-    float*       dst, uint32_t dstMaxFrames, uint32_t dstCh,
-    double srcToDstRatio,
-    double& phase)
+uint32_t convertBuffer(const float* src, uint32_t srcFrames, uint32_t srcCh, float* dst,
+                       uint32_t dstMaxFrames, uint32_t dstCh, double srcToDstRatio, double& phase)
 {
     uint32_t dstFrame = 0;
     while (dstFrame < dstMaxFrames) {
-        auto   idx0  = static_cast<uint32_t>(phase);
-        double frac  = phase - idx0;
+        auto idx0 = static_cast<uint32_t>(phase);
+        double frac = phase - idx0;
         uint32_t idx1 = std::min(idx0 + 1, srcFrames - 1);
 
         if (idx0 >= srcFrames) break;
@@ -423,8 +440,7 @@ uint32_t convertBuffer(
             float s1 = src[idx1 * srcCh + c];
             dst[dstFrame * dstCh + c] = s0 + static_cast<float>(frac) * (s1 - s0);
         }
-        for (uint32_t c = chsToCopy; c < dstCh; ++c)
-            dst[dstFrame * dstCh + c] = 0.0f;
+        for (uint32_t c = chsToCopy; c < dstCh; ++c) dst[dstFrame * dstCh + c] = 0.0f;
 
         phase += 1.0 / srcToDstRatio;
         ++dstFrame;
@@ -488,7 +504,10 @@ static BOOL CALLBACK collectWindowTitle(HWND hwnd, LPARAM lp)
 // pid -> (parent pid, exe name) for every running process. Used to find a
 // window title for processes that render audio in a windowless child (e.g.
 // browser audio utility processes).
-struct ProcParent { DWORD ppid = 0; std::string exe; };
+struct ProcParent {
+    DWORD ppid = 0;
+    std::string exe;
+};
 static std::unordered_map<DWORD, ProcParent> processParentTable()
 {
     std::unordered_map<DWORD, ProcParent> table;
@@ -520,7 +539,8 @@ std::vector<ApplicationInfo> enumAudioSessions(IMMDeviceEnumerator* enumerator)
     for (EDataFlow flow : flows) {
         ComPtr<IMMDeviceCollection> col;
         if (FAILED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &col))) continue;
-        UINT devCount = 0; col->GetCount(&devCount);
+        UINT devCount = 0;
+        col->GetCount(&devCount);
         for (UINT d = 0; d < devCount; ++d) {
             ComPtr<IMMDevice> dev;
             if (FAILED(col->Item(d, &dev))) continue;
@@ -613,7 +633,10 @@ std::vector<ApplicationInfo> enumAudioSessions(IMMDeviceEnumerator* enumerator)
         DWORD cur = kv.first;
         for (int hop = 0; hop < 4; ++hop) {
             auto t = titles.find(cur);
-            if (t != titles.end()) { info.windowTitle = t->second; break; }
+            if (t != titles.end()) {
+                info.windowTitle = t->second;
+                break;
+            }
             auto p = parents.find(cur);
             if (p == parents.end()) break;
             auto pp = parents.find(p->second.ppid);

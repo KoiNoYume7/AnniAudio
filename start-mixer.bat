@@ -21,26 +21,20 @@ setlocal
 
 cd /d "%~dp0"
 
-if not exist "build\bin\Release\route_cli.exe" (
-    echo ERROR: route_cli.exe not found. Build it first with:
-    echo   cmake --build build --target route_cli --config Release
+set "ENGINE=build\bin\Release\anniaudio-engine.exe"
+if not exist "%ENGINE%" (
+    echo ERROR: anniaudio-engine.exe not found. Build it first with:
+    echo   cmake --build build --target anniaudio-engine --config Release
     pause
     exit /b 1
 )
 
-set CONFIG=%~1
-if "%CONFIG%"=="" (
-    if not exist "config\mixers\main.json" (
-        if exist "config\mixers\default.json" (
-            copy /Y "config\mixers\default.json" "config\mixers\main.json" >nul
-        ) else (
-            echo ERROR: No mixer config found. Create config\mixers\main.json or default.json.
-            pause
-            exit /b 1
-        )
-    )
-    set CONFIG=config\mixers\main.json
+:: Without an argument the engine uses %APPDATA%\AnniAudio\mixers\main.json,
+:: creating it (or migrating the pre-0.4.0 config\mixers\main.json) on first run.
+if "%~1"=="" (
+    echo Starting the mixer on port 8850...
+    start "AnniAudio Mixer" "%ENGINE%" mixer --port 8850
+) else (
+    echo Starting the mixer with %~1 on port 8850...
+    start "AnniAudio Mixer" "%ENGINE%" mixer "%~1" --port 8850
 )
-
-echo Starting mixer with %CONFIG% on port 8850...
-start "AnniAudio Mixer" "build\bin\Release\route_cli.exe" mixer "%CONFIG%" --port 8850

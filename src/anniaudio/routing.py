@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .models import Application, Endpoint, Group, MixerState
-from .paths import repo_root, state_dir
+from .paths import app_rules_path, app_rules_template, state_dir
 
 try:  # optional: only needed for VAC (cable) routing
     import winappaudiorouter as _war
@@ -124,18 +124,26 @@ def configured_routes(pids: list[int]) -> dict[int, str]:
     return routes
 
 
-# -- app rules (config/app-rules.json) -----------------------------------------
+# -- app rules (%APPDATA%/AnniAudio/app-rules.json) ----------------------------
 
 class AppRules:
-    def __init__(self, path: Path | None = None):
-        self.path = path or repo_root() / "config" / "app-rules.json"
+    """Semi-automatic assignment rules.
+
+    Read from the user's copy; until the first save, the tracked starter file
+    in the repository (config/app-rules.json) stands in for it.
+    """
+
+    def __init__(self, path: Path | None = None, template: Path | None = None):
+        self.path = path or app_rules_path()
+        self.template = template if template is not None else (None if path else app_rules_template())
         self.rules: list[dict] = []
         self.ignore: list[str] = []
         self.load()
 
     def load(self) -> None:
+        source = self.path if self.path.exists() or self.template is None else self.template
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            data = json.loads(source.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
         self.rules = list(data.get("rules", []))

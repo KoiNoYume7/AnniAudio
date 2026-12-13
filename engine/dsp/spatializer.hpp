@@ -75,24 +75,24 @@ public:
     // smoother when the tail is kept.
     void reset() noexcept;
 
-    bool     ready() const noexcept { return ready_; }
+    bool ready() const noexcept { return ready_; }
     uint32_t irLength() const noexcept { return irLen_; }
     uint32_t fftSize() const noexcept { return nfft_; }
-    double   sampleRate() const noexcept { return sampleRate_; }
-    float    azimuth() const noexcept { return azimuthDeg_; }
-    float    elevation() const noexcept { return elevationDeg_; }
+    double sampleRate() const noexcept { return sampleRate_; }
+    float azimuth() const noexcept { return azimuthDeg_; }
+    float elevation() const noexcept { return elevationDeg_; }
 
 private:
     struct Impl;
-    std::unique_ptr<Impl> p_;   // hides kiss_fftr/mysofa types from the header
+    std::unique_ptr<Impl> p_; // hides kiss_fftr/mysofa types from the header
 
-    bool     ready_ = false;
+    bool ready_ = false;
     uint32_t irLen_ = 0;
     uint32_t nfft_ = 0;
     uint32_t maxBlock_ = 0;
-    double   sampleRate_ = 0.0;
-    float    azimuthDeg_ = 0.0f;
-    float    elevationDeg_ = 0.0f;
+    double sampleRate_ = 0.0;
+    float azimuthDeg_ = 0.0f;
+    float elevationDeg_ = 0.0f;
 };
 
 } // namespace anniaudio::dsp

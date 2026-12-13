@@ -31,7 +31,7 @@ first run (Python 3.11+). Without the launcher: `pip install -e .[dev]`, then
 | Key | Tab | What it is for |
 |---|---|---|
 | `F1` | Mixer | Groups (virtual cables) and outputs: levels, routing, DSP, scenes |
-| `F2` | Logs | Live mixer log with level / component / text filters, follow, pause, export, and reading `logs/mixer.log` directly when the mixer is down |
+| `F2` | Logs | Live mixer log with level / component / text filters, follow, pause, export, and reading `%LOCALAPPDATA%\AnniAudio\logs\mixer.log` directly when the mixer is down |
 | `F3` | Tests | Run lint, build, DSP checks, API tests, TUI tests; per-test failures and full output; rerun failed; cancel |
 | `F4` | Process | Mixer process info; build; start / stop / restart (asks first: stopping interrupts audio); start a sandbox mixer |
 | `F5` | Events | What changed in the mixer state, event by event (meter-only updates hidden) |
@@ -44,8 +44,8 @@ inputs/outputs.
 
 ### Sandbox
 
-A sandbox is a separate `route_cli mixer` process on a free port with an empty
-temporary config. It never touches `config/mixers/main.json` and starts with no
+A sandbox is a separate `anniaudio-engine mixer` process on a free port with an empty
+temporary config. It never touches `%APPDATA%\AnniAudio\mixers\main.json` and starts with no
 outputs, so nothing is audible until you add one. The API tests use the same
 sandbox (outputs muted at 0 %). Per-app routing is disabled in sandbox mode
 because it changes system-wide Windows settings.

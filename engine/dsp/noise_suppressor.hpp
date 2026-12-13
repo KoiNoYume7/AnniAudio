@@ -47,7 +47,7 @@ public:
     void process(float* interleaved, uint32_t frames, uint32_t channels);
 
     bool prepared() const noexcept { return prepared_; }
-    int  frameSize() const noexcept { return frameSize_; }
+    int frameSize() const noexcept { return frameSize_; }
 
 private:
     void cleanup();

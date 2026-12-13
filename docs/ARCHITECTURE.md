@@ -13,7 +13,7 @@ long-term design that is not yet implemented, see `docs/DESIGN-FUTURE.md`.
 
 ## Design Principles
 
-**One process.** Everything runs in a single background service (`route_cli mixer`). No inter-process complexity for the core audio chain.
+**One process.** Everything runs in a single background service (`anniaudio-engine mixer`). No inter-process complexity for the core audio chain.
 
 **Driver-first (eventually).** The goal is to own a virtual WDM device so apps see it as real hardware. The driver in `driver/` builds but is not yet Microsoft-signed, so it cannot load on a normal Windows install. Daily use today uses WASAPI loopback plus a third-party virtual cable (e.g. VB-Cable) for application routing.
 
@@ -21,7 +21,7 @@ long-term design that is not yet implemented, see `docs/DESIGN-FUTURE.md`.
 
 **API-first.** Every feature exposed by the TUI or plugin is also exposed by the local REST+SSE control API. The UI is just a client.
 
-**Config as source of truth.** All mixer state lives in `config/mixers/main.json` (autosaved while running) and supporting files under `config/`. Restart the mixer and it restores exactly.
+**Config as source of truth.** All mixer state lives in `%APPDATA%\AnniAudio\mixers\main.json` (autosaved while running) and supporting files under `config/`. Restart the mixer and it restores exactly.
 
 ---
 
@@ -29,15 +29,18 @@ long-term design that is not yet implemented, see `docs/DESIGN-FUTURE.md`.
 
 | Directory | What it is | Status |
 |---|---|---|
-| `engine/core/` | `audio_core` static library: `AudioMixerMatrix`, `InputProcessor`, `GroupBus`, `OutputMixer`, `MixerControlServer`, `audio_utils`, `global_hotkeys`, `midi_input` | Active |
+| `engine/app/` | `anniaudio-engine.exe`: command entry points (`list`, `default`, `midi`, `mixer`) and data locations/migration (`AppPaths`) | Active |
+| `engine/core/` | `audio_core` static library: `AudioMixerMatrix`, `InputProcessor`, `GroupBus`, `OutputMixer`, `audio_utils`, `global_hotkeys`, `midi_input`, `log` | Active |
+| `engine/server/` | `audio_server` static library: `MixerControlServer` (REST + SSE), one `*Routes.cpp` per resource, `ApiJson` helpers | Active |
 | `engine/dsp/` | `audio_dsp` static library: `EqChain`, `NoiseSuppressor`, `Spatializer` | Active |
-| `engine/cli/` | `anniaudio-cli`, the standalone command-line client of the control API | Active |
+| `engine/cli/` | `anniaudioctl`, the standalone command-line client of the control API | Active |
 | `src/anniaudio/` | Python package: Textual TUI (mixer + developer tabs), async API client, sandbox mixer, checks | Active |
 | `tests/` | pytest suites: control API against a sandbox mixer, TUI, project invariants | Active |
 | `integrations/loupedeck/` | Loupedeck / Logi Actions C# plugin that talks to the control API | Active |
 | `driver/` | WDM PortCls virtual audio driver source and `.inf` template (MS-PL); `driver/tools/` holds the build/sign/install scripts and the `anniaudio.ps1` control panel | Built but unsigned |
+| `engine/tests/unit/` | C++ unit tests (`anniaudio-unit-tests`), built by default | Active |
 | `engine/tests/` | Phase-0 POCs (`poc_*`) and verification tools (`test_input_processor`, `test_new_pipeline`, `test_mixer_matrix`) | Not built by default; see `docs/CONTRIBUTING.md` |
-| `config/` | Mixer configs, scenes, app-rules, presets, cables | Runtime state |
+| `config/` | Example mixer configs, app-rules template, presets, cables. Your own config lives in `%APPDATA%\AnniAudio` (see `docs/CONFIG.md`) | Examples |
 
 ---
 
@@ -174,7 +177,7 @@ SOFA files can be loaded via `libmysofa`.
 
 **Technology:** `cpp-httplib` — header-only HTTP server, MIT licensed: https://github.com/yhirose/cpp-httplib
 
-**Current implementation:** The mixer process (`route_cli mixer`) embeds an HTTP+SSE server bound to `127.0.0.1` on the configured `controlPort` (default **8850**, set by the `--port` CLI flag or a `controlPort` field in the mixer JSON). It is loopback-only and has no authentication. The full endpoint list is in `docs/MIXER-CONTROL-API.md`.
+**Current implementation:** The mixer process (`anniaudio-engine mixer`) embeds an HTTP+SSE server bound to `127.0.0.1` on the configured `controlPort` (default **8850**, set by the `--port` CLI flag or a `controlPort` field in the mixer JSON). It is loopback-only and has no authentication. The full endpoint list is in `docs/MIXER-CONTROL-API.md`.
 
 The server runs a thread pool for HTTP handlers and a dedicated broadcast thread for SSE. Every state change broadcasts a full `state` event to connected clients.
 
@@ -183,11 +186,11 @@ The server runs a thread pool for HTTP handlers and a dedicated broadcast thread
 ## Layer 5 — Config System
 
 **Files:**
-- `config/mixers/main.json` — live autosaved mixer state (`running`, `controlPort`, `inputs`, `groups`, `outputs`).
-- `config/scenes/*.json` — named level overlays (group volumes/mutes/send gains, output masters/mutes).
+- `%APPDATA%\AnniAudio\mixers\main.json` — live autosaved mixer state (`running`, `controlPort`, `inputs`, `groups`, `outputs`).
+- `%APPDATA%\AnniAudio\scenes\*.json` — named level overlays (group volumes/mutes/send gains, output masters/mutes).
 - `config/app-rules.json` — semi-automatic app assignment rules for the TUI.
 - `config/presets/*.json` — biquad EQ band lists.
-- `config/hotkeys.json` — optional global hotkey bindings loaded by `route_cli mixer`.
+- `%APPDATA%\AnniAudio\hotkeys.json` — optional global hotkey bindings loaded by `anniaudio-engine mixer`.
 - `config/cables.json` — virtual cable list used by `driver/tools/generate-inf.ps1`.
 
 **Technology:** nlohmann/json — header-only, MIT licensed: https://github.com/nlohmann/json

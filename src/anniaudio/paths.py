@@ -16,12 +16,25 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Locations of the repo, binaries, configs and logs."""
+"""Locations of the repo, the engine binary, user configs, logs and state.
+
+Same layout as the engine (engine/app/AppPaths.cpp) and the shared
+``anni.paths`` convention: nothing is written next to the code.
+
+    config  %APPDATA%\\AnniAudio        mixers\\main.json, scenes\\, hotkeys.json, app-rules.json
+    data    %LOCALAPPDATA%\\AnniAudio   logs\\mixer.log, state\\
+
+ANNIAUDIO_CONFIG_DIR / ANNIAUDIO_DATA_DIR override both (the sandbox uses them).
+"""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
+
+ENGINE_EXE = "anniaudio-engine.exe"
+LEGACY_ENGINE_EXE = "route_cli.exe"   # before 0.4.0; may still be running
+DEFAULT_PORT = 8850
 
 
 def repo_root() -> Path:
@@ -29,43 +42,58 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def route_cli_path() -> Path:
-    """The mixer executable.
+def engine_path() -> Path:
+    """The engine executable.
 
-    ANNI_ROUTE_CLI overrides; otherwise the Release build, then the Debug build.
+    ANNI_ENGINE overrides; otherwise the Release build, then the Debug build.
     The returned path may not exist (not built yet); callers report that.
     """
-    override = os.environ.get("ANNI_ROUTE_CLI")
+    override = os.environ.get("ANNI_ENGINE")
     if override:
         return Path(override)
     root = repo_root()
     for config in ("Release", "Debug"):
-        candidate = root / "build" / "bin" / config / "route_cli.exe"
+        candidate = root / "build" / "bin" / config / ENGINE_EXE
         if candidate.exists():
             return candidate
-    return root / "build" / "bin" / "Release" / "route_cli.exe"
+    return root / "build" / "bin" / "Release" / ENGINE_EXE
 
 
 def build_dir() -> Path:
     return Path(os.environ.get("ANNI_BUILD_DIR", repo_root() / "build"))
 
 
-def state_dir() -> Path:
-    """Machine-local runtime state: ``%LOCALAPPDATA%/AnniAudio/state``.
+def _base(env: str, fallback: str) -> Path:
+    value = os.environ.get(env)
+    return Path(value) if value else Path.home() / "AppData" / fallback
 
-    Same convention as the shared ``anni.paths`` (nothing is written next to
-    the code).
-    """
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(base) / "AnniAudio" / "state"
+
+def config_dir() -> Path:
+    override = os.environ.get("ANNIAUDIO_CONFIG_DIR")
+    return Path(override) if override else _base("APPDATA", "Roaming") / "AnniAudio"
+
+
+def data_dir() -> Path:
+    override = os.environ.get("ANNIAUDIO_DATA_DIR")
+    return Path(override) if override else _base("LOCALAPPDATA", "Local") / "AnniAudio"
+
+
+def state_dir() -> Path:
+    return data_dir() / "state"
 
 
 def live_config_path() -> Path:
-    return repo_root() / "config" / "mixers" / "main.json"
+    return config_dir() / "mixers" / "main.json"
 
 
 def live_log_path() -> Path:
-    return repo_root() / "logs" / "mixer.log"
+    return data_dir() / "logs" / "mixer.log"
 
 
-DEFAULT_PORT = 8850
+def app_rules_path() -> Path:
+    return config_dir() / "app-rules.json"
+
+
+def app_rules_template() -> Path:
+    """The tracked starter rules, copied to app_rules_path() on first use."""
+    return repo_root() / "config" / "app-rules.json"

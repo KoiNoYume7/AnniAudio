@@ -27,7 +27,16 @@ from helpers import find, state, wait_for
 
 
 def read_config(sandbox):
-    return json.loads(sandbox.config_path.read_text(encoding="utf-8"))
+    # The engine autosaves by atomically replacing the file; on Windows a read
+    # that lands in that instant fails with a sharing violation. Retry briefly.
+    deadline = time.monotonic() + 1.0
+    while True:
+        try:
+            return json.loads(sandbox.config_path.read_text(encoding="utf-8"))
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.02)
 
 
 def test_autosave_writes_change(api, sandbox):

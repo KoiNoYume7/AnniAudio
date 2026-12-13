@@ -33,14 +33,14 @@ namespace anniaudio::core {
 // include between InputProcessor and the matrix.
 struct InputProcessorConfig {
     std::string name;
-    std::string type = "device";   // "device" or "application"
-    std::string source;             // endpoint name or decimal process id
+    std::string type = "device"; // "device" or "application"
+    std::string source;          // endpoint name or decimal process id
     bool denoise = false;
     std::string eqPreset;
     bool spatial = false;
     float azimuth = 0.0f;
     float elevation = 0.0f;
-    std::string hrtfPath;           // "" -> bundled MIT KEMAR SOFA
+    std::string hrtfPath; // "" -> bundled MIT KEMAR SOFA
 };
 
 // Captures one input (device or application loopback), runs the capture-side DSP

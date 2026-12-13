@@ -1,0 +1,88 @@
+// AnniAudio - system-wide audio mixer for Windows 11
+// Copyright (C) 2026 KoiNoYume7
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// JSON conversion and request-validation helpers shared by the control API
+// route files. Validation helpers send a 400 naming the offending field and
+// return false, so a handler can simply `return` on failure.
+
+#pragma once
+
+#include "AudioMixerMatrix.hpp"
+#include "audio_utils.hpp"
+#include "log.hpp"
+
+#include <limits>
+#include <optional>
+#include <string>
+
+#include <httplib/httplib.h>
+#include <nlohmann/json.hpp>
+
+namespace anniaudio::core::api {
+
+nlohmann::json toJson(const InputSnapshot& in);
+nlohmann::json toJson(const GroupSnapshot& g);
+nlohmann::json toJson(const OutputSnapshot& o);
+nlohmann::json toJson(const EndpointInfo& e);
+nlohmann::json toJson(const ApplicationInfo& a);
+nlohmann::json toJson(const anniaudio::log::Entry& e);
+nlohmann::json stateJson(AudioMixerMatrix& matrix);
+
+void sendJson(httplib::Response& res, const nlohmann::json& j, int status = 200);
+void sendError(httplib::Response& res, int status, const std::string& message);
+
+// Relative path inside the working directory, with no ".." segments.
+bool isSafePresetPath(const std::string& path);
+// Scene names become file names; keep them to a boring safe alphabet.
+bool isSafeSceneName(const std::string& name);
+std::optional<int> parseOptionalInt(const nlohmann::json& j, const std::string& key);
+
+bool checkType(const nlohmann::json& body, const char* key, nlohmann::json::value_t want,
+               const char* wantName, httplib::Response& res);
+bool checkString(const nlohmann::json& b, const char* k, httplib::Response& r);
+bool checkBool(const nlohmann::json& b, const char* k, httplib::Response& r);
+bool checkNumber(const nlohmann::json& b, const char* k, httplib::Response& r);
+// Percent value in [0, maxPct].
+bool checkPercent(const nlohmann::json& body, const char* key, float maxPct, httplib::Response& res);
+bool checkInputFields(const nlohmann::json& body, httplib::Response& res);
+// All ids in body[key] must be existing inputs.
+bool checkInputIds(const nlohmann::json& body, const char* key, const MixerStateSnapshot& snap,
+                   httplib::Response& res);
+bool checkStringArray(const nlohmann::json& body, const char* key, httplib::Response& res);
+bool checkGroupFields(const nlohmann::json& body, const MixerStateSnapshot& snap, httplib::Response& res);
+
+// Parses a numeric id from a route capture; sends 400 on failure.
+template <typename T>
+bool parseRouteId(const std::string& s, T& out, const char* label, httplib::Response& res)
+{
+    try {
+        size_t pos = 0;
+        unsigned long long v = std::stoull(s, &pos);
+        if (pos != s.size() || v > std::numeric_limits<T>::max()) {
+            sendError(res, 400, std::string("invalid ") + label);
+            return false;
+        }
+        out = static_cast<T>(v);
+        return true;
+    } catch (const std::exception&) {
+        sendError(res, 400, std::string("invalid ") + label);
+        return false;
+    }
+}
+
+} // namespace anniaudio::core::api

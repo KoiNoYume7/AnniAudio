@@ -38,7 +38,8 @@ namespace {
 
 std::string toLower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return s;
 }
 
@@ -52,38 +53,38 @@ UINT parseVk(const std::string& key)
     if (k.size() == 1 && k[0] >= '0' && k[0] <= '9') return '0' + (k[0] - '0');
 
     static const std::unordered_map<std::string, UINT> map = {
-        {"space", VK_SPACE},
-        {"tab", VK_TAB},
-        {"enter", VK_RETURN},
-        {"return", VK_RETURN},
-        {"esc", VK_ESCAPE},
-        {"escape", VK_ESCAPE},
-        {"backspace", VK_BACK},
-        {"delete", VK_DELETE},
-        {"del", VK_DELETE},
-        {"insert", VK_INSERT},
-        {"home", VK_HOME},
-        {"end", VK_END},
-        {"pageup", VK_PRIOR},
-        {"pagedown", VK_NEXT},
-        {"up", VK_UP},
-        {"down", VK_DOWN},
-        {"left", VK_LEFT},
-        {"right", VK_RIGHT},
-        {"plus", VK_OEM_PLUS},
-        {"minus", VK_OEM_MINUS},
-        {"add", VK_ADD},
-        {"subtract", VK_SUBTRACT},
-        {"kp_plus", VK_ADD},
-        {"kp_minus", VK_SUBTRACT},
-        {"volume_mute", VK_VOLUME_MUTE},
-        {"volume_down", VK_VOLUME_DOWN},
-        {"volume_up", VK_VOLUME_UP},
-        {"media_next", VK_MEDIA_NEXT_TRACK},
-        {"media_prev", VK_MEDIA_PREV_TRACK},
-        {"media_stop", VK_MEDIA_STOP},
-        {"media_play", VK_MEDIA_PLAY_PAUSE},
-        {"media_play_pause", VK_MEDIA_PLAY_PAUSE},
+        { "space", VK_SPACE },
+        { "tab", VK_TAB },
+        { "enter", VK_RETURN },
+        { "return", VK_RETURN },
+        { "esc", VK_ESCAPE },
+        { "escape", VK_ESCAPE },
+        { "backspace", VK_BACK },
+        { "delete", VK_DELETE },
+        { "del", VK_DELETE },
+        { "insert", VK_INSERT },
+        { "home", VK_HOME },
+        { "end", VK_END },
+        { "pageup", VK_PRIOR },
+        { "pagedown", VK_NEXT },
+        { "up", VK_UP },
+        { "down", VK_DOWN },
+        { "left", VK_LEFT },
+        { "right", VK_RIGHT },
+        { "plus", VK_OEM_PLUS },
+        { "minus", VK_OEM_MINUS },
+        { "add", VK_ADD },
+        { "subtract", VK_SUBTRACT },
+        { "kp_plus", VK_ADD },
+        { "kp_minus", VK_SUBTRACT },
+        { "volume_mute", VK_VOLUME_MUTE },
+        { "volume_down", VK_VOLUME_DOWN },
+        { "volume_up", VK_VOLUME_UP },
+        { "media_next", VK_MEDIA_NEXT_TRACK },
+        { "media_prev", VK_MEDIA_PREV_TRACK },
+        { "media_stop", VK_MEDIA_STOP },
+        { "media_play", VK_MEDIA_PLAY_PAUSE },
+        { "media_play_pause", VK_MEDIA_PLAY_PAUSE },
     };
 
     auto it = map.find(k);
@@ -92,7 +93,10 @@ UINT parseVk(const std::string& key)
     // F1-F24
     if (k.size() > 1 && k[0] == 'f') {
         int n = 0;
-        try { n = std::stoi(k.substr(1)); } catch (...) {}
+        try {
+            n = std::stoi(k.substr(1));
+        } catch (...) {
+        }
         if (n >= 1 && n <= 24) return VK_F1 + (n - 1);
     }
 
@@ -111,10 +115,14 @@ bool parseKeyCombo(const std::string& combo, UINT& vk, UINT& modifiers)
     std::istringstream iss(s);
     std::string token;
     while (iss >> token) {
-        if (token == "ctrl" || token == "control") modifiers |= MOD_CONTROL;
-        else if (token == "alt") modifiers |= MOD_ALT;
-        else if (token == "shift") modifiers |= MOD_SHIFT;
-        else if (token == "win" || token == "windows" || token == "mod") modifiers |= MOD_WIN;
+        if (token == "ctrl" || token == "control")
+            modifiers |= MOD_CONTROL;
+        else if (token == "alt")
+            modifiers |= MOD_ALT;
+        else if (token == "shift")
+            modifiers |= MOD_SHIFT;
+        else if (token == "win" || token == "windows" || token == "mod")
+            modifiers |= MOD_WIN;
         else {
             UINT v = parseVk(token);
             if (v == 0) {
@@ -145,7 +153,9 @@ public:
         if (!f) return false;
 
         nlohmann::json j;
-        try { f >> j; } catch (const std::exception& e) {
+        try {
+            f >> j;
+        } catch (const std::exception& e) {
             ANNI_LOGW("hotkeys", "failed to parse '%s': %s", path.c_str(), e.what());
             return false;
         }
@@ -153,12 +163,12 @@ public:
         if (j.contains("hotkeys") && j["hotkeys"].is_array()) {
             for (const auto& h : j["hotkeys"]) {
                 HotkeyConfig cfg;
-                cfg.keys   = h.value("keys", std::string{});
+                cfg.keys = h.value("keys", std::string{});
                 cfg.action = h.value("action", std::string{});
-                cfg.group  = h.value("group", std::string{});
+                cfg.group = h.value("group", std::string{});
                 cfg.output = h.value("output", std::string{});
-                cfg.input  = h.value("input", std::string{});
-                cfg.delta  = h.value("delta", 0);
+                cfg.input = h.value("input", std::string{});
+                cfg.delta = h.value("delta", 0);
                 if (!cfg.keys.empty() && !cfg.action.empty()) config.push_back(std::move(cfg));
             }
         }
@@ -189,7 +199,8 @@ public:
 
         // Wait for the worker to create the window and register the hotkeys.
         DWORD r = WaitForSingleObject(readyEvent_, 5000);
-        CloseHandle(readyEvent_); readyEvent_ = nullptr;
+        CloseHandle(readyEvent_);
+        readyEvent_ = nullptr;
         if (r != WAIT_OBJECT_0) {
             stop();
             return false;
@@ -230,8 +241,8 @@ private:
         wc.lpszClassName = L"AnniAudioHotkeys";
         RegisterClassEx(&wc);
 
-        HWND hwnd = CreateWindowEx(0, L"AnniAudioHotkeys", L"AnniAudio Hotkeys",
-                                   0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, hinst, this);
+        HWND hwnd = CreateWindowEx(0, L"AnniAudioHotkeys", L"AnniAudio Hotkeys", 0, 0, 0, 0, 0, HWND_MESSAGE,
+                                   nullptr, hinst, this);
         if (!hwnd) {
             running_ = false;
             HANDLE ev = readyEvent_.load();
@@ -250,8 +261,7 @@ private:
                 if (RegisterHotKey(hwnd, id, mods, vk)) {
                     hotkeys_[id] = cfg;
                 } else {
-                    ANNI_LOGW("hotkeys", "could not register '%s' (0x%X / 0x%X)",
-                                 cfg.keys.c_str(), mods, vk);
+                    ANNI_LOGW("hotkeys", "could not register '%s' (0x%X / 0x%X)", cfg.keys.c_str(), mods, vk);
                 }
             }
             ++id;
@@ -298,9 +308,9 @@ private:
         return DefWindowProc(hwnd, msg, wParam, lParam);
     }
 
-    std::atomic<bool> running_{false};
-    std::atomic<HWND> hwnd_{nullptr};
-    std::atomic<HANDLE> readyEvent_{nullptr};
+    std::atomic<bool> running_{ false };
+    std::atomic<HWND> hwnd_{ nullptr };
+    std::atomic<HANDLE> readyEvent_{ nullptr };
     std::thread thread_;
     Callback callback_;
     std::vector<HotkeyConfig> config_;

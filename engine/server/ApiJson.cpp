@@ -1,0 +1,307 @@
+// AnniAudio - system-wide audio mixer for Windows 11
+// Copyright (C) 2026 KoiNoYume7
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "ApiJson.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+
+namespace anniaudio::core::api {
+
+nlohmann::json toJson(const InputSnapshot& in)
+{
+    nlohmann::json j;
+    j["id"] = in.id;
+    j["name"] = in.name;
+    j["type"] = in.type;
+    j["source"] = in.source;
+    j["denoise"] = in.denoise;
+    j["eqPreset"] = in.eqPreset;
+    j["spatial"] = in.spatial;
+    j["azimuth"] = in.azimuth;
+    j["elevation"] = in.elevation;
+    j["hrtfPath"] = in.hrtfPath;
+    j["peak"] = in.peak;
+    j["rms"] = in.rms;
+    j["status"] = in.status;
+    j["error"] = in.error;
+    return j;
+}
+
+nlohmann::json toJson(const GroupSnapshot& g)
+{
+    nlohmann::json j;
+    j["id"] = g.id;
+    j["name"] = g.name;
+    j["color"] = g.color;
+    j["cable"] = g.cable;
+    j["inputIds"] = g.inputIds;
+    j["outputIds"] = g.outputIds;
+    j["outputGains"] = g.outputGains;
+    j["volume"] = g.volume;
+    j["muted"] = g.muted;
+    j["peak"] = g.peak;
+    j["rms"] = g.rms;
+    j["knobIndex"] = g.knobIndex.has_value() ? nlohmann::json(*g.knobIndex) : nlohmann::json(nullptr);
+    return j;
+}
+
+nlohmann::json toJson(const OutputSnapshot& o)
+{
+    nlohmann::json j;
+    j["name"] = o.name;
+    j["master"] = o.master;
+    j["muted"] = o.muted;
+    j["groupIds"] = o.groupIds;
+    j["masterPeak"] = o.masterPeak;
+    j["masterRms"] = o.masterRms;
+    j["status"] = o.status;
+    j["error"] = o.error;
+    return j;
+}
+
+nlohmann::json toJson(const EndpointInfo& e)
+{
+    nlohmann::json j;
+    j["id"] = e.id;
+    j["name"] = e.name;
+    j["isRender"] = e.isRender;
+    j["isDefault"] = e.isDefault;
+    j["isAnniAudio"] = e.isAnniAudio;
+    return j;
+}
+
+nlohmann::json toJson(const ApplicationInfo& a)
+{
+    nlohmann::json j;
+    j["processId"] = a.processId;
+    j["name"] = a.name;
+    j["displayName"] = a.displayName;
+    j["windowTitle"] = a.windowTitle;
+    j["endpoint"] = a.endpoint;
+    j["isInput"] = a.isInput;
+    j["isActive"] = a.isActive;
+    j["isMuted"] = a.isMuted;
+    j["volume"] = a.volume;
+    j["isSystem"] = a.isSystem;
+    return j;
+}
+
+nlohmann::json stateJson(AudioMixerMatrix& matrix)
+{
+    auto snap = matrix.snapshot();
+    nlohmann::json j;
+    j["running"] = snap.running;
+    j["controlPort"] = snap.controlPort;
+    j["inputs"] = nlohmann::json::array();
+    j["groups"] = nlohmann::json::array();
+    j["outputs"] = nlohmann::json::array();
+    for (const auto& in : snap.inputs) j["inputs"].push_back(toJson(in));
+    for (const auto& g : snap.groups) j["groups"].push_back(toJson(g));
+    for (const auto& o : snap.outputs) j["outputs"].push_back(toJson(o));
+    return j;
+}
+
+void sendJson(httplib::Response& res, const nlohmann::json& j, int status)
+{
+    res.status = status;
+    res.set_content(j.dump(), "application/json");
+}
+
+void sendError(httplib::Response& res, int status, const std::string& message)
+{
+    sendJson(res, nlohmann::json{ { "error", message } }, status);
+}
+
+bool isSafePresetPath(const std::string& path)
+{
+    if (path.empty()) return false;
+
+    namespace fs = std::filesystem;
+    fs::path p(path);
+
+    // Reject absolute paths, Windows drive-relative paths (e.g. C:foo), and any
+    // path whose normalized form still contains a parent-directory component.
+    if (p.is_absolute()) return false;
+    if (path.size() > 2 && path[1] == ':') return false;
+
+    std::string norm = p.lexically_normal().string();
+    if (norm.empty()) return false;
+    if (norm.find("..") != std::string::npos) return false;
+    if (norm[0] == '/' || norm[0] == '\\') return false;
+
+    return true;
+}
+
+// Scene names become file names; keep them to a boring safe alphabet.
+bool isSafeSceneName(const std::string& name)
+{
+    if (name.empty() || name.size() > 64) return false;
+    for (char c : name) {
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' ||
+                  c == '-' || c == '_';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+std::optional<int> parseOptionalInt(const nlohmann::json& j, const std::string& key)
+{
+    if (!j.contains(key)) return std::nullopt;
+    if (j[key].is_null()) return std::nullopt;
+    if (!j[key].is_number_integer()) return std::nullopt;
+    return j[key].get<int>();
+}
+
+nlohmann::json toJson(const anniaudio::log::Entry& e)
+{
+    return nlohmann::json{ { "seq", e.seq },
+                           { "time", e.timeMs },
+                           { "level", anniaudio::log::levelName(e.level) },
+                           { "component", e.component },
+                           { "message", e.message } };
+}
+
+// Request-body validation. Each helper returns false after sending a 400 that
+// names the offending field, so handlers can simply `return` on failure.
+
+bool checkType(const nlohmann::json& body, const char* key, nlohmann::json::value_t want,
+               const char* wantName, httplib::Response& res)
+{
+    if (!body.contains(key)) return true;
+    const auto& v = body[key];
+    bool ok = (want == nlohmann::json::value_t::number_float) ? v.is_number() : v.type() == want;
+    if (!ok) {
+        sendError(res, 400, std::string("'") + key + "' must be " + wantName);
+        return false;
+    }
+    return true;
+}
+
+bool checkString(const nlohmann::json& b, const char* k, httplib::Response& r)
+{
+    return checkType(b, k, nlohmann::json::value_t::string, "a string", r);
+}
+bool checkBool(const nlohmann::json& b, const char* k, httplib::Response& r)
+{
+    return checkType(b, k, nlohmann::json::value_t::boolean, "true or false", r);
+}
+bool checkNumber(const nlohmann::json& b, const char* k, httplib::Response& r)
+{
+    return checkType(b, k, nlohmann::json::value_t::number_float, "a number", r);
+}
+
+// Percent value in [0, maxPct].
+bool checkPercent(const nlohmann::json& body, const char* key, float maxPct, httplib::Response& res)
+{
+    if (!body.contains(key)) return true;
+    const auto& v = body[key];
+    if (!v.is_number() || !std::isfinite(v.get<double>()) || v.get<double>() < 0.0 ||
+        v.get<double>() > maxPct) {
+        char msg[96];
+        std::snprintf(msg, sizeof(msg), "'%s' must be a number from 0 to %.0f", key, maxPct);
+        sendError(res, 400, msg);
+        return false;
+    }
+    return true;
+}
+
+bool checkInputFields(const nlohmann::json& body, httplib::Response& res)
+{
+    if (!checkString(body, "name", res) || !checkString(body, "type", res) ||
+        !checkString(body, "source", res) || !checkBool(body, "denoise", res) ||
+        !checkString(body, "eqPreset", res) || !checkBool(body, "spatial", res) ||
+        !checkNumber(body, "azimuth", res) || !checkNumber(body, "elevation", res) ||
+        !checkString(body, "hrtfPath", res))
+        return false;
+    if (body.contains("type")) {
+        const auto t = body["type"].get<std::string>();
+        if (t != "device" && t != "application") {
+            sendError(res, 400, "'type' must be \"device\" or \"application\"");
+            return false;
+        }
+    }
+    if (body.contains("eqPreset")) {
+        const auto e = body["eqPreset"].get<std::string>();
+        if (!e.empty() && e != "voice") {
+            sendError(res, 400, "'eqPreset' must be \"\" or \"voice\"");
+            return false;
+        }
+    }
+    return true;
+}
+
+// All ids in body[key] must be existing inputs.
+bool checkInputIds(const nlohmann::json& body, const char* key, const MixerStateSnapshot& snap,
+                   httplib::Response& res)
+{
+    if (!body.contains(key)) return true;
+    const auto& arr = body[key];
+    if (!arr.is_array()) {
+        sendError(res, 400, std::string("'") + key + "' must be an array");
+        return false;
+    }
+    for (const auto& v : arr) {
+        if (!v.is_number_unsigned()) {
+            sendError(res, 400, std::string("'") + key + "' must contain input ids");
+            return false;
+        }
+        auto id = v.get<uint64_t>();
+        bool found = std::any_of(snap.inputs.begin(), snap.inputs.end(),
+                                 [&](const InputSnapshot& in) { return in.id == id; });
+        if (!found) {
+            sendError(res, 404, "input " + std::to_string(id) + " not found");
+            return false;
+        }
+    }
+    return true;
+}
+
+bool checkStringArray(const nlohmann::json& body, const char* key, httplib::Response& res)
+{
+    if (!body.contains(key)) return true;
+    const auto& arr = body[key];
+    bool ok = arr.is_array() &&
+              std::all_of(arr.begin(), arr.end(), [](const nlohmann::json& v) { return v.is_string(); });
+    if (!ok) sendError(res, 400, std::string("'") + key + "' must be an array of strings");
+    return ok;
+}
+
+bool checkGroupFields(const nlohmann::json& body, const MixerStateSnapshot& snap, httplib::Response& res)
+{
+    if (!checkString(body, "name", res) || !checkString(body, "color", res) ||
+        !checkString(body, "cable", res) || !checkBool(body, "muted", res) ||
+        !checkPercent(body, "volume", kMaxGroupVolumePct, res) ||
+        !checkInputIds(body, "inputIds", snap, res) || !checkStringArray(body, "outputIds", res))
+        return false;
+    if (body.contains("outputGains")) {
+        const auto& g = body["outputGains"];
+        if (!g.is_object()) {
+            sendError(res, 400, "'outputGains' must be an object");
+            return false;
+        }
+        for (const auto& kv : g.items()) {
+            nlohmann::json one{ { kv.key(), kv.value() } };
+            if (!checkPercent(one, kv.key().c_str(), kMaxSendGainPct, res)) return false;
+        }
+    }
+    return true;
+}
+
+} // namespace anniaudio::core::api

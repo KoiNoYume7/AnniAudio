@@ -46,7 +46,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 | `tui` | Textual TUI and Python package (`src/anniaudio/`) |
 | `plugin` | Loupedeck C# plugin (`integrations/loupedeck/`) |
 | `config` | Config system (`config/` + loading code) |
-| `hotkeys` | Global hotkey engine (`config/hotkeys.json`; shipped) |
+| `hotkeys` | Global hotkey engine (`%APPDATA%\AnniAudio\hotkeys.json`; shipped) |
 | `ui` | Graphical UI (not started; TUI and Loupedeck are current) |
 | `installer` | Installer and packaging (future; technology not yet chosen) |
 | `ci` | GitHub Actions |
@@ -80,7 +80,7 @@ A tag is created at the completion of each significant milestone:
 | `phase1-complete` | Virtual driver builds; WASAPI routing works with loopback |
 | `phase2-complete` | DSP chain (EQ + RNNoise), routing matrix, control API + SSE, TUI, Loupedeck plugin working |
 | `phase3-complete` | Per-input HRTF spatialization live in the mixer |
-| `phase4-complete` | Global hotkeys, standalone CLI client (`anniaudio-cli`) |
+| `phase4-complete` | Global hotkeys, standalone CLI client (`anniaudioctl`) |
 | `phase5-complete` | Graphical UI (Electron or other chosen stack) complete |
 | `phase6-complete` | Installer and packaging complete |
 
@@ -94,7 +94,35 @@ git push origin --tags
 
 ## Build and Run Tests
 
-Tests are not built by default. Configure with `-DBUILD_TESTS=ON`:
+`.\anniaudio.bat check` runs everything: lint (pyflakes, licence headers,
+clang-format), the build, the C++ unit tests, DSP checks, and the API and TUI
+pytest suites. Run one suite with `.\anniaudio.bat check unit` (or `lint`,
+`build`, `dsp`, `api`, `tui`).
+
+### C++ unit tests
+
+`engine/tests/unit/` holds fast, device-free unit tests (ring buffer lag
+handling, data paths and migration, API JSON helpers, EQ). They are built by
+default as `anniaudio-unit-tests.exe` and registered with CTest:
+
+```powershell
+cmake --build build --target anniaudio-unit-tests --config Release
+.\build\bin\Release\anniaudio-unit-tests.exe          # all tests
+.\build\bin\Release\anniaudio-unit-tests.exe ring     # tests whose name contains "ring"
+```
+
+Add a test with `TEST_CASE("name") { CHECK(...); }` from `UnitTest.hpp` in a
+new `test_*.cpp`, and list the file in `engine/tests/unit/CMakeLists.txt`.
+
+### Code style and warnings
+
+Engine code is formatted with clang-format (`.clang-format` at the repo root):
+`python tools/clang_format.py --fix`. The lint check fails on unformatted
+files. Our targets compile with `/W4 /WX`, so a new warning fails the build.
+
+### Phase-0 POCs
+
+The POCs and manual harnesses are not built by default. Configure with `-DBUILD_TESTS=ON`:
 
 ```powershell
 cmake -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTS=ON

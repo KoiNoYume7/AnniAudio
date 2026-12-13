@@ -1,0 +1,174 @@
+// AnniAudio - system-wide audio mixer for Windows 11
+// Copyright (C) 2026 KoiNoYume7
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Control server lifecycle: binding, authentication, broadcasting, route registration.
+
+#include "ServerImpl.hpp"
+
+#include <windows.h>
+
+namespace anniaudio::core {
+
+using namespace anniaudio::core::api;
+
+MixerControlServer::MixerControlServer(AudioMixerMatrix& matrix) : m_impl(std::make_unique<Impl>(matrix)) {}
+
+MixerControlServer::~MixerControlServer()
+{
+    stop();
+}
+
+bool MixerControlServer::start(uint16_t port, const std::string& bindAddress, const std::string& apiKey)
+{
+    m_impl->registerRoutes();
+    m_impl->apiKey = apiKey;
+
+    m_impl->svr.new_task_queue = [] { return new httplib::ThreadPool(8); };
+
+    if (!apiKey.empty()) {
+        m_impl->svr.set_pre_routing_handler(
+            [this, apiKey](const httplib::Request& req, httplib::Response& res) {
+                // When an apiKey is set, every request must carry a matching
+                // X-API-Key header (SSE and WebSocket upgrades included).
+                if (req.get_header_value("X-API-Key") != apiKey) {
+                    res.status = 401;
+                    res.set_content(R"({"error":"unauthorized"})", "application/json");
+                    return httplib::Server::HandlerResponse::Handled;
+                }
+                return httplib::Server::HandlerResponse::Unhandled;
+            });
+    }
+
+    if (!m_impl->svr.bind_to_port(bindAddress, port)) {
+        ANNI_LOGE("mixer-api", "could not bind %s:%u (port in use?)", bindAddress.c_str(), port);
+        return false;
+    }
+
+    m_port = port;
+    m_running = true;
+    m_impl->listenThread = std::thread([this] { m_impl->svr.listen_after_bind(); });
+    m_impl->broadcastThread = std::thread([this] { m_impl->broadcastLoop(); });
+    return true;
+}
+
+void MixerControlServer::stop()
+{
+    {
+        std::lock_guard<std::mutex> lk(m_impl->wsClientsMutex);
+        for (auto* ws : m_impl->wsClients) {
+            if (ws && ws->is_open()) ws->close(httplib::ws::CloseStatus::Normal);
+        }
+        m_impl->wsClients.clear();
+    }
+    m_impl->svr.stop();
+    m_impl->dirtyCv.notify_all();
+    if (m_impl->listenThread.joinable()) m_impl->listenThread.join();
+    if (m_impl->broadcastThread.joinable()) m_impl->broadcastThread.join();
+    m_running = false;
+}
+
+void MixerControlServer::setAutosavePath(const std::string& path)
+{
+    m_impl->setAutosavePath(path);
+}
+
+void MixerControlServer::setShutdownHandler(std::function<void()> handler)
+{
+    m_impl->onShutdown = std::move(handler);
+}
+
+void MixerControlServer::setServerInfo(const std::string& version, const std::string& logFile)
+{
+    m_impl->version = version;
+    m_impl->logFile = logFile;
+}
+
+void MixerControlServer::Impl::registerRoutes()
+{
+    svr.set_default_headers({
+        { "Access-Control-Allow-Origin", "*" },
+        { "Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS" },
+        { "Access-Control-Allow-Headers", "Content-Type, X-API-Key" },
+    });
+
+    // Safety net: malformed bodies (wrong JSON types, huge IDs, etc.) must not
+    // terminate the server. Handlers still validate locally where possible; this
+    // catches anything that slips through and returns a controlled 400/500.
+    svr.set_exception_handler([](const httplib::Request& req, httplib::Response& res, std::exception_ptr ep) {
+        try {
+            if (ep) std::rethrow_exception(ep);
+        } catch (const nlohmann::json::exception& e) {
+            ANNI_LOGW("mixer-api", "bad request body on %s %s: %s", req.method.c_str(), req.path.c_str(),
+                      e.what());
+            sendError(res, 400, "invalid request body");
+            return;
+        } catch (const std::exception& e) {
+            ANNI_LOGE("mixer-api", "unhandled exception on %s %s: %s", req.method.c_str(), req.path.c_str(),
+                      e.what());
+        } catch (...) {
+            ANNI_LOGE("mixer-api", "unhandled non-standard exception on %s %s", req.method.c_str(),
+                      req.path.c_str());
+        }
+        nlohmann::json j{ { "error", "internal server error" } };
+        res.status = 500;
+        res.set_content(j.dump(), "application/json");
+    });
+
+    // Request log: every mutation and every error response, at debug level
+    // (polling GETs would drown the log, and /api/logs must not log itself).
+    svr.set_logger([](const httplib::Request& req, const httplib::Response& res) {
+        if (req.method == "OPTIONS") return;
+        if (req.method == "GET" && res.status < 400) return;
+        auto level = res.status >= 500   ? anniaudio::log::Level::Error
+                     : res.status >= 400 ? anniaudio::log::Level::Warn
+                                         : anniaudio::log::Level::Debug;
+        std::string detail;
+        if (res.status >= 400 && res.body.size() < 300) detail = " " + res.body;
+        anniaudio::log::write(level, "http", "%s %s -> %d%s", req.method.c_str(), req.path.c_str(),
+                              res.status, detail.c_str());
+    });
+
+    svr.Options(R"(.*)", [](const httplib::Request&, httplib::Response& res) { res.status = 204; });
+
+    // -----------------------------------------------------------------------
+    // State, endpoints, applications, SSE, WebSocket
+    // -----------------------------------------------------------------------
+    registerStateRoutes();
+
+    // -----------------------------------------------------------------------
+    // Inputs
+    // -----------------------------------------------------------------------
+    registerInputRoutes();
+
+    // -----------------------------------------------------------------------
+    // Groups
+    // -----------------------------------------------------------------------
+    registerGroupRoutes();
+
+    // -----------------------------------------------------------------------
+    // Outputs
+    // -----------------------------------------------------------------------
+    registerOutputRoutes();
+
+    // -----------------------------------------------------------------------
+    // Scenes & presets
+    // -----------------------------------------------------------------------
+    registerSceneAndPresetRoutes();
+}
+
+} // namespace anniaudio::core

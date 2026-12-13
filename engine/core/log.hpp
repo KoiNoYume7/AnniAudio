@@ -42,9 +42,9 @@ namespace anniaudio::log {
 enum class Level : int { Debug = 0, Info = 1, Warn = 2, Error = 3 };
 
 struct Entry {
-    uint64_t    seq = 0;       // strictly increasing, starts at 1
-    int64_t     timeMs = 0;    // unix epoch milliseconds
-    Level       level = Level::Info;
+    uint64_t seq = 0;   // strictly increasing, starts at 1
+    int64_t timeMs = 0; // unix epoch milliseconds
+    Level level = Level::Info;
     std::string component;
     std::string message;
 };
@@ -53,8 +53,8 @@ constexpr size_t kRingCapacity = 4000;
 
 // Start the background writer. filePath may be empty (console only). The file
 // rotates to <name>.1.log ... <name>.<keep>.log once it exceeds maxBytes.
-void init(const std::string& filePath, Level consoleLevel = Level::Info,
-          size_t maxBytes = 5 * 1024 * 1024, int keep = 3);
+void init(const std::string& filePath, Level consoleLevel = Level::Info, size_t maxBytes = 5 * 1024 * 1024,
+          int keep = 3);
 
 // Flush pending entries and stop the writer thread. Safe to call twice.
 void shutdown();
@@ -74,12 +74,12 @@ bool waitForNew(uint64_t afterSeq, std::chrono::milliseconds timeout);
 
 uint64_t lastSeq();
 
-const char* levelName(Level level);              // "debug", "info", "warn", "error"
+const char* levelName(Level level);                // "debug", "info", "warn", "error"
 bool parseLevel(const std::string& s, Level& out); // inverse of levelName
 
 } // namespace anniaudio::log
 
 #define ANNI_LOGD(comp, ...) ::anniaudio::log::write(::anniaudio::log::Level::Debug, comp, __VA_ARGS__)
-#define ANNI_LOGI(comp, ...) ::anniaudio::log::write(::anniaudio::log::Level::Info,  comp, __VA_ARGS__)
-#define ANNI_LOGW(comp, ...) ::anniaudio::log::write(::anniaudio::log::Level::Warn,  comp, __VA_ARGS__)
+#define ANNI_LOGI(comp, ...) ::anniaudio::log::write(::anniaudio::log::Level::Info, comp, __VA_ARGS__)
+#define ANNI_LOGW(comp, ...) ::anniaudio::log::write(::anniaudio::log::Level::Warn, comp, __VA_ARGS__)
 #define ANNI_LOGE(comp, ...) ::anniaudio::log::write(::anniaudio::log::Level::Error, comp, __VA_ARGS__)

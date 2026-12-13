@@ -30,7 +30,7 @@ What works today:
 - **Scenes**: named level snapshots (volumes, mutes, send gains, output masters) applied instantly by name.
 - **Loupedeck plugin** (`integrations/loupedeck/`): a real Logi Actions C# SDK plugin with dials and touch buttons for group/output volume, mute, and scene recall, driven entirely through the control API.
 - **HRTF spatial audio**: any input can be positioned in 3D (azimuth/elevation), convolved engine-side against MIT KEMAR HRIRs (FFT overlap-add), with live, glitch-free re-aiming over the API.
-- **Autostart at logon** (Task Scheduler logon task, no admin), a Textual **TUI** with mixer and developer tools, **global hotkeys** (`config/hotkeys.json`), and Phase-0 POCs in `engine/tests/` all still pass.
+- **Autostart at logon** (Task Scheduler logon task, no admin), a Textual **TUI** with mixer and developer tools, **global hotkeys** (`%APPDATA%\AnniAudio\hotkeys.json`), and Phase-0 POCs in `engine/tests/` all still pass.
 
 Not yet finished:
 
@@ -102,7 +102,7 @@ cmake --build build --config Release
 .\build\bin\Release\poc_hrtf.exe
 
 # List all audio endpoints
-.\build\bin\Release\route_cli.exe list
+.\build\bin\Release\anniaudio-engine.exe list
 ```
 
 ### Build the virtual WDM driver
@@ -169,13 +169,13 @@ The virtual driver is not required to use AnniAudio as a system-wide audio proce
 
 ```powershell
 # List all audio endpoints to find the right names
-.\build\bin\Release\route_cli.exe list
+.\build\bin\Release\anniaudio-engine.exe list
 
 # Start the mixer from an example config
-.\build\bin\Release\route_cli.exe mixer config/mixers/default.json
+.\build\bin\Release\anniaudio-engine.exe mixer config/mixers/default.json
 ```
 
-The mixer config (`config/mixers/*.json`) routes any capture/render/loopback endpoint through the `inputs → groups → outputs` matrix. Each input can enable `denoise` (RNNoise), `eqPreset`, or `spatial` HRTF in the JSON. The mixer autosaves continuously to `config/mixers/main.json`, so runtime state is never lost.
+The mixer config (`config/mixers/*.json`) routes any capture/render/loopback endpoint through the `inputs → groups → outputs` matrix. Each input can enable `denoise` (RNNoise), `eqPreset`, or `spatial` HRTF in the JSON. The mixer autosaves continuously to `%APPDATA%\AnniAudio\mixers\main.json`, so runtime state is never lost.
 
 Presets still live in `config/presets/` and define biquad bands (`peak`, `lowshelf`, `highshelf`, `lowpass`, `highpass`, `notch`, `allpass`) for use with `eqPreset` on an input. RNNoise requires a 48 kHz capture source; it will be skipped otherwise.
 
@@ -185,13 +185,13 @@ The `mixer` command mixes any number of WASAPI sources into one or more outputs 
 
 ```powershell
 # Run the example mixer
-.\build\bin\Release\route_cli.exe mixer config/mixers/default.json
+.\build\bin\Release\anniaudio-engine.exe mixer config/mixers/default.json
 
 # 6-strip layout for Loupedeck Live control (Game / Music / Chat / Ext / System / Mic)
-.\build\bin\Release\route_cli.exe mixer config/mixers/loupedeck.json
+.\build\bin\Release\anniaudio-engine.exe mixer config/mixers/loupedeck.json
 ```
 
-Mixer config files live in `config/mixers/` and describe the full matrix: `inputs` (device or application sources, each with optional `denoise`, `eqPreset`, `spatial`, `azimuth`, `elevation`), `groups` (virtual cables with a fader, mute, colour, optional per-app `cable`, `inputIds`, `outputIds`, per-output `outputGains`, and optional `knobIndex`), and `outputs` (render endpoints with a `master` volume and `muted`). The running mixer autosaves to `config/mixers/main.json`.
+Mixer config files live in `config/mixers/` and describe the full matrix: `inputs` (device or application sources, each with optional `denoise`, `eqPreset`, `spatial`, `azimuth`, `elevation`), `groups` (virtual cables with a fader, mute, colour, optional per-app `cable`, `inputIds`, `outputIds`, per-output `outputGains`, and optional `knobIndex`), and `outputs` (render endpoints with a `master` volume and `muted`). The running mixer autosaves to `%APPDATA%\AnniAudio\mixers\main.json`.
 
 The mixer embeds a local HTTP+SSE control API (bound to `127.0.0.1`, default port `8850`) that any client can drive — see `docs/MIXER-CONTROL-API.md` for the full surface. Three clients ship today: the Textual **TUI** (below), the **Loupedeck plugin** (`integrations/loupedeck/`), and any HTTP client. A graphical mixer GUI is still on the roadmap.
 
@@ -226,14 +226,14 @@ Bootstraps the AnniAudio dev toolchain: PowerShell 7 (via `dev_setup.bat` if mis
 ```powershell
 .\install-autostart.bat    # start the mixer hidden at every logon (no admin needed)
 .\install-autostart.bat uninstall  # remove it again
-.\stop-mixer.bat           # stop a running mixer (e.g. before rebuilding route_cli)
+.\stop-mixer.bat           # stop a running mixer (e.g. before rebuilding anniaudio-engine)
 ```
 
-This registers a **Task Scheduler logon task** (`AnniAudioMixer`) that launches `route_cli.exe mixer` with a hidden window at logon. A logon task is handled outside the Run-key/Startup-folder startup *throttle* — the deliberate "let the desktop settle" delay Windows applies to Run entries — so the mixer comes up around the same time as your other tray apps instead of well after them. It runs at `Limited` (un-elevated) run level as the current interactive user, so **no admin is needed**, and with no execution time limit so a long session is never auto-killed (the Task Scheduler default is 3 days). It deliberately is not a boot-time Windows service: WASAPI audio endpoints only exist inside the user session, so the mixer has to start at logon, not at boot.
+This registers a **Task Scheduler logon task** (`AnniAudioMixer`) that launches `anniaudio-engine.exe mixer` with a hidden window at logon. A logon task is handled outside the Run-key/Startup-folder startup *throttle* — the deliberate "let the desktop settle" delay Windows applies to Run entries — so the mixer comes up around the same time as your other tray apps instead of well after them. It runs at `Limited` (un-elevated) run level as the current interactive user, so **no admin is needed**, and with no execution time limit so a long session is never auto-killed (the Task Scheduler default is 3 days). It deliberately is not a boot-time Windows service: WASAPI audio endpoints only exist inside the user session, so the mixer has to start at logon, not at boot.
 
-The installer also adds an `HKCU\...\Run` entry pointing at the same launcher, purely so the item is visible in **Task Manager → Startup apps** (scheduled tasks never show there). The launcher is single-instance-guarded — it skips if `route_cli.exe` is already running — so the task and the Run entry can never double-start the mixer. Note that toggling the Task Manager entry off does *not* stop autostart; the scheduled task is the real mechanism, so use `.\install-autostart.bat uninstall` (or disable/remove the `AnniAudioMixer` task in `taskschd.msc`) to fully turn it off.
+The installer also adds an `HKCU\...\Run` entry pointing at the same launcher, purely so the item is visible in **Task Manager → Startup apps** (scheduled tasks never show there). The launcher is single-instance-guarded — it skips if `anniaudio-engine.exe` is already running — so the task and the Run entry can never double-start the mixer. Note that toggling the Task Manager entry off does *not* stop autostart; the scheduled task is the real mechanism, so use `.\install-autostart.bat uninstall` (or disable/remove the `AnniAudioMixer` task in `taskschd.msc`) to fully turn it off.
 
-Config is loaded from `config/mixers/main.json` (autosaved continuously while running), so a force-stop never loses state.
+Config is loaded from `%APPDATA%\AnniAudio\mixers\main.json` (autosaved continuously while running), so a force-stop never loses state.
 
 #### Loupedeck plugin
 
@@ -246,7 +246,7 @@ Config is loaded from `config/mixers/main.json` (autosaved continuously while ru
 
 The action lists mirror live mixer state, so groups/outputs/scenes appearing, disappearing, or being renamed update the device automatically. If the mixer is not running, the plugin reports an error status.
 
-`route_cli midi list` / `route_cli midi <device-hint>` remain available as a standalone diagnostic to inspect raw MIDI messages from any connected controller; it is not used to control the mixer (the Loupedeck plugin above is the supported control surface).
+`anniaudio-engine midi list` / `anniaudio-engine midi <device-hint>` remain available as a standalone diagnostic to inspect raw MIDI messages from any connected controller; it is not used to control the mixer (the Loupedeck plugin above is the supported control surface).
 
 See `docs/ROADMAP.md` for the full breakdown.
 
@@ -290,9 +290,9 @@ Key components:
 - `engine/core/InputProcessor.cpp` — captures one device/loopback/application source and runs capture-side DSP (RNNoise, EQ, HRTF).
 - `engine/core/GroupBus.cpp` — mixes processed inputs for a `(group, output)` pair.
 - `engine/core/OutputMixer.cpp` — renders the summed groups to a single output endpoint.
-- `engine/core/MixerControlServer.cpp` — local HTTP + SSE (+ experimental WebSocket) control API.
+- `engine/server/` — local HTTP + SSE (+ experimental WebSocket) control API.
 - `engine/dsp/` — `EqChain` (biquad parametric EQ), `NoiseSuppressor` (RNNoise), and `Spatializer` (HRTF FFT overlap-add convolution), built as the `audio_dsp` library and linked into the mixer.
-- `engine/core/route_cli.cpp` — CLI entry point (`list`, `mixer`, `midi`, `default`).
+- `engine/app/main.cpp` — CLI entry point (`list`, `mixer`, `midi`, `default`).
 - `integrations/loupedeck/` — Loupedeck control plugin.
 - `driver/` — WDM PortCls virtual audio driver.
 - `driver/tools/anniaudio.ps1` — control panel for driver install, config, and test-signing mode.
@@ -306,16 +306,18 @@ Full technical breakdown in `docs/ARCHITECTURE.md`.
 ```
 AnniAudio/
 ├── engine/                  # C++ mixer (CMake)
-│   ├── core/                #   matrix, inputs, buses, outputs, control API, route_cli
+│   ├── app/                 #   anniaudio-engine entry point, commands, data paths
+│   ├── core/                #   matrix, inputs, buses, outputs (audio_core library)
+│   ├── server/              #   REST + SSE control API (audio_server library)
 │   ├── dsp/                 #   EQ, RNNoise, HRTF spatializer (audio_dsp library)
-│   ├── cli/                 #   anniaudio-cli, a command-line API client
-│   ├── tests/               #   Phase-0 POCs and manual verification tools
+│   ├── cli/                 #   anniaudioctl, a command-line API client
+│   ├── tests/               #   unit/ (C++ unit tests), Phase-0 POCs and verification tools
 │   └── third_party/         #   vendored dependencies (rnnoise, kissfft, libmysofa, ...)
 ├── src/anniaudio/           # Python package: Textual TUI, API client, sandbox, checks
 ├── tests/                   # pytest suites: control API (sandbox mixer), TUI, project
 ├── integrations/loupedeck/  # Loupedeck (Logi Actions C#) plugin
 ├── driver/                  # Virtual cable WDM driver (MS-PL), its tools/ and certs/
-├── config/                  # mixers/, scenes/, app-rules.json, presets/, examples
+├── config/                  # example mixers, app-rules template, presets (your config is in %APPDATA%)
 ├── assets/                  # HRTF SOFA data
 ├── docs/                    # architecture, API, TUI, config, versioning, roadmap
 ├── tools/                   # repository maintenance (licence headers)

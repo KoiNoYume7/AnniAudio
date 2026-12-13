@@ -97,39 +97,55 @@ def _release_exe(name: str) -> Path:
 
 class PythonLint(Suite):
     id = "lint"
-    name = "Python lint"
-    description = "pyflakes over src/ and tests/, licence headers on every file"
+    name = "Lint"
+    description = "pyflakes, licence headers on every file, C++ formatting (clang-format)"
 
     def steps(self):
         root = repo_root()
+        tools = root / "tools"
         return [
             Step("pyflakes", [sys.executable, "-m", "pyflakes", "src", "tests", "tools"], root),
-            Step("licence headers", [sys.executable, str(root / "tools" / "license_headers.py"), "--check"], root),
+            Step("licence headers", [sys.executable, str(tools / "license_headers.py"), "--check"], root),
+            Step("clang-format", [sys.executable, str(tools / "clang_format.py"), "--check"], root),
         ]
 
     def evaluate(self, outcomes):
-        o = outcomes[0]
-        if "No module named pyflakes" in o.output:
-            return SuiteResult(SKIPPED, "pyflakes not installed (pip install pyflakes)")
-        issues = [ln for ln in o.output.splitlines() if re.match(r"^\S+:\d+:", ln)]
-        if o.returncode == 0 and not issues:
-            return SuiteResult(PASSED, "no issues")
-        return SuiteResult(FAILED, f"{len(issues)} issue(s)",
-                           [Failure(ln.split(":", 2)[0] + ":" + ln.split(":", 2)[1], ln) for ln in issues]
-                           or [Failure("pyflakes", _tail(o.output))])
+        failures: list[Failure] = []
+        notes: list[str] = []
+        for o in outcomes:
+            name = o.step.name
+            if name == "pyflakes" and "No module named pyflakes" in o.output:
+                notes.append("pyflakes not installed")
+                continue
+            if name == "clang-format" and o.returncode == 2:
+                notes.append("clang-format not found")
+                continue
+            if o.returncode == 0:
+                continue
+            lines = [ln for ln in o.output.splitlines() if ln.strip()]
+            if name == "pyflakes":
+                issues = [ln for ln in lines if re.match(r"^\S+:\d+:", ln)]
+                failures += [Failure(ln.split(":", 2)[0] + ":" + ln.split(":", 2)[1], ln) for ln in issues]                     or [Failure("pyflakes", _tail(o.output))]
+            else:
+                failures += [Failure(f"{name}: {ln.split(':')[0]}", ln) for ln in lines]                     or [Failure(name, _tail(o.output))]
+        if failures:
+            return SuiteResult(FAILED, f"{len(failures)} issue(s)", failures)
+        summary = "no issues" + (f" ({', '.join(notes)})" if notes else "")
+        return SuiteResult(WARNING if notes else PASSED, summary)
 
 
 class BuildMixer(Suite):
     id = "build"
     name = "Build mixer"
-    description = "cmake --build (route_cli + anniaudio-cli, Release)"
+    description = "cmake --build (engine, anniaudioctl, unit tests; Release)"
 
     def steps(self):
         b = build_dir()
         if not (b / "CMakeCache.txt").exists():
             return f"no CMake build in {b} (run: cmake -B build -G \"Visual Studio 17 2022\" -A x64)"
         return [Step("cmake --build", ["cmake", "--build", str(b), "--config", "Release",
-                                       "--target", "route_cli", "--target", "anniaudio-cli", "--parallel"],
+                                       "--target", "anniaudio-engine", "--target", "anniaudioctl",
+                                       "--target", "anniaudio-unit-tests", "--parallel"],
                      repo_root())]
 
     def evaluate(self, outcomes):
@@ -144,10 +160,35 @@ class BuildMixer(Suite):
                                f"built ({len(warnings)} warning(s))" if warnings else "built cleanly",
                                [Failure("warning", w) for w in sorted(warnings)])
         if errors and not compile_errors:
-            return SuiteResult(WARNING, "compiled; link skipped because route_cli.exe is in use (mixer running)")
+            return SuiteResult(WARNING, "compiled; link skipped because anniaudio-engine.exe is in use (mixer running)")
         return SuiteResult(FAILED, f"{len(compile_errors)} error(s)",
                            [Failure(e.split("(")[0].split("\\")[-1] or "error", e) for e in compile_errors]
                            or [Failure("cmake", _tail(o.output))])
+
+
+class UnitTests(Suite):
+    id = "unit"
+    name = "Unit tests"
+    description = "engine unit tests: ring buffer latency, data paths, API validation, EQ"
+
+    def steps(self):
+        exe = _release_exe("anniaudio-unit-tests")
+        if not exe.exists():
+            return "not built: anniaudio-unit-tests (run the build suite first)"
+        return [Step("anniaudio-unit-tests", [str(exe)], repo_root())]
+
+    def evaluate(self, outcomes):
+        result = super().evaluate(outcomes)
+        if result.status == FAILED:
+            for f, o in zip(result.failures, [o for o in outcomes if o.returncode != 0]):
+                fails = [ln for ln in o.output.splitlines() if "FAIL" in ln or "failed" in ln]
+                if fails:
+                    f.detail = "\n".join(fails)
+        elif result.status != SKIPPED and outcomes:
+            last = [ln for ln in outcomes[-1].output.splitlines() if "test(s)" in ln]
+            if last:
+                result.summary = last[-1].strip()
+        return result
 
 
 class DspChecks(Suite):
@@ -232,12 +273,12 @@ class ApiTests(PytestSuite):
     paths = ("tests/api",)
 
     def steps(self):
-        from .paths import route_cli_path
-        exe = route_cli_path()
+        from .paths import engine_path
+        exe = engine_path()
         if not exe.exists():
             return f"mixer not built ({exe})"
         steps = super().steps()
-        steps[0].env["ANNI_ROUTE_CLI"] = str(exe)
+        steps[0].env["ANNI_ENGINE"] = str(exe)
         return steps
 
 
@@ -248,7 +289,7 @@ class TuiTests(PytestSuite):
     paths = ("tests/tui",)
 
 
-SUITES: list[Suite] = [PythonLint(), BuildMixer(), DspChecks(), ApiTests(), TuiTests()]
+SUITES: list[Suite] = [PythonLint(), BuildMixer(), UnitTests(), DspChecks(), ApiTests(), TuiTests()]
 
 
 def suite(suite_id: str) -> Suite:

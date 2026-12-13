@@ -108,6 +108,7 @@ STYLES = {
     ".py": HASH, ".ps1": HASH, ".psm1": HASH, ".psd1": HASH, ".toml": HASH,
     ".yml": HASH, ".yaml": HASH, ".txt": HASH, ".cmake": HASH, ".gitignore": HASH,
     ".gitattributes": HASH, ".gitmodules": HASH, ".editorconfig": HASH, ".ini": HASH,
+    ".clang-format": HASH,
     ".cpp": SLASH, ".hpp": SLASH, ".h": SLASH, ".c": SLASH, ".cs": SLASH,
     ".in": SEMI,          # AnniAudioCable.inf.in
     ".bat": BAT, ".cmd": BAT,

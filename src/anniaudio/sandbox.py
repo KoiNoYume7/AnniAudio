@@ -18,7 +18,7 @@
 
 """Throwaway mixer instances for tests and experiments.
 
-A sandbox runs its own route_cli process on a free port, with an empty config
+A sandbox runs its own engine process on a free port, with an empty config
 in a temporary directory. It never touches config/mixers/main.json, the live
 mixer's port, or the user's scenes, and starts with no outputs, so nothing is
 rendered until a caller adds one (tests add them muted).
@@ -37,7 +37,7 @@ from pathlib import Path
 
 import httpx
 
-from .paths import repo_root, route_cli_path
+from .paths import engine_path, repo_root
 
 
 class SandboxError(RuntimeError):
@@ -55,7 +55,7 @@ class SandboxMixer:
 
     def __init__(self, exe: Path | None = None, port: int | None = None,
                  config: dict | None = None, keep_dir: bool = False):
-        self.exe = Path(exe) if exe else route_cli_path()
+        self.exe = Path(exe) if exe else engine_path()
         self.port = port or free_port()
         self.keep_dir = keep_dir
         self.dir = Path(tempfile.mkdtemp(prefix="anniaudio-sandbox-"))
@@ -75,7 +75,7 @@ class SandboxMixer:
 
     def start(self, timeout: float = 15.0) -> "SandboxMixer":
         if not self.exe.exists():
-            raise SandboxError(f"mixer binary not found: {self.exe} (build route_cli first)")
+            raise SandboxError(f"mixer binary not found: {self.exe} (build anniaudio-engine first)")
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         cfg = dict(self._config)
         cfg["controlPort"] = self.port
@@ -84,8 +84,12 @@ class SandboxMixer:
         self._stdout = open(self.stdout_path, "wb")
         self.proc = subprocess.Popen(
             [str(self.exe), "mixer", str(self.config_path), "--port", str(self.port),
-             "--headless", "--log-level", "debug"],
-            cwd=self.dir, env=os.environ | {"ANNI_ROOT": str(repo_root())}, stdin=subprocess.DEVNULL, stdout=self._stdout, stderr=subprocess.STDOUT,
+             "--headless", "--log-level", "debug", "--log-file", str(self.log_path)],
+            # Point the engine's user-data directories at the sandbox so it can
+            # never read or write the real %APPDATA% / %LOCALAPPDATA% data.
+            cwd=self.dir, env=os.environ | {"ANNI_ROOT": str(repo_root()),
+                                           "ANNIAUDIO_CONFIG_DIR": str(self.dir / "config"),
+                                           "ANNIAUDIO_DATA_DIR": str(self.dir / "data")}, stdin=subprocess.DEVNULL, stdout=self._stdout, stderr=subprocess.STDOUT,
             creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
         )
         deadline = time.monotonic() + timeout

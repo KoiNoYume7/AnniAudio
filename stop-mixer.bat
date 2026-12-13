@@ -20,11 +20,15 @@
 setlocal
 rem Stops the running mixer. Safe to force-kill: the mixer autosaves its
 rem config on every change, so no state is lost. Handy before rebuilding
-rem (a running route_cli.exe locks the file the linker wants to write).
+rem (a running engine locks the file the linker wants to write).
 
-taskkill /IM route_cli.exe /F >nul 2>&1
-if errorlevel 1 (
-    echo Mixer was not running.
-) else (
+set "STOPPED="
+:: anniaudio-engine.exe since 0.4.0; route_cli.exe is the name before that.
+for %%E in (anniaudio-engine.exe route_cli.exe) do (
+    taskkill /IM %%E /F >nul 2>&1 && set "STOPPED=1"
+)
+if defined STOPPED (
     echo Mixer stopped.
+) else (
+    echo Mixer was not running.
 )
