@@ -29,6 +29,19 @@ from datetime import datetime
 from typing import Any
 
 
+def device_status(j: dict[str, Any]) -> str:
+    """The status of an input or output, where "offline" means "not connected".
+
+    Engines since 0.5.1 report "offline" themselves. Older ones said "lost", or
+    "error" with a "... not found" message, for a device that is simply
+    unplugged; both are read as offline so the TUI works with either.
+    """
+    status = str(j.get("status", "idle"))
+    if status == "lost" or (status == "error" and "not found" in str(j.get("error", ""))):
+        return "offline"
+    return status
+
+
 @dataclass(frozen=True)
 class Input:
     id: int
@@ -43,7 +56,7 @@ class Input:
     hrtf_path: str = ""
     peak: float = 0.0
     rms: float = 0.0
-    status: str = "idle"  # active | idle | error | lost
+    status: str = "idle"  # active | idle | offline | error
     error: str = ""
 
     @classmethod
@@ -61,7 +74,7 @@ class Input:
             hrtf_path=j.get("hrtfPath", ""),
             peak=float(j.get("peak", 0.0)),
             rms=float(j.get("rms", 0.0)),
-            status=j.get("status", "idle"),
+            status=device_status(j),
             error=j.get("error", ""),
         )
 
@@ -110,8 +123,8 @@ class Output:
     group_ids: tuple[int, ...] = ()
     peak: float = 0.0
     rms: float = 0.0
-    status: str = "idle"  # active | idle | lost
-    error: str = ""
+    status: str = "idle"  # active | idle | offline | error
+    error: str = """"""
 
     @classmethod
     def from_json(cls, j: dict[str, Any]) -> Output:
@@ -122,7 +135,7 @@ class Output:
             group_ids=tuple(int(g) for g in j.get("groupIds", [])),
             peak=float(j.get("masterPeak", 0.0)),
             rms=float(j.get("masterRms", 0.0)),
-            status=j.get("status", "idle"),
+            status=device_status(j),
             error=j.get("error", ""),
         )
 

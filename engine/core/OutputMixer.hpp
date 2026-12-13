@@ -57,6 +57,10 @@ public:
     // Human-readable reason the last init()/start() failed, empty on success.
     std::string lastError() const;
 
+    // True when the last init() failed because the device is not connected
+    // (unplugged or disabled): a normal state, not an error.
+    bool deviceMissing() const;
+
     // Group buses feeding this output. Can be changed while running; the list is
     // snapshotted on each render pass.
     void addGroupBus(std::shared_ptr<GroupBus> bus);

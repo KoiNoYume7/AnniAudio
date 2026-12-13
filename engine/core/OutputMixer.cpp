@@ -62,6 +62,7 @@ public:
     bool running() const { return running_.load() && !deviceLost_.load(); }
     bool deviceLost() const { return deviceLost_.load(); }
     const std::string& lastError() const { return lastError_; }
+    bool deviceMissing() const { return deviceMissing_; }
 
     void addGroupBus(std::shared_ptr<GroupBus> bus)
     {
@@ -126,6 +127,7 @@ private:
     std::atomic<float> masterRms_{ 0.0f };
     std::atomic<bool> deviceLost_{ false };
     std::string lastError_;
+    bool deviceMissing_ = false;
 };
 
 OutputMixer::OutputMixer() : p(std::make_unique<Impl>()) {}
@@ -196,6 +198,11 @@ std::string OutputMixer::lastError() const
     return p->lastError();
 }
 
+bool OutputMixer::deviceMissing() const
+{
+    return p->deviceMissing();
+}
+
 bool OutputMixer::Impl::fail(const char* fmt, ...)
 {
     char buf[512];
@@ -213,6 +220,7 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
     stop();
     release();
     lastError_.clear();
+    deviceMissing_ = false;
     deviceLost_.store(false);
 
     EnsureComInitializedOnThisThread();
@@ -225,7 +233,11 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
 
     renderDev_ = findDevice(enumerator_.Get(), eRender, outputHint);
     if (!renderDev_) {
-        return fail("output device '%s' not found", outputHint.c_str());
+        // Not connected is a normal state; the matrix reports it once as offline.
+        deviceMissing_ = true;
+        lastError_ = "'" + outputHint + "' is not connected";
+        ANNI_LOGD("output", "output device '%s' not found", outputHint.c_str());
+        return false;
     }
 
     hr = renderDev_->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,

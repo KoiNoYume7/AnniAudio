@@ -43,12 +43,13 @@ def test_routed_input_becomes_active(api, out, capture_device):
     assert inp["error"] == ""
 
 
-def test_missing_device_reports_error(api, out):
+def test_missing_device_is_offline(api, out):
+    """A device that is not connected is a normal state: offline, not error."""
     iid = add_input(api, name="Ghost", source="No Such Device 123").json()["id"]
     api.post("/api/groups", json={"name": "G", "inputIds": [iid], "outputIds": [out]})
     inp = find(state(api)["inputs"], id=iid)
-    assert inp["status"] == "error"
-    assert "not found" in inp["error"]
+    assert inp["status"] == "offline"
+    assert "not connected" in inp["error"]
 
 
 def test_error_clears_when_unrouted(api, out):

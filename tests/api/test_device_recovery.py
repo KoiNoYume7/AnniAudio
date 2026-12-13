@@ -56,7 +56,8 @@ def test_missing_output_is_kept_with_its_settings(ghost):
     state = httpx.get(ghost.base_url + "/api/state").json()
     out = output(state, MISSING_OUT)
     assert out is not None, "a missing output must not vanish from the state"
-    assert out["status"] == "error" and out["error"]
+    assert out["status"] == "offline", "unplugged is offline, not an error"
+    assert "not connected" in out["error"]
     assert out["master"] == pytest.approx(37)
     assert out["muted"] is True
     group = state["groups"][0]

@@ -315,11 +315,18 @@ and nothing is changed.
 
 | | `status` values |
 |---|---|
-| input | `active` (capturing), `idle` (not used by any group with an output), `error` (could not be opened; `error` has the reason, e.g. `audio device '…' not found`), `lost` (was capturing, device went away) |
-| output | `active` (rendering), `idle` (no group feeds it), `lost` (device went away) |
+| input | `active` (capturing), `idle` (not used by any group with an output), `offline` (device not connected, e.g. unplugged headphones or a cable that is not installed; `error` says `'…' is not connected` or `device disconnected`), `error` (the device is there but could not be opened; `error` has the reason) |
+| output | `active` (rendering), `idle` (no group feeds it), `offline` (device not connected), `error` (could not be opened for another reason) |
 
-A failed input is retried when its config changes, otherwise at most every 5 s
-(on the next change), so a missing device does not flood the log.
+`offline` is a normal state, not a fault: the device keeps its place and its
+settings and is used again as soon as it is back. Engines before 0.5.1 reported
+it as `lost`, or as `error` with a `... not found` message.
+
+A device that failed is retried after 5 s, then 10, 20, 40, and at most once a
+minute, and immediately when its config changes. Going offline and coming back
+are logged once at info level; the retries in between only at debug level.
+Structural group changes (connect/disconnect an output, add/remove an input,
+rename, cable, mute) are logged at info level by component `mixer`.
 
 **Logging.** `anniaudio-engine mixer` writes `%LOCALAPPDATA%\AnniAudio\logs\mixer.log` (rotated at 5 MB, 3 kept;
 `--log-file`, `--log-level debug|info|warn|error`). Every 4xx/5xx response and

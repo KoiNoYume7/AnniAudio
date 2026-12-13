@@ -26,6 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
 
+from rich.table import Table
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
@@ -88,7 +89,28 @@ class LogFilter:
         )
 
 
+def render_row(tn: Tones, e: LogEntry, search: str = "") -> Table:
+    """One log line as a grid row: long messages wrap under the message column
+    instead of back at the left edge."""
+    grid = Table.grid(padding=(0, 2), expand=True)
+    grid.add_column(no_wrap=True)
+    grid.add_column(no_wrap=True, width=5)
+    grid.add_column(no_wrap=True, width=10)
+    grid.add_column(ratio=1, overflow="fold")
+    msg = Text(e.message, style=tn.error if e.level == "error" else tn.foreground)
+    if search:
+        msg.highlight_words([search], style=tn.on(tn.warning), case_sensitive=False)
+    grid.add_row(
+        Text(e.time.strftime("%H:%M:%S.%f")[:-3], style=tn.faint),
+        Text(e.level, style=level_style(tn, e.level)),
+        Text(e.component, style=tn.accent),
+        msg,
+    )
+    return grid
+
+
 def render_entry(tn: Tones, e: LogEntry, search: str = "") -> Text:
+    """One log line as plain styled text (single line, for copying/tests)."""
     t = Text(no_wrap=False)
     t.append(e.time.strftime("%H:%M:%S.%f")[:-3], style=tn.faint)
     t.append("  ")
@@ -187,7 +209,9 @@ class LogsView(View):
     def add_entry(self, e: LogEntry) -> None:
         self.entries.append(e)
         if not self.paused and self.filter.matches(e):
-            self.query_one(RichLog).write(render_entry(self.tones, e, self.filter.search))
+            self.query_one(RichLog).write(
+                render_row(self.tones, e, self.filter.search), expand=True
+            )
             self.shown += 1
         self.update_status()
 
@@ -197,7 +221,7 @@ class LogsView(View):
         matching = [e for e in self.entries if self.filter.matches(e)][-RENDER_LIMIT:]
         tn = self.tones
         for e in matching:
-            log.write(render_entry(tn, e, self.filter.search))
+            log.write(render_row(tn, e, self.filter.search), expand=True)
         self.shown = len(matching)
         self.update_status()
 

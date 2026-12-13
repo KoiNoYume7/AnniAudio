@@ -59,7 +59,8 @@ Audio flows one way: **inputs → groups → outputs**.
   output = `group.volume × outputGains[output]`. Structural changes are guarded by
   one `mtx`; `maybeAutosave()` writes after every mutation. A maintenance thread
   (`maintainDevices()`, every 2 s) re-opens lost or missing devices with back-off
-  (5 s doubling to 60 s); a missing output stays in the config as status `error`.
+  (5 s doubling to 60 s); a missing output stays in the config as status `offline`
+  (unplugged is normal: logged once at info, retries at debug; `error` is for real failures).
 - `GroupBus` bounds each source cursor's lag (`kMaxLagMs`/`kKeepLagMs`): after a
   stall (sleep/resume) it skips ahead instead of playing seconds late.
 - `engine/server/` (`audio_server` lib) — httplib HTTP + SSE server on `127.0.0.1:8850`,

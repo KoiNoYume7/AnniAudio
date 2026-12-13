@@ -3,6 +3,10 @@
 		{
 			"name": "AnniAudio",
 			"path": "."
+		},
+		{
+			"name": "Anni (shared)",
+			"path": "../Anni"
 		}
 	],
 	"settings": {

@@ -37,7 +37,7 @@ from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Grid, Horizontal, Vertical
+from textual.containers import Grid, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static
 
@@ -136,9 +136,26 @@ def status_style(t: Tones, status: str) -> str:
     return {
         "active": t.success,
         "idle": t.faint,
+        "offline": t.muted,
         "error": f"bold {t.error}",
-        "lost": f"bold {t.error}",
     }.get(status, t.muted)
+
+
+def group_tint(t: Tones, g: Group) -> str:
+    return g.color if g.color.startswith("#") else t.primary
+
+
+def pad_cells(cells: tuple[object, ...]) -> tuple[object, ...]:
+    """Push every cell down one line: the blank line spaces groups apart."""
+    out: list[object] = []
+    for c in cells:
+        if isinstance(c, Text):
+            out.append(Text("\n").append_text(c))
+        elif isinstance(c, str):
+            out.append("\n" + c)
+        else:
+            out.append(c)
+    return tuple(out)
 
 
 def offline_splash(t: Tones) -> Text:
@@ -168,6 +185,11 @@ class MixerView(View):
         Binding("k", "cursor(-1)", "Up", show=False),
         Binding("plus,equals_sign", "nudge(5)", "+5%", show=False),
         Binding("minus", "nudge(-5)", "-5%", show=False),
+        # The tables use row cursors, so left/right are free for the faders.
+        Binding("right", "nudge(5)", "Volume ←→", show=False, priority=True),
+        Binding("left", "nudge(-5)", "-5%", show=False, priority=True),
+        Binding("shift+right", "nudge(1)", "+1%", show=False, priority=True),
+        Binding("shift+left", "nudge(-1)", "-1%", show=False, priority=True),
         Binding("v", "set_volume", "Volume"),
         Binding("m", "mute", "Mute"),
         Binding("e", "expand", "Expand", show=False),
@@ -216,7 +238,7 @@ class MixerView(View):
                 yield MetricCard("INPUTS", id="card-inputs", classes="-secondary")
                 yield MetricCard("OUTPUTS", id="card-outputs", classes="-success")
                 yield MetricCard("APPS PLAYING", id="card-apps", classes="-warning")
-            with Horizontal(id="mx-main"):
+            with Vertical(id="mx-main"):
                 with Vertical(id="mx-groups-panel", classes="panel"):
                     yield DataTable(
                         id="mx-groups",
@@ -240,6 +262,7 @@ class MixerView(View):
         g = self.query_one("#mx-groups", DataTable)
         for label, key, width in (
             ("", "arrow", 1),
+            ("", "link", 1),
             ("NAME", "name", 18),
             ("VOLUME", "fader", 16),
             ("", "pct", 5),
@@ -250,10 +273,11 @@ class MixerView(View):
             g.add_column(label, key=key, width=width)
         o = self.query_one("#mx-outputs", DataTable)
         for label, key, width in (
-            ("NAME", "name", 18),
-            ("MASTER", "fader", 10),
-            ("", "pct", 4),
-            ("LEVEL", "meter", 8),
+            ("", "link", 1),
+            ("NAME", "name", 32),
+            ("MASTER", "fader", 16),
+            ("", "pct", 5),
+            ("LEVEL", "meter", 12),
             ("STATE", "status", None),
         ):
             o.add_column(label, key=key, width=width)
@@ -345,19 +369,28 @@ class MixerView(View):
             return
         apps_by_dest = routing.apps_by_destination(self.apps, self.configured)
         self.rows = build_rows(st, self.expanded, apps_by_dest)
-        self._fill(
-            self.query_one("#mx-groups", DataTable),
-            [(r.key, self.group_cells(r, st)) for r in self.rows],
-            "_group_keys",
-        )
+        rows: list[tuple[str, tuple[object, ...], int]] = []
+        for n, r in enumerate(self.rows):
+            nxt = self.rows[n + 1] if n + 1 < len(self.rows) else None
+            last = nxt is None or nxt.group.id != r.group.id
+            cells = self.group_cells(r, st, last)
+            if r.kind == "group" and n > 0:
+                rows.append((r.key, pad_cells(cells), 2))
+            else:
+                rows.append((r.key, cells, 1))
+        self._fill(self.query_one("#mx-groups", DataTable), rows, "_group_keys")
         self._fill(
             self.query_one("#mx-outputs", DataTable),
-            [(f"o:{o.name}", self.output_cells(o, st)) for o in st.outputs],
+            [(f"o:{o.name}", self.output_cells(o, st), 1) for o in st.outputs],
             "_output_keys",
         )
         panel = self.query_one("#mx-groups-panel")
         panel.border_subtitle = (
             f"{len(self.pending_new)} new app(s) · press n" if self.pending_new else "? keys"
+        )
+        ctx = self.context_group()
+        self.query_one("#mx-outputs-panel").border_subtitle = (
+            f"● = fed by {ctx.name}" if ctx and self.focused_pane() == "groups" else ""
         )
         self.update_cards(st)
         self.update_detail()
@@ -370,24 +403,29 @@ class MixerView(View):
         if muted:
             cap.append(f"{muted} muted", style=t.muted)
         if unrouted:
-            cap.append(("  ·  " if muted else "") + f"{unrouted} not connected", style=t.warning)
+            cap.append(("  ·  " if muted else "") + f"{unrouted} no output", style=t.warning)
         self.query_one("#card-groups", MetricCard).set(str(len(st.groups)), cap)
 
         active = sum(1 for i in st.inputs if i.status == "active")
-        failing = sum(1 for i in st.inputs if i.status in ("error", "lost"))
-        cap = (
-            Text(f"{failing} failing", style=t.error)
-            if failing
-            else Text("all healthy", style=t.faint)
-        )
+        failing = sum(1 for i in st.inputs if i.status == "error")
+        offline = sum(1 for i in st.inputs if i.status == "offline")
+        if failing:
+            cap = Text(f"{failing} failing", style=t.error)
+        elif offline:
+            cap = Text(f"{offline} offline", style=t.muted)
+        else:
+            cap = Text("all healthy", style=t.faint)
         self.query_one("#card-inputs", MetricCard).set(f"{active}/{len(st.inputs)} active", cap)
 
         if st.outputs:
             first = st.outputs[0]
             cap = Text(first.name[:28], style=t.faint)
-            bad = [o for o in st.outputs if o.status in ("error", "lost")]
+            bad = [o for o in st.outputs if o.status == "error"]
+            unplugged = [o for o in st.outputs if o.status == "offline"]
             if bad:
-                cap = Text(f"{len(bad)} unavailable", style=t.error)
+                cap = Text(f"{len(bad)} failing", style=t.error)
+            elif unplugged:
+                cap = Text(f"{len(unplugged)} offline", style=t.muted)
         else:
             cap = Text("press o to add one", style=t.warning)
         self.query_one("#card-outputs", MetricCard).set(str(len(st.outputs)), cap)
@@ -401,19 +439,23 @@ class MixerView(View):
         self.query_one("#card-apps", MetricCard).set(str(len(playing)), cap)
 
     def _fill(
-        self, table: DataTable[object], rows: list[tuple[str, tuple[object, ...]]], attr: str
+        self,
+        table: DataTable[object],
+        rows: list[tuple[str, tuple[object, ...], int]],
+        attr: str,
     ) -> None:
-        keys = [k for k, _ in rows]
+        """Rows are (key, cells, height). Same keys: update cells in place."""
+        keys = [k for k, _, _ in rows]
         cols = [c.key for c in table.columns.values()]
         if keys == getattr(self, attr):
-            for key, cells in rows:
+            for key, cells, _ in rows:
                 for col, val in zip(cols, cells, strict=False):
                     table.update_cell(key, col, val)
             return
         selected = self._selected_key(table)
         table.clear()
-        for key, cells in rows:
-            table.add_row(*cells, key=key)
+        for key, cells, height in rows:
+            table.add_row(*cells, key=key, height=height)
         setattr(self, attr, keys)
         if selected in keys:
             table.move_cursor(row=keys.index(selected), animate=False)
@@ -427,12 +469,17 @@ class MixerView(View):
         except Exception:
             return None
 
-    def group_cells(self, r: Row, st: MixerState) -> tuple[object, ...]:
+    def group_cells(self, r: Row, st: MixerState, last: bool = True) -> tuple[object, ...]:
         t = self.tones
         g = r.group
         if r.kind == "group":
             arrow = Text("▾" if g.id in self.expanded else "▸", style=t.muted)
-            name = Text("▍", style=g.color if g.color.startswith("#") else t.primary)
+            link: object = ""
+            out = self.selected_output() if self.focused_pane() == "outputs" else None
+            if out is not None:
+                fed = out.name in g.output_ids
+                link = Text("●" if fed else "○", style=group_tint(t, g) if fed else t.faint)
+            name = Text("▍", style=group_tint(t, g))
             name.append(g.name, style=f"bold {t.faint}" if g.muted else f"bold {t.foreground}")
             sends = ", ".join(
                 o if abs(g.send_gain(o) - 100) < 0.5 else f"{o}@{g.send_gain(o):.0f}%"
@@ -441,9 +488,12 @@ class MixerView(View):
             mode = f"cable {routing.short_cable(g.cable)}" if g.cable else "loopback"
             info = Text(f"{len(g.input_ids)} in · {mode}", style=t.muted)
             inputs = [st.input(i) for i in g.input_ids]
-            bad = [i for i in inputs if i and i.status in ("error", "lost")]
+            bad = [i for i in inputs if i and i.status == "error"]
+            offline = [i for i in inputs if i and i.status == "offline"]
             if bad:
                 info.append(f"  ⚠ {len(bad)} failing", style=f"bold {t.error}")
+            elif offline:
+                info.append(f"  {len(offline)} offline", style=t.muted)
             if sends:
                 info.append(f"  → {sends}", style=t.faint)
             elif not g.output_ids:
@@ -452,6 +502,7 @@ class MixerView(View):
             mute = Text(" M ", style=t.on(t.error)) if g.muted else ""
             return (
                 arrow,
+                link,
                 name,
                 fader(t, g.volume, 16, g.muted),
                 pct,
@@ -474,9 +525,10 @@ class MixerView(View):
                 fx.append("EQ")
             if i.spatial:
                 fx.append(f"3D{int(i.azimuth):+d}")
-            info = Text(f"{i.type[:4]}{' · ' + ' '.join(fx) if fx else ''}  ", style=t.secondary)
+            kind = {"application": "app", "device": "device"}.get(i.type, i.type)
+            info = Text(f"{kind}{' · ' + ' '.join(fx) if fx else ''}  ", style=t.secondary)
             info.append(i.status, style=status_style(t, i.status))
-            if i.error:
+            if i.error and i.status == "error":  # offline needs no explanation here
                 info.append(f"  {i.error}", style=t.error)
             warn = self.route_warning(i)
             if warn:
@@ -485,7 +537,8 @@ class MixerView(View):
                 )
             return (
                 "",
-                Text(f"  └ {label}", style=t.muted),
+                "",
+                Text(f" {'└' if last else '├'} {label}", style=t.muted),
                 "",
                 "",
                 meter(t, max(i.peak, i.rms), 12),
@@ -508,7 +561,11 @@ class MixerView(View):
             )
         return (
             "",
-            Text(f"    {marker} {a.name}", style=t.foreground if a.is_active else t.faint),
+            "",
+            Text(
+                f" {'└' if last else '├'} {marker} {a.name}",
+                style=t.foreground if a.is_active else t.faint,
+            ),
             "",
             "",
             "",
@@ -539,11 +596,24 @@ class MixerView(View):
         status = Text(o.status or "idle", style=status_style(t, o.status))
         if o.muted:
             status = Text(" MUTED ", style=t.on(t.error))
-        if o.error:
+        if o.error and o.status == "error":
             status.append(f"  {o.error}", style=t.error)
-        name = Text(o.name, style=t.faint if o.muted else f"bold {t.foreground}")
-        pct = Text(f"{o.master:>3.0f}%", style=t.faint if o.muted else t.foreground)
-        return (name, fader(t, o.master, 10, o.muted), pct, meter(t, max(o.peak, o.rms), 8), status)
+        dim = o.muted or o.status == "offline"
+        name = Text(o.name, style=t.faint if dim else f"bold {t.foreground}")
+        pct = Text(f"{o.master:>3.0f}%", style=t.faint if dim else t.foreground)
+        link: object = ""
+        g = self.context_group() if self.focused_pane() == "groups" else None
+        if g is not None:
+            fed = o.name in g.output_ids
+            link = Text("●" if fed else "○", style=group_tint(t, g) if fed else t.faint)
+        return (
+            link,
+            name,
+            fader(t, o.master, 16, dim),
+            pct,
+            meter(t, max(o.peak, o.rms), 12),
+            status,
+        )
 
     def update_detail(self) -> None:
         tn = self.tones
@@ -565,7 +635,7 @@ class MixerView(View):
             t.append(f"   {target.status or 'idle'}", style=status_style(tn, target.status))
             names = [g.name for g in (st.group(gid) for gid in target.group_ids) if g]
             t.append(
-                f"\nfed by {', '.join(names) or 'no group yet (select a group, press c)'}",
+                f"\nfed by {', '.join(names) or 'no group yet (press c)'}",
                 style=tn.muted,
             )
             if target.error:
@@ -583,7 +653,7 @@ class MixerView(View):
             if g.knob_index is not None:
                 t.append(f"   knob {g.knob_index}", style=tn.muted)
             sends = "   ".join(f"{o} {g.send_gain(o):.0f}%" for o in g.output_ids)
-            t.append(f"\nsends {sends or 'none: highlight an output and press c'}", style=tn.muted)
+            t.append(f"\nsends {sends or 'none yet: press c'}", style=tn.muted)
         elif target.kind == "input":
             i = target.input
             assert i is not None
@@ -619,7 +689,17 @@ class MixerView(View):
 
     @on(DataTable.RowHighlighted)
     def _highlight(self) -> None:
-        self.update_detail()
+        # The link markers (●) follow the selection in the other table.
+        self.render_tables()
+
+    def on_descendant_focus(self) -> None:
+        self.render_tables()
+
+    def context_group(self) -> Group | None:
+        """The group of the highlighted groups-table row (group, input or app)."""
+        key = self._selected_key(self.query_one("#mx-groups", DataTable))
+        r = next((r for r in self.rows if r.key == key), None)
+        return r.group if r else None
 
     # -- selection helpers ---------------------------------------------------------
     def focused_pane(self) -> str:
@@ -806,17 +886,57 @@ class MixerView(View):
 
     @work(exclusive=True, group="mx-dialog")
     async def action_connect(self) -> None:
+        """Connect or disconnect a group and an output, picked from a list.
+
+        From the groups pane it lists the outputs for the selected group, from
+        the outputs pane the groups for the selected output; ● marks the pairs
+        that are connected, and picking one toggles it.
+        """
         st = self.view
-        r = self.selected_row(
-            msg="Select a group row, then press c (connects it to the highlighted output)"
-        )
-        o = self.selected_output()
-        if not r or not st:
+        if st is None:
             return
-        if o is None:
+        if not st.outputs:
             self.app.notify("Add an output first (o).", severity="warning")
             return
-        g = r.group
+        if self.focused_pane() == "outputs":
+            o = self.selected_output()
+            if o is None:
+                return
+            picked_group = await self.app.push_screen_wait(
+                PickScreen[Group](
+                    f"Connect a group to {o.name}",
+                    [(f"{'●' if o.name in g.output_ids else '○'}  {g.name}", g) for g in st.groups],
+                )
+            )
+            if picked_group is None:
+                return
+            await self.toggle_connection(picked_group, o)
+            return
+        g = self.context_group()
+        if g is None:
+            self.app.notify("Select a group first", severity="warning")
+            return
+        picked_output = await self.app.push_screen_wait(
+            PickScreen[Output](
+                f"Connect {g.name} to",
+                [
+                    (
+                        f"{'●' if o.name in g.output_ids else '○'}  {o.name}"
+                        + ("  (offline)" if o.status == "offline" else ""),
+                        o,
+                    )
+                    for o in st.outputs
+                ],
+            )
+        )
+        if picked_output is not None:
+            await self.toggle_connection(g, picked_output)
+
+    async def toggle_connection(self, g: Group, o: Output) -> None:
+        st = self.view
+        if st is None:
+            return
+        g = st.group(g.id) or g  # the list may be a few seconds old
         outs = list(g.output_ids)
         connected = o.name in outs
         if not connected:
@@ -1263,8 +1383,9 @@ class MixerView(View):
 class MixerHelp(ModalScreen[None]):
     BINDINGS: ClassVar[list[BindingType]] = [Binding("escape,question_mark,q", "dismiss", "Close")]
     TEXT = """[b]Tab[/b] groups ⇄ outputs    [b]↑↓[/b] move    [b]Enter[/b]/[b]e[/b] expand a group
-[b]+ / -[/b] volume ±5 %        [b]v[/b] exact volume (0–200)      [b]m[/b] mute
-[b]c[/b] connect/disconnect the selected group to the highlighted output
+[b]← →[/b] / [b]+ -[/b] volume ±5 %   [b]shift+← →[/b] ±1 %   [b]v[/b] exact (0–200)   [b]m[/b] mute
+[b]c[/b] connect / disconnect: pick an output for the group (or a group for the output)
+    [b]●[/b] marks what the selected group feeds (or what feeds the selected output)
 [b]x[/b] send level of a group into one output (e.g. 100 % phones, 15 % speakers)
 [b]g[/b] new group   [b]r[/b] rename   [b]C[/b] set the group's cable (VAC) for per-app routing
 [b]i[/b] add a device source   [b]a[/b] add an application   [b]o[/b] add an output

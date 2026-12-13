@@ -97,6 +97,7 @@ public:
     float rms() const { return rms_.load(); }
     bool deviceLost() const { return deviceLost_.load(); }
     const std::string& lastError() const { return lastError_; }
+    bool deviceMissing() const { return deviceMissing_; }
 
 private:
     struct DspState {
@@ -168,6 +169,7 @@ private:
     std::atomic<bool> deviceLost_{ false };
     // Reason the last init()/start() failed; written only on the control thread.
     std::string lastError_;
+    bool deviceMissing_ = false;
 };
 
 InputProcessor::InputProcessor() : p(std::make_unique<Impl>()) {}
@@ -214,6 +216,11 @@ std::string InputProcessor::lastError() const
     return p->lastError();
 }
 
+bool InputProcessor::deviceMissing() const
+{
+    return p->deviceMissing();
+}
+
 // Log an error for this input and remember it as lastError_. Always returns false
 // so init paths can `return fail(...)`.
 bool InputProcessor::Impl::fail(const char* fmt, ...)
@@ -233,6 +240,7 @@ bool InputProcessor::Impl::init(const InputProcessorConfig& cfg)
     stop();
     cfg_ = cfg;
     lastError_.clear();
+    deviceMissing_ = false;
     deviceLost_.store(false);
 
     EnsureComInitializedOnThisThread();
@@ -263,7 +271,11 @@ bool InputProcessor::Impl::openEndpointCapture(const std::string& sourceHint)
     EDataFlow foundFlow = eAll;
     ComPtr<IMMDevice> dev = findAnyDevice(enumerator_.Get(), sourceHint, &foundFlow);
     if (!dev) {
-        return fail("audio device '%s' not found", sourceHint.c_str());
+        // Not connected is a normal state; the matrix reports it once as offline.
+        deviceMissing_ = true;
+        lastError_ = "'" + sourceHint + "' is not connected";
+        ANNI_LOGD("input", "'%s': audio device '%s' not found", cfg_.name.c_str(), sourceHint.c_str());
+        return false;
     }
     captureIsLoopback_ = (foundFlow == eRender);
 

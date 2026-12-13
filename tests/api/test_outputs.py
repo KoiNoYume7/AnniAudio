@@ -38,7 +38,7 @@ def test_add_duplicate_output(api, out):
 def test_add_missing_output_explains(api):
     r = api.post("/api/outputs", json={"name": "No Such Device 123"})
     assert r.status_code == 400
-    assert "not found" in r.json()["error"]
+    assert "not connected" in r.json()["error"]
 
 
 def test_master_unknown_output_is_404_not_crash(api, sandbox):

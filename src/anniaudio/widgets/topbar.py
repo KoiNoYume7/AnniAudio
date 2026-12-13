@@ -47,19 +47,12 @@ def brand(t: Tones) -> Text:
 
 
 def problems(state: MixerState | None) -> list[str]:
-    """Human-readable list of broken inputs and outputs."""
+    """Human-readable list of broken inputs and outputs. Offline (unplugged)
+    devices are normal and not listed."""
     if state is None:
         return []
-    out = [
-        f"input {i.name}: {i.error or i.status}"
-        for i in state.inputs
-        if i.status in ("error", "lost")
-    ]
-    out += [
-        f"output {o.name}: {o.error or o.status}"
-        for o in state.outputs
-        if o.status in ("error", "lost")
-    ]
+    out = [f"input {i.name}: {i.error or i.status}" for i in state.inputs if i.status == "error"]
+    out += [f"output {o.name}: {o.error or o.status}" for o in state.outputs if o.status == "error"]
     return out
 
 

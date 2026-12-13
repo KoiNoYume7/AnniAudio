@@ -16,7 +16,40 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
-## [0.5.0] - unreleased
+## [0.5.1] - unreleased
+
+Fixes from the first real use of the 0.5.0 TUI.
+
+### Changed
+- **Unplugged devices are `offline`, not errors.** The engine reports a
+  device that is not connected (unplugged headphones, a cable that is not
+  installed) with the new status `offline`, logs it once at info level and
+  retries quietly until it is back. `error` now only means the device is there
+  but could not be opened. The old `lost` status is gone (it is `offline` too).
+  The TUI dims offline devices, does not count them as problems, and reads
+  older engines' "not found" errors as offline as well.
+- **Connections are visible.** Groups are listed above outputs, both at full
+  width, so the routing and state columns fit. A `●` column marks what the
+  selected group feeds, or which groups feed the selected output.
+- **`c` opens a list** of outputs (or groups, from the outputs pane) with `●`
+  on the connected ones; picking one connects or disconnects it. Before, `c`
+  used the highlighted row of the other pane, which could not be seen.
+- **Arrow keys move the faders:** `←`/`→` ±5 %, `Shift+←`/`→` ±1 %.
+- **Groups are spaced apart**, and their inputs and apps are drawn as a tree.
+- **Logs say what happened.** The engine logs structural group changes at info
+  level ("group 'Media' connected to output '…'", inputs added or removed,
+  renames, cable, mute) instead of only "PATCH /api/groups/8 -> 200". TUI
+  warnings and errors also appear in the Logs view (component `tui`), and long
+  log lines wrap under the message instead of at the left edge.
+
+### Fixed
+- The highlighted entry in pick dialogs (outputs, sources, apps, scenes) and
+  drop-down menus was invisible: it was drawn in the dialog's own colour.
+  Fixed in the shared theme (Anni 0.2.1, now the minimum version), so every
+  Anni app gets it.
+- Input rows showed their type cut off ("appl", "devi").
+
+## [0.5.0] - 2026-12-13
 
 The look-and-feel release: the TUI is rebuilt on the shared Anni app shell,
 with sidebar navigation, live summary cards, and the Anni colour themes. The

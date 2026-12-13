@@ -87,6 +87,10 @@ public:
     // Human-readable reason the last init()/start() failed, empty on success.
     std::string lastError() const;
 
+    // True when the last init() failed because the capture device is not
+    // connected (unplugged or disabled): a normal state, not an error.
+    bool deviceMissing() const;
+
     // Runtime toggles and source changes are not live; they require stop/init/start.
     // The owning matrix should recreate the InputProcessor when those change.
 

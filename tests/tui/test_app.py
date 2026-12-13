@@ -30,7 +30,7 @@ import pytest
 from anniaudio import routing
 from anniaudio.app import AnniAudioApp
 from anniaudio.client import MixerClient
-from anniaudio.models import Application, Endpoint, Group, Input, MixerState
+from anniaudio.models import Application, Endpoint, Group, Input, MixerState, Output
 from anniaudio.sandbox import free_port
 from anniaudio.views.events import diff_states
 from anniaudio.views.logs import LogFilter, parse_log_line
@@ -160,8 +160,10 @@ async def test_mixer_tab_live_state(sandbox, clean, muted_output):
         app.screen.query_one("#prompt-input").value = "Voice"
         await pilot.press("enter")
         await until(pilot, lambda: app.mixer_state.group(gid).name == "Voice", 5)
-        # disconnect from the output: c on the group with the output highlighted
+        # disconnect from the output: c, then pick the (connected) output
         await pilot.press("c")
+        await pilot.pause(0.3)
+        await pilot.press("enter")
         await until(pilot, lambda: app.mixer_state.group(gid).output_ids == (), 5)
         # create a new group through the dialog
         await pilot.press("g")
@@ -334,3 +336,69 @@ def test_engine_is_never_offered_for_routing(tmp_path):
     res = routing.scan_new_apps(apps, endpoints, MixerState(), rules, {}, set(), set())
     assert [a.name for a in res.new] == ["spotify.exe"]
     assert [a.name for a in routing.routable_apps(apps)] == ["spotify.exe"]
+
+
+@pytest.mark.parametrize(
+    ("status", "error", "expected"),
+    [
+        ("offline", "'X' is not connected", "offline"),  # engine 0.5.1+
+        ("lost", "render device disappeared", "offline"),  # engine 0.4.0
+        ("error", "output device 'X' not found", "offline"),  # engine 0.4.0
+        ("error", "could not activate 'X' (0x88890004)", "error"),
+        ("active", "", "active"),
+    ],
+)
+def test_unplugged_devices_read_as_offline(status, error, expected):
+    out = Output.from_json({"name": "X", "status": status, "error": error})
+    assert out.status == expected
+    from anniaudio.widgets.topbar import problems
+
+    st = MixerState(outputs=(out,))
+    assert bool(problems(st)) == (expected == "error"), "offline is not a problem"
+
+
+async def test_arrow_keys_and_connect_picker(sandbox, clean, muted_output, tmp_path):
+    """←/→ move the fader of the selected group; c opens a list of outputs with
+    ● on the connected ones, and picking one toggles the connection."""
+    gid = (await clean.add_group("Chat", volume=40, outputIds=[muted_output]))["id"]
+    app = AnniAudioApp(port=sandbox.port, label="sandbox", settings_dir=tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: app.mixer_state and app.mixer_state.group(gid))
+        from textual.widgets import DataTable, OptionList
+
+        from anniaudio.widgets.confirm import PickScreen
+
+        groups = app.query_one("#mx-groups", DataTable)
+        await until(pilot, lambda: groups.row_count == 1)
+        groups.focus()
+        await pilot.press("right", "right", "left", "shift+right")
+        await until(pilot, lambda: app.mixer_state.group(gid).volume == pytest.approx(46), 5)
+
+        outputs = app.query_one("#mx-outputs", DataTable)
+        link = outputs.get_cell_at((0, 0))
+        assert str(link) == "●", "the selected group's output is marked"
+
+        await pilot.press("c")
+        await until(pilot, lambda: isinstance(app.screen, PickScreen))
+        label = str(app.screen.query_one(OptionList).get_option_at_index(0).prompt)
+        assert label.startswith("●") and muted_output in label
+        await pilot.press("enter")
+        await until(pilot, lambda: app.mixer_state.group(gid).output_ids == (), 5)
+        await until(pilot, lambda: str(outputs.get_cell_at((0, 0))) == "○")
+
+        await pilot.press("c")
+        await until(pilot, lambda: isinstance(app.screen, PickScreen))
+        await pilot.press("enter")
+        await until(pilot, lambda: app.mixer_state.group(gid).output_ids == (muted_output,), 5)
+
+
+async def test_warnings_reach_the_logs_view(sandbox, clean, tmp_path):
+    """A refused action leaves a trace in the Logs view (component "tui")."""
+    app = AnniAudioApp(port=sandbox.port, label="sandbox", settings_dir=tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: app.connected)
+        from anniaudio.views.logs import LogsView
+
+        app.notify("Add an output first (o).", severity="warning")
+        logs = app.query_one(LogsView)
+        assert any(e.component == "tui" and "output first" in e.message for e in logs.entries)

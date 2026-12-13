@@ -116,7 +116,8 @@ def test_live_dsp_toggles_do_not_crash(api, out, capture_device, sandbox):
 
 def test_failed_input_is_not_retried_on_every_change(api, out):
     """A missing device used to be re-opened (and logged as an error) on every
-    mutation, e.g. each volume tick while dragging a fader."""
+    mutation, e.g. each volume tick while dragging a fader. Now it is reported
+    once as offline (info), and the throttled retries are only debug lines."""
     seq = api.get("/api/health").json()["logSeq"]
     iid = api.post("/api/inputs", json={"name": "Ghost", "source": "No Such Device 4242"}).json()[
         "id"
@@ -126,11 +127,15 @@ def test_failed_input_is_not_retried_on_every_change(api, out):
     ]
     for v in range(20):
         assert api.patch(f"/api/groups/{gid}", json={"volume": v}).status_code == 200
-    errors = [
+    entries = [
         e
-        for e in api.get("/api/logs", params={"since": seq, "level": "error"}).json()["entries"]
+        for e in api.get("/api/logs", params={"since": seq, "level": "debug"}).json()["entries"]
         if "Ghost" in e["message"]
     ]
-    assert 1 <= len(errors) <= 2, [e["message"] for e in errors]
+    assert not [e for e in entries if e["level"] in ("warn", "error")], entries
+    offline = [e for e in entries if e["level"] == "info" and "offline" in e["message"]]
+    assert len(offline) == 1, [e["message"] for e in entries]
+    attempts = [e for e in entries if e["level"] == "debug" and "not found" in e["message"]]
+    assert len(attempts) <= 2, "not re-opened on every change"
     inp = next(i for i in api.get("/api/state").json()["inputs"] if i["id"] == iid)
-    assert inp["status"] == "error" and "not found" in inp["error"]
+    assert inp["status"] == "offline" and "not connected" in inp["error"]

@@ -26,6 +26,7 @@ palettes (``anni.tui.AnniApp``): F2 cycles them, F3 reloads, F4 shows them.
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -35,6 +36,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
+from textual.notifications import SeverityLevel
 from textual.reactive import reactive
 from textual.theme import Theme
 from textual.widgets import ContentSwitcher, Footer, Static
@@ -43,7 +45,7 @@ from anni.tui import AnniApp
 
 from . import __version__
 from .client import MixerClient, MixerError
-from .models import Health, MixerState
+from .models import Health, LogEntry, MixerState
 from .paths import DEFAULT_PORT
 from .views.base import View
 from .widgets.nav import VIEWS, NavItem
@@ -265,6 +267,30 @@ class AnniAudioApp(AnniApp):
             await asyncio.to_thread(self.sandbox.stop)
 
     # -- helpers for views ---------------------------------------------------
+    def notify(
+        self,
+        message: str,
+        *,
+        title: str = "",
+        severity: SeverityLevel = "information",
+        timeout: float | None = None,
+        markup: bool = True,
+    ) -> None:
+        """Show a toast; warnings and errors also go to the Logs view (component
+        "tui"), so a refused or failed action can still be read afterwards."""
+        super().notify(message, title=title, severity=severity, timeout=timeout, markup=markup)
+        if severity == "information":
+            return
+        try:
+            from .views.logs import LogsView
+
+            logs = self.query_one(LogsView)
+        except NoMatches:
+            return
+        level = "error" if severity == "error" else "warn"
+        text = Text.from_markup(message).plain if markup else message
+        logs.add_entry(LogEntry(-1, int(time.time() * 1000), level, "tui", text))
+
     def report_error(self, err: Exception, what: str = "") -> None:
         msg = getattr(err, "message", None) or str(err)
         self.notify(f"{what}: {msg}" if what else msg, severity="error", timeout=6)

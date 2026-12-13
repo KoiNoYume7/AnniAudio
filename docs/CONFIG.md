@@ -29,7 +29,8 @@ migrate it creates an empty mixer.
 
 **Missing devices.** An output or input whose device is not available (for
 example unplugged headphones) stays in the config with its settings and shows
-status `error`. The engine retries it after 5 s, then with a growing back-off
+status `offline`. That is a normal state, not an error: it is logged once and
+not reported as a problem. The engine retries it after 5 s, then with a growing back-off
 up to once a minute, and picks it up again when the device returns.
 
 ## Example mixer configs (`config/mixers/`)

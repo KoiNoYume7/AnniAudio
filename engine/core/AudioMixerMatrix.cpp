@@ -171,7 +171,8 @@ struct AudioMixerMatrix::Impl {
     struct InputEntry {
         InputConfig cfg;
         std::unique_ptr<InputProcessor> processor;
-        std::string error; // why the last open attempt failed; empty when fine
+        std::string error;    // why the last open attempt failed; empty when fine
+        bool offline = false; // the failure is "device not connected", not an error
         std::chrono::steady_clock::time_point failedAt{};
         int failures = 0; // consecutive failed opens, for the retry back-off
     };
@@ -183,6 +184,7 @@ struct AudioMixerMatrix::Impl {
         float master = 1.0f; // linear
         bool muted = false;
         std::string error;
+        bool offline = false; // not connected, rather than failing to open
         std::chrono::steady_clock::time_point failedAt{};
         int failures = 0;
     };
@@ -268,8 +270,13 @@ struct AudioMixerMatrix::Impl {
         auto proc = std::make_unique<InputProcessor>();
         InputProcessorConfig ipc = toInputProcessorConfig(cfg);
         if (!proc->init(ipc) || !proc->start()) {
+            const bool wasOffline = it->second.offline;
+            it->second.offline = proc->deviceMissing();
             it->second.error = proc->lastError();
             if (it->second.error.empty()) it->second.error = "failed to open";
+            if (it->second.offline && !wasOffline) {
+                ANNI_LOGI("mixer", "input '%s' is offline (not connected); waiting for it", cfg.name.c_str());
+            }
             it->second.failedAt = std::chrono::steady_clock::now();
             ++it->second.failures;
             return nullptr;
@@ -279,6 +286,7 @@ struct AudioMixerMatrix::Impl {
             ANNI_LOGI("mixer", "input '%s' is available again", cfg.name.c_str());
         }
         it->second.error.clear();
+        it->second.offline = false;
         it->second.failures = 0;
         it->second.cfg = cfg;
         it->second.processor = std::move(proc);
@@ -780,15 +788,15 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
         in.hrtfPath = kv.second.cfg.hrtfPath;
         if (kv.second.processor) {
             if (kv.second.processor->deviceLost()) {
-                in.status = "lost";
-                in.error = "capture device disappeared";
+                in.status = "offline";
+                in.error = "device disconnected";
             } else {
                 in.status = "active";
                 in.peak = kv.second.processor->peak();
                 in.rms = kv.second.processor->rms();
             }
         } else if (!kv.second.error.empty()) {
-            in.status = "error";
+            in.status = kv.second.offline ? "offline" : "error";
             in.error = kv.second.error;
         }
         s.inputs.push_back(in);
@@ -828,8 +836,8 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
         o.masterPeak = kv.second->masterPeak();
         o.masterRms = kv.second->masterRms();
         if (kv.second->deviceLost()) {
-            o.status = "lost";
-            o.error = "render device disappeared";
+            o.status = "offline";
+            o.error = "device disconnected";
         } else if (kv.second->running()) {
             o.status = "active";
         }
@@ -840,7 +848,7 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
         o.name = kv.first;
         o.master = linToPct(kv.second.master);
         o.muted = kv.second.muted;
-        o.status = "error";
+        o.status = kv.second.offline ? "offline" : "error";
         o.error = kv.second.error.empty() ? "device not available" : kv.second.error;
         s.outputs.push_back(o);
     }
@@ -955,7 +963,8 @@ bool AudioMixerMatrix::load(const std::string& path)
             bool muted = o.is_object() && o.value("muted", false);
             if (name.empty()) continue;
             std::string error;
-            if (addOutputLocked(name, &error)) {
+            bool missing = false;
+            if (addOutputLocked(name, &error, &missing)) {
                 auto* m = m_impl->findOutputMixer(name);
                 if (m) {
                     m->setMasterVolume(master);
@@ -964,12 +973,18 @@ bool AudioMixerMatrix::load(const std::string& path)
             } else {
                 // Keep it: it may be unplugged right now. Dropping it here
                 // used to delete it (and its settings) on the next autosave.
-                ANNI_LOGW("mixer", "output '%s' is not available (%s); will retry", name.c_str(),
-                          error.empty() ? "failed to open" : error.c_str());
+                if (missing) {
+                    ANNI_LOGI("mixer", "output '%s' is offline (not connected); waiting for it",
+                              name.c_str());
+                } else {
+                    ANNI_LOGW("mixer", "output '%s' is not available (%s); will retry", name.c_str(),
+                              error.empty() ? "failed to open" : error.c_str());
+                }
                 auto& p = m_impl->pendingOutputs[name];
                 p.master = master;
                 p.muted = muted;
                 p.error = error;
+                p.offline = missing;
                 p.failedAt = std::chrono::steady_clock::now();
                 p.failures = 1;
             }
@@ -1197,11 +1212,12 @@ void AudioMixerMatrix::Impl::rebuildLocked()
     }
 }
 
-bool AudioMixerMatrix::addOutputLocked(const std::string& outputHint, std::string* error)
+bool AudioMixerMatrix::addOutputLocked(const std::string& outputHint, std::string* error, bool* missing)
 {
     auto out = std::make_unique<OutputMixer>();
     if (!out->init(outputHint)) {
         if (error) *error = out->lastError();
+        if (missing) *missing = out->deviceMissing();
         return false;
     }
     m_impl->outputs[out->outputName()] = std::move(out);
@@ -1231,9 +1247,11 @@ void AudioMixerMatrix::maintainDevices()
     for (auto& kv : m_impl->inputs) {
         auto& entry = kv.second;
         if (entry.processor && entry.processor->deviceLost()) {
-            ANNI_LOGW("mixer", "input '%s' lost its device; will retry", entry.cfg.name.c_str());
+            ANNI_LOGI("mixer", "input '%s' went offline (device disconnected); waiting for it",
+                      entry.cfg.name.c_str());
             m_impl->destroyProcessorLocked(entry);
-            entry.error = "capture device disappeared";
+            entry.error = "device disconnected";
+            entry.offline = true;
             entry.failedAt = {}; // first retry right away (a reset may be instant)
             entry.failures = 1;
             changed = true;
@@ -1249,11 +1267,13 @@ void AudioMixerMatrix::maintainDevices()
             ++it;
             continue;
         }
-        ANNI_LOGW("mixer", "output '%s' lost its device; will retry", it->first.c_str());
+        ANNI_LOGI("mixer", "output '%s' went offline (device disconnected); waiting for it",
+                  it->first.c_str());
         Impl::PendingOutput pending;
         pending.master = it->second->masterVolume();
         pending.muted = it->second->masterMuted();
-        pending.error = "render device disappeared";
+        pending.error = "device disconnected";
+        pending.offline = true;
         pending.failures = 1; // failedAt stays at epoch: retry right away
         it->second->stop();
         m_impl->pendingOutputs[it->first] = pending;
@@ -1271,6 +1291,11 @@ void AudioMixerMatrix::maintainDevices()
         }
         auto out = std::make_unique<OutputMixer>();
         if (!out->init(it->first)) {
+            if (out->deviceMissing() && !p.offline) {
+                ANNI_LOGI("mixer", "output '%s' is offline (not connected); waiting for it",
+                          it->first.c_str());
+            }
+            p.offline = out->deviceMissing();
             p.error = out->lastError();
             p.failedAt = std::chrono::steady_clock::now();
             ++p.failures;

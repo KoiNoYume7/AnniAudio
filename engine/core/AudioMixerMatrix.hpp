@@ -91,7 +91,8 @@ struct InputSnapshot {
     float peak = 0.0f;
     float rms = 0.0f;
     // "active" (capturing), "idle" (not routed to any open output),
-    // "error" (could not be opened; see error) or "lost" (device disappeared).
+    // "offline" (device not connected; used again when it is back) or
+    // "error" (could not be opened for another reason; see error).
     std::string status = "idle";
     std::string error;
 };
@@ -118,8 +119,9 @@ struct OutputSnapshot {
     std::vector<GroupId> groupIds;
     float masterPeak = 0.0f;
     float masterRms = 0.0f;
-    // "active" (rendering), "idle" (no group routed here, stream paused) or
-    // "lost" (device disappeared).
+    // "active" (rendering), "idle" (no group routed here, stream paused),
+    // "offline" (device not connected; used again when it is back) or
+    // "error" (could not be opened for another reason; see error).
     std::string status = "idle";
     std::string error;
 };
@@ -247,7 +249,8 @@ private:
     void autosaveLoop();
     void maintenanceLoop();
     bool rebuildGroupRoutesLocked(GroupId id);
-    bool addOutputLocked(const std::string& outputHint, std::string* error = nullptr);
+    bool addOutputLocked(const std::string& outputHint, std::string* error = nullptr,
+                         bool* missing = nullptr);
 };
 
 } // namespace anniaudio::core

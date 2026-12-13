@@ -181,6 +181,29 @@ better than Windows Sonic.
 
 ---
 
+## Single-cable mode (planned, after the current cleanup versions)
+
+**Goal:** clean per-app mixing with **one** virtual output instead of one cable per group.
+
+Process loopback captures an application's audio whatever device it plays on. So
+when the Windows default output is a single silent virtual device, every app plays
+into it unheard, the mixer captures each app separately, and each app is heard only
+through its group. No per-app routing and no app restarts are needed.
+
+- [ ] Application inputs that follow an executable name, not a process ID (re-attach when the app restarts)
+- [ ] Automatic assignment of new apps to a default group (otherwise an unassigned app is silent)
+- [ ] Detect the single virtual output and guide the user through making it the default
+- Known limits: apps set to a fixed device (not "Default") bypass it; exclusive-mode streams cannot be captured; a mic for other apps needs a virtual capture device as well
+
+**Which virtual device:** our own driver (`driver/`, Phase 1), attestation-signed so it
+installs without test mode. A single silent output is the simplest form of that driver.
+This is deliberately **later** (v2.0 territory). Third-party cables (VB-CABLE allows
+bundling under its donationware terms) are on the bench: not planned, kept only as a
+fallback option. For testing, any enabled output nobody listens to works (e.g. a TV
+muted with its own remote).
+
+---
+
 ## Backlog
 
 These are not in scope for the initial build but will be added later:

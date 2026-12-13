@@ -81,11 +81,11 @@ The keys match the original curses TUI, so muscle memory carries over.
 |---|---|
 | `Tab` | Switch between the groups and outputs panes |
 | `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn` | Move |
-| `+`/`-` | Volume ±5 % (group, or output master) |
+| `←`/`→`, `+`/`-` | Volume ±5 % (group, or output master); `Shift+←`/`→` ±1 % |
 | `v` | Type an exact volume (0–200 %) |
 | `m` | Mute / unmute |
 | `Enter`/`e` | Expand / collapse a group (shows its inputs and routed apps) |
-| `c` | Connect / disconnect the selected group to the highlighted output |
+| `c` | Connect / disconnect: pick an output for the selected group (or a group for the selected output); `●` marks the connected ones |
 | `x` | Send level of a group into one output (e.g. 100 % headphones, 15 % speakers) |
 | `g` | New group |
 | `r` | Rename group |
@@ -100,6 +100,13 @@ The keys match the original curses TUI, so muscle memory carries over.
 | `S` / `s` | Scenes / save preset |
 | `R` | Refresh devices and applications |
 | `?` | Key help |
+
+Groups are listed above outputs. The `●` column shows the connections of the
+selection: with a group (or one of its inputs) selected, `●` marks the outputs
+it feeds; with an output selected, the groups that feed it. Unplugged devices
+show as `offline` (dimmed, not counted as problems); only real failures are
+errors. Warnings and errors from the TUI itself also appear in the Logs view
+under component `tui`.
 
 The panel below the tables shows details for the selected row, including why
 an input or output failed (`audio device '…' not found`, device lost).

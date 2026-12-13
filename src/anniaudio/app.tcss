@@ -289,19 +289,26 @@ Button:disabled {
     height: 1fr;
 }
 
+/* Groups above outputs, both full width: side by side, the routing and state
+   columns did not fit. Outputs are few, so their panel sizes to its rows. */
 #mx-groups-panel {
-    width: 3fr;
     height: 1fr;
-    margin-right: 2;
 }
 
 #mx-outputs-panel {
-    width: 2fr;
-    height: 1fr;
+    height: auto;
+    max-height: 12;
+    margin-top: 1;
 }
 
-#mx-groups, #mx-outputs {
+#mx-groups {
     height: 1fr;
+    overflow-x: hidden;
+}
+
+#mx-outputs {
+    height: auto;
+    max-height: 10;
     overflow-x: hidden;
 }
 

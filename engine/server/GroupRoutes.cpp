@@ -31,6 +31,38 @@ namespace anniaudio::core {
 
 using namespace anniaudio::core::api;
 
+namespace {
+
+// Structural changes are logged at info level so the log says what a request
+// did ("connected to ..."), not just "PATCH -> 200". Level changes (faders)
+// stay at debug: dragging one sends dozens of requests.
+void logGroupChanges(const GroupSnapshot& before, const GroupSnapshot& after)
+{
+    const char* name = after.name.c_str();
+    if (before.name != after.name)
+        ANNI_LOGI("mixer", "group '%s' renamed to '%s'", before.name.c_str(), name);
+    for (const auto& o : after.outputIds)
+        if (std::find(before.outputIds.begin(), before.outputIds.end(), o) == before.outputIds.end())
+            ANNI_LOGI("mixer", "group '%s' connected to output '%s'", name, o.c_str());
+    for (const auto& o : before.outputIds)
+        if (std::find(after.outputIds.begin(), after.outputIds.end(), o) == after.outputIds.end())
+            ANNI_LOGI("mixer", "group '%s' disconnected from output '%s'", name, o.c_str());
+    for (auto i : after.inputIds)
+        if (std::find(before.inputIds.begin(), before.inputIds.end(), i) == before.inputIds.end())
+            ANNI_LOGI("mixer", "group '%s': input %u added", name, static_cast<unsigned>(i));
+    for (auto i : before.inputIds)
+        if (std::find(after.inputIds.begin(), after.inputIds.end(), i) == after.inputIds.end())
+            ANNI_LOGI("mixer", "group '%s': input %u removed", name, static_cast<unsigned>(i));
+    if (before.cable != after.cable)
+        ANNI_LOGI("mixer", "group '%s' cable set to '%s'", name, after.cable.c_str());
+    if (before.muted != after.muted)
+        ANNI_LOGI("mixer", "group '%s' %s", name, after.muted ? "muted" : "unmuted");
+    if (before.volume != after.volume)
+        ANNI_LOGD("mixer", "group '%s' volume %.0f%%", name, static_cast<double>(after.volume));
+}
+
+} // namespace
+
 void MixerControlServer::Impl::registerGroupRoutes()
 {
     svr.Post("/api/groups", [this](const httplib::Request& req, httplib::Response& res) {
@@ -175,6 +207,7 @@ void MixerControlServer::Impl::registerGroupRoutes()
         auto snap = matrix.snapshot();
         for (const auto& g : snap.groups) {
             if (g.id == id) {
+                logGroupChanges(*existing, g);
                 sendJson(res, toJson(g));
                 return;
             }
