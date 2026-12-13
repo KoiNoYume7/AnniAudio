@@ -43,10 +43,15 @@ def run_engine(tmp_path, legacy_root):
         "ANNIAUDIO_DATA_DIR": str(tmp_path / "localappdata"),
         "ANNI_ROOT": str(legacy_root),
     }
-    proc = subprocess.Popen([str(engine_path()), "mixer", "--port", str(port), "--headless"],
-                            cwd=tmp_path, env=env, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            creationflags=subprocess.CREATE_NO_WINDOW)
+    proc = subprocess.Popen(
+        [str(engine_path()), "mixer", "--port", str(port), "--headless"],
+        cwd=tmp_path,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
     base = f"http://127.0.0.1:{port}"
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
@@ -75,13 +80,16 @@ def make_legacy_repo(root, groups):
     (root / "config" / "scenes").mkdir()
     (root / "VERSION").write_text("0.3.0\n")
     (root / "config" / "mixers" / "main.json").write_text(
-        json.dumps({"inputs": [], "outputs": [], "groups": groups}))
+        json.dumps({"inputs": [], "outputs": [], "groups": groups})
+    )
     (root / "config" / "scenes" / "quiet.json").write_text("{}")
 
 
 def test_first_run_migrates_the_repository_config(tmp_path):
     legacy = tmp_path / "repo"
-    make_legacy_repo(legacy, [{"id": 1, "name": "Migrated", "volume": 55, "inputIds": [], "outputIds": []}])
+    make_legacy_repo(
+        legacy, [{"id": 1, "name": "Migrated", "volume": 55, "inputIds": [], "outputIds": []}]
+    )
     proc, base = run_engine(tmp_path, legacy)
     try:
         groups = httpx.get(base + "/api/state").json()["groups"]

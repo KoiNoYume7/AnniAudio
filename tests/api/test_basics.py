@@ -16,6 +16,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+
 def test_health(api, sandbox):
     h = api.get("/api/health").json()
     assert h["ok"] is True
@@ -51,8 +52,17 @@ def test_applications(api):
     pids = [a["processId"] for a in apps]
     assert len(pids) == len(set(pids)), "one entry per process"
     for a in apps:
-        assert {"name", "displayName", "windowTitle", "endpoint", "isInput",
-                "isActive", "isMuted", "volume", "isSystem"} <= set(a)
+        assert {
+            "name",
+            "displayName",
+            "windowTitle",
+            "endpoint",
+            "isInput",
+            "isActive",
+            "isMuted",
+            "volume",
+            "isSystem",
+        } <= set(a)
 
 
 def test_unknown_route_404(api):

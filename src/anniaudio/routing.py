@@ -43,9 +43,10 @@ import json
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from .models import Application, Endpoint, Group, MixerState
-from .paths import app_rules_path, app_rules_template, state_dir
+from .paths import ENGINE_EXE, LEGACY_ENGINE_EXE, app_rules_path, app_rules_template, state_dir
 
 try:  # optional: only needed for VAC (cable) routing
     import winappaudiorouter as _war
@@ -74,6 +75,7 @@ def pid_alive(pid: int) -> bool:
 
 
 # -- Windows per-app output routing ------------------------------------------
+
 
 class RoutingError(Exception):
     pass
@@ -126,6 +128,7 @@ def configured_routes(pids: list[int]) -> dict[int, str]:
 
 # -- app rules (%APPDATA%/AnniAudio/app-rules.json) ----------------------------
 
+
 class AppRules:
     """Semi-automatic assignment rules.
 
@@ -135,8 +138,10 @@ class AppRules:
 
     def __init__(self, path: Path | None = None, template: Path | None = None):
         self.path = path or app_rules_path()
-        self.template = template if template is not None else (None if path else app_rules_template())
-        self.rules: list[dict] = []
+        self.template = (
+            template if template is not None else (None if path else app_rules_template())
+        )
+        self.rules: list[dict[str, Any]] = []
         self.ignore: list[str] = []
         self.load()
 
@@ -152,8 +157,10 @@ class AppRules:
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps({"rules": self.rules, "ignore": self.ignore}, indent=2) + "\n",
-                       encoding="utf-8")
+        tmp.write_text(
+            json.dumps({"rules": self.rules, "ignore": self.ignore}, indent=2) + "\n",
+            encoding="utf-8",
+        )
         tmp.replace(self.path)
 
     def group_for(self, exe: str) -> str | None:
@@ -180,6 +187,7 @@ class AppRules:
 
 
 # -- tracked routes (which mixer input belongs to which routed pid) -------------
+
 
 @dataclass(frozen=True)
 class TrackedRoute:
@@ -243,12 +251,21 @@ class RouteTracker:
 
     def save(self, state: MixerState) -> None:
         with self._lock:
-            routes = [{"input_id": iid, "group_id": r.group_id, "pid": r.pid, "cable": r.cable,
-                       "name": (state.input(iid).name if state.input(iid) else "")}
-                      for iid, r in self.routes.items()]
+            routes = [
+                {
+                    "input_id": iid,
+                    "group_id": r.group_id,
+                    "pid": r.pid,
+                    "cable": r.cable,
+                    "name": inp.name if (inp := state.input(iid)) else "",
+                }
+                for iid, r in self.routes.items()
+            ]
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps({"port": self.port, "routes": routes}, indent=2), encoding="utf-8")
+            self.path.write_text(
+                json.dumps({"port": self.port, "routes": routes}, indent=2), encoding="utf-8"
+            )
         except OSError:
             pass
 
@@ -278,17 +295,36 @@ class RouteTracker:
                 self.fail_counts[r.pid] = n
                 if n >= ROUTE_FAIL_LIMIT:
                     self.unroutable.add(r.pid)
-                    msgs.append(f"giving up routing pid {r.pid} → {r.cable} (can't control this app): {e}")
+                    msgs.append(
+                        f"giving up routing pid {r.pid} → {r.cable} (can't control this app): {e}"
+                    )
         return msgs
 
 
 # -- pure helpers used by the Mixer tab ---------------------------------------
 
+#: The mixer engine itself. It renders to the output devices, so Windows lists it
+#: with an audio session, but routing it into a group would feed the mix back
+#: into itself. Never offered, whatever app-rules.json says.
+ENGINE_NAMES = frozenset({ENGINE_EXE.lower(), LEGACY_ENGINE_EXE.lower()})
+
+
+def is_engine(app: Application) -> bool:
+    return app.name.lower() in ENGINE_NAMES
+
+
+def routable_apps(apps: list[Application]) -> list[Application]:
+    """The applications the user may see and route: everything but the engine."""
+    return [a for a in apps if not is_engine(a)]
+
+
 def default_render(endpoints: list[Endpoint]) -> str | None:
     return next((e.name for e in endpoints if e.is_render and e.is_default), None)
 
 
-def apps_by_destination(apps: list[Application], routes: dict[int, str]) -> dict[str, list[Application]]:
+def apps_by_destination(
+    apps: list[Application], routes: dict[int, str]
+) -> dict[str, list[Application]]:
     """Group render apps by configured route, falling back to their live endpoint."""
     out: dict[str, list[Application]] = {}
     for a in apps:
@@ -302,14 +338,20 @@ def apps_by_destination(apps: list[Application], routes: dict[int, str]) -> dict
 
 @dataclass
 class ScanResult:
-    auto: list[tuple[Application, Group]]       # rule matched, group has a cable: route now
-    new: list[Application]                       # no rule: ask the user
+    auto: list[tuple[Application, Group]]  # rule matched, group has a cable: route now
+    new: list[Application]  # no rule: ask the user
     problems: list[str]
 
 
-def scan_new_apps(apps: list[Application], endpoints: list[Endpoint], state: MixerState,
-                  rules: AppRules, configured: dict[int, str], handled: set[int],
-                  tracked_pids: set[int]) -> ScanResult:
+def scan_new_apps(
+    apps: list[Application],
+    endpoints: list[Endpoint],
+    state: MixerState,
+    rules: AppRules,
+    configured: dict[int, str],
+    handled: set[int],
+    tracked_pids: set[int],
+) -> ScanResult:
     """Classify apps playing on the default device that nobody has routed yet.
 
     Mutates `handled` (pids looked at this run), so each app is considered once.
@@ -321,10 +363,12 @@ def scan_new_apps(apps: list[Application], endpoints: list[Endpoint], state: Mix
     for a in apps:
         if not a.pid or a.is_system or a.is_input or a.pid in handled or a.pid in tracked_pids:
             continue
+        if is_engine(a):
+            continue
         if a.endpoint != dflt:
             continue
         handled.add(a.pid)
-        if configured.get(a.pid):     # already routed elsewhere; stream just hasn't moved
+        if configured.get(a.pid):  # already routed elsewhere; stream just hasn't moved
             continue
         if rules.is_ignored(a.name):
             continue

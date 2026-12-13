@@ -17,7 +17,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import pytest
-
 from helpers import find, state, wait_for
 
 
@@ -50,9 +49,16 @@ def test_master_unknown_output_is_404_not_crash(api, sandbox):
     assert sandbox.alive()
 
 
-@pytest.mark.parametrize("body", [
-    {"volume": -1}, {"volume": 201}, {"volume": "10"}, {"muted": "yes"}, {},
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"volume": -1},
+        {"volume": 201},
+        {"volume": "10"},
+        {"muted": "yes"},
+        {},
+    ],
+)
 def test_master_validation(api, out, body):
     assert api.post("/api/outputs/master", json={"name": out} | body).status_code == 400
 

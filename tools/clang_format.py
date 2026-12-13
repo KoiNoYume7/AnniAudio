@@ -29,7 +29,6 @@ Studio's C++ tools.
 from __future__ import annotations
 
 import argparse
-import glob
 import os
 import shutil
 import subprocess
@@ -37,7 +36,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DIRS = ["engine/app", "engine/cli", "engine/core", "engine/dsp", "engine/server", "engine/tests/unit"]
+DIRS = [
+    "engine/app",
+    "engine/cli",
+    "engine/core",
+    "engine/dsp",
+    "engine/server",
+    "engine/tests/unit",
+]
 SUFFIXES = {".cpp", ".hpp", ".h"}
 
 
@@ -45,14 +51,14 @@ def find_clang_format() -> str | None:
     found = shutil.which("clang-format")
     if found:
         return found
-    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
+    # Windows environment names are case-insensitive.
+    for base in (os.environ.get("PROGRAMFILES(X86)"), os.environ.get("PROGRAMFILES")):
         if not base:
             continue
-        pattern = os.path.join(base, "Microsoft Visual Studio", "*", "*", "VC", "Tools", "Llvm", "bin",
-                               "clang-format.exe")
-        hits = sorted(glob.glob(pattern), reverse=True)
+        pattern = "Microsoft Visual Studio/*/*/VC/Tools/Llvm/bin/clang-format.exe"
+        hits = sorted(Path(base).glob(pattern), reverse=True)
         if hits:
-            return hits[0]
+            return str(hits[0])
     return None
 
 
@@ -79,8 +85,12 @@ def main(argv: list[str] | None = None) -> int:
         return subprocess.run([exe, "-i", "--style=file", *targets], cwd=ROOT).returncode
     bad = []
     for t in targets:
-        r = subprocess.run([exe, "--dry-run", "--Werror", "--style=file", t], cwd=ROOT,
-                           capture_output=True, text=True)
+        r = subprocess.run(
+            [exe, "--dry-run", "--Werror", "--style=file", t],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
         if r.returncode != 0:
             bad.append(Path(t).relative_to(ROOT).as_posix())
     for b in bad:

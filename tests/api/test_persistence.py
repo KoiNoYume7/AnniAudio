@@ -22,7 +22,6 @@ import json
 import time
 
 import pytest
-
 from helpers import find, state, wait_for
 
 
@@ -53,8 +52,10 @@ def test_autosave_is_debounced_and_atomic(api, sandbox):
         api.patch(f"/api/groups/{gid}", json={"volume": v})
         mtimes.add(sandbox.config_path.stat().st_mtime_ns)
         read_config(sandbox)  # never a half-written file
-    assert wait_for(lambda: abs(find(read_config(sandbox)["groups"], name="Knob")["volume"] - 59) < 0.01,
-                    timeout=3)
+    assert wait_for(
+        lambda: abs(find(read_config(sandbox)["groups"], name="Knob")["volume"] - 59) < 0.01,
+        timeout=3,
+    )
     assert len(mtimes) < 30, f"expected coalesced writes, saw {len(mtimes)} distinct mtimes"
     assert not list(sandbox.config_path.parent.glob("*.tmp"))
 
@@ -102,7 +103,9 @@ def test_preset_save_keeps_autosave_target(api, sandbox):
 
 def test_preset_load_applies_without_retargeting(api, sandbox):
     preset = sandbox.dir / "config" / "mixers" / "preset.json"
-    preset.write_text(json.dumps({"groups": [{"id": 7, "name": "FromPreset", "volume": 55}]}), encoding="utf-8")
+    preset.write_text(
+        json.dumps({"groups": [{"id": 7, "name": "FromPreset", "volume": 55}]}), encoding="utf-8"
+    )
     original = preset.read_text(encoding="utf-8")
 
     r = api.post("/api/presets/load", json={"path": "config/mixers/preset.json"})
@@ -124,4 +127,6 @@ def test_preset_paths_validated(api, path):
 
 
 def test_preset_load_missing(api):
-    assert api.post("/api/presets/load", json={"path": "config/mixers/nope.json"}).status_code == 404
+    assert (
+        api.post("/api/presets/load", json={"path": "config/mixers/nope.json"}).status_code == 404
+    )

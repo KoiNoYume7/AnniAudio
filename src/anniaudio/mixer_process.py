@@ -43,9 +43,13 @@ def find_mixer_processes() -> list[MixerProcess]:
     procs = []
     for image in (ENGINE_EXE, LEGACY_ENGINE_EXE):
         try:
-            out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"],
-                                 capture_output=True, text=True, timeout=5,
-                                 creationflags=subprocess.CREATE_NO_WINDOW).stdout
+            out = subprocess.run(
+                ["tasklist", "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            ).stdout
         except (OSError, subprocess.TimeoutExpired):
             continue
         for row in csv.reader(io.StringIO(out)):
@@ -55,7 +59,7 @@ def find_mixer_processes() -> list[MixerProcess]:
     return procs
 
 
-def start_mixer(port: int = 8850, config: Path | None = None) -> subprocess.Popen:
+def start_mixer(port: int = 8850, config: Path | None = None) -> subprocess.Popen[bytes]:
     """Launch the mixer detached and headless; it outlives the TUI.
 
     Without `config` the engine uses the user's main.json (creating or
@@ -71,14 +75,27 @@ def start_mixer(port: int = 8850, config: Path | None = None) -> subprocess.Pope
             raise FileNotFoundError(f"config not found: {config}")
         args.append(str(config))
     args += ["--port", str(port), "--headless"]
-    flags = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-             | subprocess.CREATE_NO_WINDOW)
-    return subprocess.Popen(args, cwd=repo_root(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True)
+    flags = (
+        subprocess.DETACHED_PROCESS
+        | subprocess.CREATE_NEW_PROCESS_GROUP
+        | subprocess.CREATE_NO_WINDOW
+    )
+    return subprocess.Popen(
+        args,
+        cwd=repo_root(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=flags,
+        close_fds=True,
+    )
 
 
 def kill(pid: int) -> bool:
     """Force-kill (no autosave flush beyond what is already debounced to disk)."""
-    r = subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True,
-                       creationflags=subprocess.CREATE_NO_WINDOW)
+    r = subprocess.run(
+        ["taskkill", "/PID", str(pid), "/F"],
+        capture_output=True,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
     return r.returncode == 0

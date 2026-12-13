@@ -23,7 +23,6 @@ import threading
 import time
 
 import httpx
-
 from helpers import wait_for
 
 
@@ -44,7 +43,9 @@ def collect_sse(url, seconds, out, ready):
 
 def test_state_events(api, sandbox):
     events, ready = [], threading.Event()
-    t = threading.Thread(target=collect_sse, args=(sandbox.base_url + "/api/events", 2.0, events, ready))
+    t = threading.Thread(
+        target=collect_sse, args=(sandbox.base_url + "/api/events", 2.0, events, ready)
+    )
     t.start()
     ready.wait(3)
     time.sleep(0.3)
@@ -70,7 +71,10 @@ def test_logs_since_and_level(api):
     api.patch("/api/groups/525252", json={"volume": 1})
     new = api.get("/api/logs", params={"since": seq}).json()["entries"]
     assert new and all(e["seq"] > seq for e in new)
-    assert all(e["level"] in ("warn", "error") for e in api.get("/api/logs", params={"level": "warn"}).json()["entries"])
+    assert all(
+        e["level"] in ("warn", "error")
+        for e in api.get("/api/logs", params={"level": "warn"}).json()["entries"]
+    )
 
 
 def test_logs_bad_params(api):
@@ -81,8 +85,10 @@ def test_logs_bad_params(api):
 def test_log_stream(api, sandbox):
     seq = api.get("/api/logs").json()["lastSeq"]
     events, ready = [], threading.Event()
-    t = threading.Thread(target=collect_sse,
-                         args=(sandbox.base_url + f"/api/logs/stream?since={seq}", 2.0, events, ready))
+    t = threading.Thread(
+        target=collect_sse,
+        args=(sandbox.base_url + f"/api/logs/stream?since={seq}", 2.0, events, ready),
+    )
     t.start()
     ready.wait(3)
     api.patch("/api/groups/636363", json={"volume": 1})
@@ -92,4 +98,6 @@ def test_log_stream(api, sandbox):
 
 def test_log_file_written(api, sandbox):
     api.patch("/api/groups/747474", json={"volume": 1})
-    assert wait_for(lambda: "747474" in sandbox.log_path.read_text(encoding="utf-8", errors="replace"))
+    assert wait_for(
+        lambda: "747474" in sandbox.log_path.read_text(encoding="utf-8", errors="replace")
+    )

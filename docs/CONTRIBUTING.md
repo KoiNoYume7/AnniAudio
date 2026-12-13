@@ -94,8 +94,8 @@ git push origin --tags
 
 ## Build and Run Tests
 
-`.\anniaudio.bat check` runs everything: lint (pyflakes, licence headers,
-clang-format), the build, the C++ unit tests, DSP checks, and the API and TUI
+`.\anniaudio.bat check` runs everything: lint (ruff, mypy --strict, licence
+headers, clang-format), the build, the C++ unit tests, DSP checks, and the API and TUI
 pytest suites. Run one suite with `.\anniaudio.bat check unit` (or `lint`,
 `build`, `dsp`, `api`, `tui`).
 

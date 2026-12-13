@@ -16,7 +16,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Logs tab: live mixer log with filters."""
+"""Logs view: live mixer log with filters."""
 
 from __future__ import annotations
 
@@ -24,18 +24,30 @@ import re
 from collections import deque
 from datetime import datetime
 from pathlib import Path
+from typing import ClassVar
 
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
-from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.binding import Binding, BindingType
+from textual.containers import Horizontal
 from textual.widgets import Button, Checkbox, Input, RichLog, Select, Static
 
 from ..models import LEVELS, LogEntry
-from ..paths import live_log_path, repo_root
+from ..paths import data_dir, live_log_path
+from ..widgets.style import Tones
+from .base import View
 
-LEVEL_STYLE = {"debug": "dim", "info": "cyan", "warn": "bold yellow", "error": "bold red"}
+
+def level_style(t: Tones, level: str) -> str:
+    return {
+        "debug": t.faint,
+        "info": t.secondary,
+        "warn": f"bold {t.warning}",
+        "error": f"bold {t.error}",
+    }.get(level, t.muted)
+
+
 BUFFER = 20000
 RENDER_LIMIT = 5000
 _FILE_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}) (\w+)\s+\[([^\]]*)\] (.*)$")
@@ -46,8 +58,13 @@ def parse_log_line(line: str, seq: int) -> LogEntry | None:
     if not m:
         return None
     ts = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S.%f")
-    return LogEntry(seq=seq, time_ms=int(ts.timestamp() * 1000), level=m.group(2),
-                    component=m.group(3), message=m.group(4))
+    return LogEntry(
+        seq=seq,
+        time_ms=int(ts.timestamp() * 1000),
+        level=m.group(2),
+        component=m.group(3),
+        message=m.group(4),
+    )
 
 
 class LogFilter:
@@ -66,28 +83,30 @@ class LogFilter:
             return False
         if comp in self.exclude:
             return False
-        if self.search and self.search not in e.message.lower() and self.search not in comp:
-            return False
-        return True
+        return not (
+            self.search and self.search not in e.message.lower() and self.search not in comp
+        )
 
 
-def render_entry(e: LogEntry, search: str = "") -> Text:
+def render_entry(tn: Tones, e: LogEntry, search: str = "") -> Text:
     t = Text(no_wrap=False)
-    t.append(e.time.strftime("%H:%M:%S.%f")[:-3], style="dim")
+    t.append(e.time.strftime("%H:%M:%S.%f")[:-3], style=tn.faint)
+    t.append("  ")
+    t.append(f"{e.level:<5}", style=level_style(tn, e.level))
+    t.append("  ")
+    t.append(f"{e.component:<10}", style=tn.accent)
     t.append(" ")
-    t.append(f"{e.level:<5}", style=LEVEL_STYLE.get(e.level, ""))
-    t.append(" ")
-    t.append(f"{e.component:<10}", style="magenta")
-    t.append(" ")
-    msg = Text(e.message, style="red" if e.level == "error" else "")
+    msg = Text(e.message, style=tn.error if e.level == "error" else tn.foreground)
     if search:
-        msg.highlight_words([search], style="black on yellow", case_sensitive=False)
+        msg.highlight_words([search], style=tn.on(tn.warning), case_sensitive=False)
     t.append_text(msg)
     return t
 
 
-class LogsPane(Vertical):
-    BINDINGS = [
+class LogsView(View):
+    FOCUS = "#log-view"
+
+    BINDINGS: ClassVar[list[BindingType]] = [
         Binding("slash", "focus_search", "Search"),
         Binding("f", "toggle_follow", "Follow"),
         Binding("p", "toggle_pause", "Pause"),
@@ -96,19 +115,8 @@ class LogsPane(Vertical):
         Binding("o", "open_file", "Log file"),
     ]
 
-    DEFAULT_CSS = """
-    LogsPane #log-toolbar { height: 3; }
-    LogsPane #log-toolbar Select { width: 16; }
-    LogsPane #log-components { width: 28; }
-    LogsPane #log-search { width: 1fr; }
-    LogsPane #log-toolbar Checkbox { width: auto; }
-    LogsPane #log-toolbar Button { min-width: 10; }
-    LogsPane RichLog { height: 1fr; border: round $primary-background; }
-    LogsPane #log-status { height: 1; color: $text-muted; padding: 0 1; }
-    """
-
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, *, id: str | None = None) -> None:
+        super().__init__(id=id)
         self.entries: deque[LogEntry] = deque(maxlen=BUFFER)
         self.filter = LogFilter("info")
         self.paused = False
@@ -117,20 +125,30 @@ class LogsPane(Vertical):
         self.source = "stream"
 
     def compose(self) -> ComposeResult:
-        with Horizontal(id="log-toolbar"):
-            yield Select([(lv, lv) for lv in LEVELS], value="info", allow_blank=False, id="log-level",
-                         tooltip="Minimum level")
+        with Horizontal(id="log-toolbar", classes="toolbar"):
+            yield Select(
+                [(lv, lv) for lv in LEVELS],
+                value="info",
+                allow_blank=False,
+                id="log-level",
+                tooltip="Minimum level",
+            )
             yield Input(placeholder="components: input,output or -http", id="log-components")
             yield Input(placeholder="search  (/)", id="log-search")
             yield Checkbox("Follow", value=True, id="log-follow")
             yield Checkbox("Pause", value=False, id="log-pause")
             yield Button("Clear", id="log-clear")
             yield Button("Export", id="log-export")
-            yield Button("Log file", id="log-file", tooltip="Read logs/mixer.log (works when the mixer is down)")
-        yield RichLog(id="log-view", max_lines=RENDER_LIMIT * 2, wrap=True, auto_scroll=True)
-        yield Static(id="log-status")
+            yield Button(
+                "Log file", id="log-file", tooltip="Read mixer.log (works when the mixer is down)"
+            )
+        yield RichLog(
+            id="log-view", max_lines=RENDER_LIMIT * 2, wrap=True, auto_scroll=True, classes="panel"
+        )
+        yield Static(id="log-status", classes="hint")
 
     def on_mount(self) -> None:
+        self.query_one("#log-view", RichLog).border_title = "Mixer log"
         self.watch(self.app, "generation", lambda *_: self.restart_stream(), init=False)
         self.restart_stream()
         self.update_status()
@@ -145,14 +163,16 @@ class LogsPane(Vertical):
 
     @work(exclusive=True, group="log-stream", exit_on_error=False)
     async def _stream(self) -> None:
-        client = self.app.client
+        client = self.anni.client
         last_seq = 0
 
         def on_status(ok: bool) -> None:
             new = "connected" if ok else "disconnected"
             if new != self.stream_state:
                 self.stream_state = new
-                self.marker(f"— {'connected to' if ok else 'lost connection to'} {client.base_url} —")
+                self.marker(
+                    f"— {'connected to' if ok else 'lost connection to'} {client.base_url} —"
+                )
                 self.update_status()
 
         async for e in client.log_events(since=0, on_status=on_status):
@@ -162,12 +182,12 @@ class LogsPane(Vertical):
             self.add_entry(e)
 
     def marker(self, text: str) -> None:
-        self.query_one(RichLog).write(Text(text, style="bold blue"))
+        self.query_one(RichLog).write(Text(text, style=f"bold {self.tones.secondary}"))
 
     def add_entry(self, e: LogEntry) -> None:
         self.entries.append(e)
         if not self.paused and self.filter.matches(e):
-            self.query_one(RichLog).write(render_entry(e, self.filter.search))
+            self.query_one(RichLog).write(render_entry(self.tones, e, self.filter.search))
             self.shown += 1
         self.update_status()
 
@@ -175,8 +195,9 @@ class LogsPane(Vertical):
         log = self.query_one(RichLog)
         log.clear()
         matching = [e for e in self.entries if self.filter.matches(e)][-RENDER_LIMIT:]
+        tn = self.tones
         for e in matching:
-            log.write(render_entry(e, self.filter.search))
+            log.write(render_entry(tn, e, self.filter.search))
         self.shown = len(matching)
         self.update_status()
 
@@ -184,7 +205,11 @@ class LogsPane(Vertical):
         src = "log file" if self.source == "file" else f"stream {self.stream_state}"
         extra = "  ·  PAUSED" if self.paused else ""
         self.query_one("#log-status", Static).update(
-            f"{len(self.entries)} entries  ·  {self.shown} shown  ·  {src}{extra}")
+            f"{len(self.entries)} entries  ·  {self.shown} shown  ·  {src}{extra}"
+        )
+
+    def on_theme_changed(self) -> None:
+        self.rerender()
 
     # -- filters -------------------------------------------------------------
     def apply_filters(self) -> None:
@@ -222,17 +247,20 @@ class LogsPane(Vertical):
 
     @on(Button.Pressed, "#log-export")
     def action_export(self) -> None:
-        out_dir = repo_root() / "logs"
-        out_dir.mkdir(exist_ok=True)
+        out_dir = data_dir() / "exports"
+        out_dir.mkdir(parents=True, exist_ok=True)
         path = out_dir / f"export-{datetime.now():%Y%m%d-%H%M%S}.log"
-        lines = [f"{e.time:%Y-%m-%d %H:%M:%S.%f}"[:-3] + f" {e.level:<5} [{e.component}] {e.message}"
-                 for e in self.entries if self.filter.matches(e)]
+        lines = [
+            f"{e.time:%Y-%m-%d %H:%M:%S.%f}"[:-3] + f" {e.level:<5} [{e.component}] {e.message}"
+            for e in self.entries
+            if self.filter.matches(e)
+        ]
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         self.app.notify(f"Exported {len(lines)} lines to {path}")
 
     @on(Button.Pressed, "#log-file")
     def action_open_file(self) -> None:
-        h = self.app.health
+        h = self.anni.health
         path = Path(h.log_file) if h and h.log_file else live_log_path()
         if not path.exists():
             self.app.notify(f"No log file at {path}", severity="warning")

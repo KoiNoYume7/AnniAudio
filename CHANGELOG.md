@@ -16,7 +16,48 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
-## [0.4.0] - unreleased
+## [0.5.0] - unreleased
+
+The look-and-feel release: the TUI is rebuilt on the shared Anni app shell,
+with sidebar navigation, live summary cards, and the Anni colour themes. The
+Python code is now formatted with ruff and type-checked with strict mypy.
+
+### Changed
+- **New TUI layout.** A top bar shows the mixer you control (`LIVE` /
+  `SANDBOX`), the connection, engine version, uptime, and a problems pill
+  that lists failing inputs and outputs. The sidebar replaces the tabs:
+  `1` Mixer, `2` Logs, `3` Checks, `4` Engine, `5` Events, `6` API console;
+  it also shows the running engine (version, pid, uptime, port).
+- **Mixer view:** summary cards (groups, inputs, outputs, apps playing), a
+  fader and a coloured level meter per group and output, the group colour on
+  every group row, and a details card for the selected row. Meter colours stay
+  visible on the selected row.
+- **Themes:** the app is now an `AnniApp` from the shared `..\Anni` package.
+  `F2` cycles the Anni palettes, `F3` reloads them, `F4` previews them; the
+  choice is remembered across Anni apps. Every colour comes from the palette.
+- The Tests tab is now the **Checks** view and the Process tab the **Engine**
+  view. `--tab` is now `--view` (the old name still works).
+- Dialogs, buttons, inputs and panels share one style.
+- `anniaudio.bat` now runs from a virtual environment in `.venv`, created on
+  first start, and installs `..\Anni` and AnniAudio into it. It used to
+  install from a `tui\requirements.txt` that no longer exists.
+- Lint: **ruff** (lint and format) and **mypy --strict** replace pyflakes, in
+  `check lint`, `dev_setup` and the `[dev]` extra.
+
+### Fixed
+- The mixer engine itself (`anniaudio-engine.exe`) was offered as a new
+  application to route (`n`, `a`). Routing it into a group would feed the mix
+  back into itself. The app-rules template still ignored the engine's pre-0.4.0
+  name; the TUI now never lists the engine, whatever the rules say.
+- Exporting logs wrote to `logs\` in the repository; it now writes to
+  `%LOCALAPPDATA%\AnniAudio\exports`.
+- The app picker's internal list shadowed Textual's `visible` property.
+- The Events view no longer fails when both the old and the new state are
+  empty.
+- The mixer help pointed to `config\app-rules.json`; the rules live in
+  `%APPDATA%\AnniAudio\app-rules.json` since 0.4.0.
+
+## [0.4.0] - 2026-12-13
 
 The engine release: your settings move out of the repository, the executables
 get their final names, and the engine recovers on its own from sleep and
@@ -64,7 +105,7 @@ unplugged devices.
 - The engine builds with `/W4 /WX`: compiler warnings are build failures.
 - `anniaudio-engine --help`; the engine reports its version at startup.
 
-## [0.3.0] - unreleased
+## [0.3.0] - 2026-12-09
 
 The foundation release: licence, versioning and repository layout, so every
 later version builds on a clean base. No change to how the mixer sounds or

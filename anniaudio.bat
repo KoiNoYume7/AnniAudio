@@ -21,30 +21,48 @@ setlocal
 
 :: AnniAudio Textual TUI (mixer + dev tools in one app).
 ::   anniaudio.bat                 mixer UI on port 8850
-::   anniaudio.bat dev             same app, opened on the Logs tab
-::   anniaudio.bat check [suites]  run lint/build/dsp/api/tui checks headless
+::   anniaudio.bat dev             same app, opened on the Logs view
+::   anniaudio.bat check [suites]  run lint/build/unit/dsp/api/tui checks headless
 ::   anniaudio.bat --port 8851     any other option is passed through
+::
+:: Runs from a virtual environment in .venv. The first start creates it
+:: (reusing packages already installed for the system Python) and installs
+:: the shared Anni package from ..\Anni plus AnniAudio itself, editable.
 
 cd /d "%~dp0"
 chcp 65001 >nul
 
-where py >nul 2>&1
-if %errorlevel% == 0 (
-    set "PYCMD=py -3"
-) else (
-    set "PYCMD=python"
-)
+set "VENV_PY=%~dp0.venv\Scripts\python.exe"
 
-%PYCMD% -c "import textual, httpx" 2>nul
-if errorlevel 1 (
-    echo Installing TUI dependencies from tui\requirements.txt...
-    %PYCMD% -m pip install -r tui\requirements.txt
+if not exist "%VENV_PY%" (
+    if not exist "%~dp0..\Anni\pyproject.toml" (
+        echo The shared Anni package was not found next to this folder: %~dp0..\Anni
+        echo Clone it there first, then run this again.
+        pause
+        exit /b 1
+    )
+    where py >nul 2>&1
     if errorlevel 1 (
-        echo Failed. Run:  %PYCMD% -m pip install -r tui\requirements.txt
+        python -m venv --system-site-packages "%~dp0.venv"
+    ) else (
+        py -3 -m venv --system-site-packages "%~dp0.venv"
+    )
+    if not exist "%VENV_PY%" (
+        echo Could not create the virtual environment in .venv
         pause
         exit /b 1
     )
 )
 
-set "PYTHONPATH=%~dp0src;%PYTHONPATH%"
-%PYCMD% -m anniaudio %*
+"%VENV_PY%" -c "import anni, anniaudio, textual, httpx" 2>nul
+if errorlevel 1 (
+    echo Installing AnniAudio and the shared Anni package into .venv ...
+    "%VENV_PY%" -m pip install -e "%~dp0..\Anni" -e "%~dp0.[dev]"
+    if errorlevel 1 (
+        echo Failed. Run:  .venv\Scripts\python.exe -m pip install -e ..\Anni -e .[dev]
+        pause
+        exit /b 1
+    )
+)
+
+"%VENV_PY%" -m anniaudio %*

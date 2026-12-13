@@ -26,6 +26,7 @@ rendered until a caller adds one (tests add them muted).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -34,6 +35,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -47,14 +49,19 @@ class SandboxError(RuntimeError):
 def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+        return int(s.getsockname()[1])
 
 
 class SandboxMixer:
     """Start with `with SandboxMixer() as sb:` or call start()/stop()."""
 
-    def __init__(self, exe: Path | None = None, port: int | None = None,
-                 config: dict | None = None, keep_dir: bool = False):
+    def __init__(
+        self,
+        exe: Path | None = None,
+        port: int | None = None,
+        config: dict[str, Any] | None = None,
+        keep_dir: bool = False,
+    ):
         self.exe = Path(exe) if exe else engine_path()
         self.port = port or free_port()
         self.keep_dir = keep_dir
@@ -63,7 +70,7 @@ class SandboxMixer:
         self.log_path = self.dir / "logs" / "mixer.log"
         self.stdout_path = self.dir / "stdout.log"
         self._config = config or {"inputs": [], "groups": [], "outputs": []}
-        self.proc: subprocess.Popen | None = None
+        self.proc: subprocess.Popen[bytes] | None = None
 
     @property
     def base_url(self) -> str:
@@ -73,7 +80,7 @@ class SandboxMixer:
     def scenes_dir(self) -> Path:
         return self.dir / "config" / "scenes"
 
-    def start(self, timeout: float = 15.0) -> "SandboxMixer":
+    def start(self, timeout: float = 15.0) -> SandboxMixer:
         if not self.exe.exists():
             raise SandboxError(f"mixer binary not found: {self.exe} (build anniaudio-engine first)")
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -81,21 +88,40 @@ class SandboxMixer:
         cfg["controlPort"] = self.port
         self.config_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
 
-        self._stdout = open(self.stdout_path, "wb")
+        self._stdout = self.stdout_path.open("wb")
         self.proc = subprocess.Popen(
-            [str(self.exe), "mixer", str(self.config_path), "--port", str(self.port),
-             "--headless", "--log-level", "debug", "--log-file", str(self.log_path)],
+            [
+                str(self.exe),
+                "mixer",
+                str(self.config_path),
+                "--port",
+                str(self.port),
+                "--headless",
+                "--log-level",
+                "debug",
+                "--log-file",
+                str(self.log_path),
+            ],
             # Point the engine's user-data directories at the sandbox so it can
             # never read or write the real %APPDATA% / %LOCALAPPDATA% data.
-            cwd=self.dir, env=os.environ | {"ANNI_ROOT": str(repo_root()),
-                                           "ANNIAUDIO_CONFIG_DIR": str(self.dir / "config"),
-                                           "ANNIAUDIO_DATA_DIR": str(self.dir / "data")}, stdin=subprocess.DEVNULL, stdout=self._stdout, stderr=subprocess.STDOUT,
+            cwd=self.dir,
+            env=os.environ
+            | {
+                "ANNI_ROOT": str(repo_root()),
+                "ANNIAUDIO_CONFIG_DIR": str(self.dir / "config"),
+                "ANNIAUDIO_DATA_DIR": str(self.dir / "data"),
+            },
+            stdin=subprocess.DEVNULL,
+            stdout=self._stdout,
+            stderr=subprocess.STDOUT,
             creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
         )
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:
-                raise SandboxError(f"sandbox mixer exited with {self.proc.returncode}:\n{self.output()}")
+                raise SandboxError(
+                    f"sandbox mixer exited with {self.proc.returncode}:\n{self.output()}"
+                )
             try:
                 if httpx.get(self.base_url + "/api/health", timeout=0.5).status_code == 200:
                     return self
@@ -119,26 +145,22 @@ class SandboxMixer:
         if self.proc is None:
             return None
         if self.proc.poll() is None:
-            try:
+            with contextlib.suppress(httpx.HTTPError):
                 httpx.post(self.base_url + "/api/shutdown", timeout=2.0)
-            except httpx.HTTPError:
-                pass
             try:
                 self.proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait(timeout=5)
         code = self.proc.returncode
-        try:
+        with contextlib.suppress(Exception):
             self._stdout.close()
-        except Exception:
-            pass
         if not self.keep_dir:
             shutil.rmtree(self.dir, ignore_errors=True)
         return code
 
-    def __enter__(self) -> "SandboxMixer":
+    def __enter__(self) -> SandboxMixer:
         return self.start()
 
-    def __exit__(self, *exc) -> None:
+    def __exit__(self, *exc: object) -> None:
         self.stop()

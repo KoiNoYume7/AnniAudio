@@ -33,7 +33,7 @@ import os
 from pathlib import Path
 
 ENGINE_EXE = "anniaudio-engine.exe"
-LEGACY_ENGINE_EXE = "route_cli.exe"   # before 0.4.0; may still be running
+LEGACY_ENGINE_EXE = "route_cli.exe"  # before 0.4.0; may still be running
 DEFAULT_PORT = 8850
 
 

@@ -17,7 +17,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import pytest
-
 from helpers import find, state, wait_for
 
 
@@ -54,18 +53,23 @@ def test_missing_device_reports_error(api, out):
 
 def test_error_clears_when_unrouted(api, out):
     iid = add_input(api, name="Ghost", source="No Such Device 123").json()["id"]
-    gid = api.post("/api/groups", json={"name": "G", "inputIds": [iid], "outputIds": [out]}).json()["id"]
+    gid = api.post("/api/groups", json={"name": "G", "inputIds": [iid], "outputIds": [out]}).json()[
+        "id"
+    ]
     api.patch(f"/api/groups/{gid}", json={"inputIds": []})
     assert find(state(api)["inputs"], id=iid)["status"] == "idle"
 
 
-@pytest.mark.parametrize("body,field", [
-    ({"type": "nonsense"}, "type"),
-    ({"eqPreset": "bass"}, "eqPreset"),
-    ({"denoise": "yes"}, "denoise"),
-    ({"azimuth": "left"}, "azimuth"),
-    ({"name": 5}, "name"),
-])
+@pytest.mark.parametrize(
+    "body,field",
+    [
+        ({"type": "nonsense"}, "type"),
+        ({"eqPreset": "bass"}, "eqPreset"),
+        ({"denoise": "yes"}, "denoise"),
+        ({"azimuth": "left"}, "azimuth"),
+        ({"name": 5}, "name"),
+    ],
+)
 def test_add_input_validation(api, body, field):
     r = add_input(api, **body)
     assert r.status_code == 400
@@ -116,12 +120,19 @@ def test_direction_at_knob_rate(api, out, capture_device):
     iid = add_input(api, name="Mic", source=capture_device, spatial=True).json()["id"]
     api.post("/api/groups", json={"name": "G", "inputIds": [iid], "outputIds": [out]})
     for i in range(100):
-        assert api.post(f"/api/inputs/{iid}/direction", json={"azimuth": (i * 7) % 360 - 180}).status_code == 200
+        assert (
+            api.post(
+                f"/api/inputs/{iid}/direction", json={"azimuth": (i * 7) % 360 - 180}
+            ).status_code
+            == 200
+        )
 
 
 def test_delete_removes_from_groups(api, out, capture_device):
     iid = add_input(api, name="Mic", source=capture_device).json()["id"]
-    gid = api.post("/api/groups", json={"name": "G", "inputIds": [iid], "outputIds": [out]}).json()["id"]
+    gid = api.post("/api/groups", json={"name": "G", "inputIds": [iid], "outputIds": [out]}).json()[
+        "id"
+    ]
     assert api.delete(f"/api/inputs/{iid}").status_code == 204
     s = state(api)
     assert not find(s["inputs"], id=iid)
@@ -134,5 +145,6 @@ def test_spatial_input_loads_hrtf(api, out, capture_device, sandbox):
     api.post("/api/groups", json={"name": "G", "inputIds": [iid], "outputIds": [out]})
     assert wait_for(lambda: find(state(api)["inputs"], id=iid, status="active"))
     log = api.get("/api/logs", params={"limit": 200}).json()["entries"]
-    assert any("'Spatial': spatial enabled" in e["message"] for e in log), \
-        [e["message"] for e in log if "Spatial" in e["message"]]
+    assert any("'Spatial': spatial enabled" in e["message"] for e in log), [
+        e["message"] for e in log if "Spatial" in e["message"]
+    ]

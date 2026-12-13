@@ -6,7 +6,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # AnniAudio TUI
 
-`src/anniaudio` is a [Textual](https://textual.textualize.io/) app: one window
+`src/anniaudio` is a [Textual](https://textual.textualize.io/) app built on
+`anni.tui.AnniApp`, the shared shell of the Anni projects (`..\Anni`): one window
 for both mixing and developing. It is a thin client of the mixer control API
 (see `docs/MIXER-CONTROL-API.md`). It never touches audio itself, so it can be
 closed and reopened without affecting playback, and it stays in sync with any
@@ -15,32 +16,54 @@ other connected client (Loupedeck, CLI, a second TUI).
 ## Launch
 
 ```powershell
-.\anniaudio.bat                  # Mixer tab, mixer on port 8850
-.\anniaudio.bat dev              # same app, opened on the Logs tab
+.\anniaudio.bat                  # Mixer view, mixer on port 8850
+.\anniaudio.bat dev              # same app, opened on the Logs view
+.\anniaudio.bat --view process   # open on another view (mixer logs tests process events api)
 .\anniaudio.bat --port 8851      # another mixer
 .\anniaudio.bat check            # run all checks headless (CI-style summary)
-.\anniaudio.bat check api tui    # only some suites: lint build dsp api tui
+.\anniaudio.bat check api tui    # only some suites: lint build unit dsp api tui
 ```
 
-The launcher installs the `anniaudio` package (`pip install -e .[dev]`) on
-first run (Python 3.11+). Without the launcher: `pip install -e .[dev]`, then
-`anniaudio` or `python -m anniaudio`.
+The launcher runs from a virtual environment in `.venv` (Python 3.11+). On
+first start it creates it and installs the shared Anni package and AnniAudio
+into it, both editable. The Anni repository must sit next to this one
+(`..\Anni`). By hand:
 
-## Tabs
+```powershell
+py -3 -m venv --system-site-packages .venv
+.venv\Scripts\python.exe -m pip install -e ..\Anni -e .[dev]
+.venv\Scripts\python.exe -m anniaudio
+```
 
-| Key | Tab | What it is for |
+## Layout
+
+The top bar shows which mixer you control (`LIVE` / `SANDBOX`), whether it is
+connected, the engine version and uptime, and a problems pill when inputs or
+outputs fail (hover it for the list). The sidebar lists the views and, at the
+bottom, the running engine.
+
+| Key | View | What it is for |
 |---|---|---|
-| `F1` | Mixer | Groups (virtual cables) and outputs: levels, routing, DSP, scenes |
-| `F2` | Logs | Live mixer log with level / component / text filters, follow, pause, export, and reading `%LOCALAPPDATA%\AnniAudio\logs\mixer.log` directly when the mixer is down |
-| `F3` | Tests | Run lint, build, DSP checks, API tests, TUI tests; per-test failures and full output; rerun failed; cancel |
-| `F4` | Process | Mixer process info; build; start / stop / restart (asks first: stopping interrupts audio); start a sandbox mixer |
-| `F5` | Events | What changed in the mixer state, event by event (meter-only updates hidden) |
-| `F6` | API | Send any request to the current mixer and read the pretty-printed response; snippets for common calls |
+| `1` | Mixer | Summary cards, groups (virtual cables) and outputs with faders and meters, routing, DSP, scenes |
+| `2` | Logs | Live mixer log with level / component / text filters, follow, pause, export, and reading `%LOCALAPPDATA%\AnniAudio\logs\mixer.log` directly when the mixer is down |
+| `3` | Checks | Run lint, build, unit, DSP, API and TUI checks; per-test failures and full output; rerun failed; cancel |
+| `4` | Engine | Engine process info; build; start / stop / restart (asks first: stopping interrupts audio); start a sandbox mixer |
+| `5` | Events | What changed in the mixer state, event by event (meter-only updates hidden) |
+| `6` | API console | Send any request to the current mixer and read the pretty-printed response; snippets for common calls |
 
-`Ctrl+T` switches between the live mixer and the sandbox, `Ctrl+P` opens the
-command palette, `q` quits. The header shows which mixer you are controlling
-(`LIVE` / `SANDBOX`), connection, version, uptime, and a count of failing
-inputs/outputs.
+Digits switch views unless you are typing in a field. Other keys:
+
+| Key | Action |
+|---|---|
+| `Ctrl+T` | Switch between the live mixer and the sandbox |
+| `F2` / `F3` / `F4` | Next Anni theme / reload palettes / preview palettes |
+| `Ctrl+P` | Command palette |
+| `q` | Quit |
+
+The theme is shared with the other Anni apps (saved in
+`%APPDATA%\Anni\settings.json`). Every colour comes from the active palette:
+`app.tcss` uses theme variables only, and meters and faders read the palette
+through `widgets/style.py`.
 
 ### Sandbox
 
@@ -50,7 +73,7 @@ outputs, so nothing is audible until you add one. The API tests use the same
 sandbox (outputs muted at 0 %). Per-app routing is disabled in sandbox mode
 because it changes system-wide Windows settings.
 
-## Mixer tab keys
+## Mixer view keys
 
 The keys match the original curses TUI, so muscle memory carries over.
 
@@ -73,7 +96,7 @@ The keys match the original curses TUI, so muscle memory carries over.
 | `d`/`Del` | Delete a group / input / output, or unroute an app row |
 | `N` / `E` | Denoise (RNNoise) / voice EQ on the selected input row |
 | `H` / `Y` | 3D (HRTF) on / aim it (azimuth, optional elevation) |
-| `n` | Assign newly detected apps (rules in `config/app-rules.json`) |
+| `n` | Assign newly detected apps (rules in `%APPDATA%\AnniAudio\app-rules.json`) |
 | `S` / `s` | Scenes / save preset |
 | `R` | Refresh devices and applications |
 | `?` | Key help |
@@ -90,12 +113,12 @@ application is captured via process loopback and is still heard on its
 original device.
 
 Windows only applies a per-app route when the app recreates its audio stream.
-The Mixer tab says so (`! still on <device>: restart the app to apply`), but only
+The Mixer view says so (`! still on <device>: restart the app to apply`), but only
 after the mismatch has lasted 8 s, because apps briefly report sessions on the
 old device while starting.
 
 New apps that play on the default device are matched against
-`config/app-rules.json`: a rule routes them automatically, unknown apps wait
+`%APPDATA%\AnniAudio\app-rules.json`: a rule routes them automatically, unknown apps wait
 for `n`. Elevated processes cannot be routed; that is reported, not retried.
 
 ## Code layout
@@ -105,11 +128,13 @@ for `n`. Elevated processes cannot be routed; that is reported, not retried.
 | `client.py` | `MixerClient` (async httpx, SSE with reconnect), `LatestWins` write coalescing |
 | `models.py` | Typed, tolerant views of the API JSON |
 | `routing.py` | Per-app routing, app rules, tracked routes (no UI) |
-| `checks.py` | Test/build suites shared by the Tests tab and `check` |
-| `sandbox.py` | `SandboxMixer` used by tests and the Process tab |
+| `checks.py` | Test/build suites shared by the Checks view and `check` |
+| `sandbox.py` | `SandboxMixer` used by tests and the Engine view |
 | `mixer_process.py` | Find / start / kill the live mixer |
-| `app.py`, `tabs/`, `widgets/` | The Textual UI |
+| `app.py`, `app.tcss` | `AnniAudioApp` shell: top bar, sidebar, view switching, connection |
+| `views/` | One module per view; `base.View` is their common base |
+| `widgets/` | Top bar, sidebar items, metric cards, dialogs; `style.py` holds palette tones, meters and faders |
 
 Tests: `tests/api` (control API against a sandbox) and `tests/tui` (client,
 helpers, and the app driven with Textual's Pilot). Run them with `python -m
-pytest` from the repo root, or from the Tests tab.
+pytest` from the repo root, or from the Checks view.

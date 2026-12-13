@@ -16,7 +16,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Tests tab: run project checks and inspect failures."""
+"""Checks view: run the project checks and inspect failures."""
 
 from __future__ import annotations
 
@@ -24,22 +24,54 @@ import asyncio
 import subprocess
 import time
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
-from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.binding import Binding, BindingType
+from textual.containers import Horizontal
+from textual.notifications import SeverityLevel
 from textual.widgets import Button, DataTable, RichLog, Static, Tree
 
 from .. import checks
-from ..checks import (CANCELLED, FAILED, PASSED, PENDING, RUNNING, SKIPPED, WARNING, StepOutcome,
-                      Suite, SuiteResult)
+from ..checks import (
+    CANCELLED,
+    FAILED,
+    PASSED,
+    PENDING,
+    RUNNING,
+    SKIPPED,
+    WARNING,
+    Step,
+    StepOutcome,
+    Suite,
+    SuiteResult,
+)
+from ..widgets.style import Tones
+from .base import View
 
-STATUS_STYLE = {
-    PASSED: ("✔", "green"), FAILED: ("✘", "bold red"), WARNING: ("!", "yellow"),
-    SKIPPED: ("–", "dim"), RUNNING: ("…", "bold cyan"), PENDING: ("·", "dim"), CANCELLED: ("■", "yellow"),
+ICONS = {
+    PASSED: "✔",
+    FAILED: "✘",
+    WARNING: "!",
+    SKIPPED: "–",
+    RUNNING: "…",
+    PENDING: "·",
+    CANCELLED: "■",
 }
+
+
+def status_style(t: Tones, status: str) -> str:
+    return {
+        PASSED: t.success,
+        FAILED: f"bold {t.error}",
+        WARNING: t.warning,
+        SKIPPED: t.faint,
+        RUNNING: f"bold {t.secondary}",
+        PENDING: t.faint,
+        CANCELLED: t.warning,
+    }.get(status, t.muted)
 
 
 @dataclass
@@ -53,74 +85,92 @@ class SuiteRun:
 
 
 def kill_tree(pid: int) -> None:
-    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True,
-                   creationflags=subprocess.CREATE_NO_WINDOW)
+    subprocess.run(
+        ["taskkill", "/PID", str(pid), "/T", "/F"],
+        capture_output=True,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
 
 
-class TestsPane(Vertical):
-    BINDINGS = [
+class ChecksView(View):
+    FOCUS = "#tests-table"
+    BINDINGS: ClassVar[list[BindingType]] = [
         Binding("enter", "run_selected", "Run"),
         Binding("a", "run_all", "Run all"),
         Binding("r", "run_failed", "Rerun failed"),
         Binding("x", "cancel", "Cancel"),
     ]
 
-    DEFAULT_CSS = """
-    TestsPane #tests-table { height: auto; max-height: 9; }
-    TestsPane #tests-buttons { height: 3; }
-    TestsPane #tests-buttons Button { margin-right: 1; }
-    TestsPane #tests-bottom { height: 1fr; }
-    TestsPane #tests-failures { width: 2fr; border: round $error 50%; }
-    TestsPane #tests-output { width: 3fr; border: round $primary-background; }
-    TestsPane #tests-hint { height: 1; color: $text-muted; padding: 0 1; }
-    """
-
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, *, id: str | None = None) -> None:
+        super().__init__(id=id)
         self.runs = {s.id: SuiteRun(s) for s in checks.SUITES}
         self.selected = checks.SUITES[0].id
         self.proc: asyncio.subprocess.Process | None = None
         self.cancelled = False
 
     def compose(self) -> ComposeResult:
-        yield DataTable(id="tests-table", cursor_type="row", zebra_stripes=True)
-        with Horizontal(id="tests-buttons"):
+        yield DataTable(
+            id="tests-table",
+            cursor_type="row",
+            zebra_stripes=False,
+            cursor_foreground_priority="renderable",
+            classes="panel",
+        )
+        with Horizontal(id="tests-buttons", classes="toolbar"):
             yield Button("Run  ⏎", id="run-selected", variant="primary")
             yield Button("Run all  a", id="run-all")
             yield Button("Rerun failed  r", id="run-failed")
             yield Button("Cancel  x", id="run-cancel", variant="error", disabled=True)
         with Horizontal(id="tests-bottom"):
-            yield Tree("Failures", id="tests-failures")
-            yield RichLog(id="tests-output", wrap=True, max_lines=20000)
-        yield Static("API tests use a sandbox mixer on a free port with muted outputs; "
-                     "the live mixer is never touched.", id="tests-hint")
+            yield Tree("Failures", id="tests-failures", classes="panel")
+            yield RichLog(id="tests-output", wrap=True, max_lines=20000, classes="panel")
+        yield Static(
+            "API tests use a sandbox mixer on a free port with muted outputs; "
+            "the live mixer is never touched.",
+            id="tests-hint",
+            classes="hint",
+        )
 
     def on_mount(self) -> None:
         table = self.query_one(DataTable)
+        table.border_title = "Suites"
+        failures = self.query_one("#tests-failures", Tree)
+        failures.border_title = "Failures"
+        failures.show_root = False
         table.add_column("", key="icon", width=2)
-        table.add_column("Suite", key="name", width=14)
-        table.add_column("Status", key="status", width=10)
-        table.add_column("Time", key="time", width=7)
-        table.add_column("Summary", key="summary")
+        table.add_column("SUITE", key="name", width=14)
+        table.add_column("STATUS", key="status", width=10)
+        table.add_column("TIME", key="time", width=7)
+        table.add_column("SUMMARY", key="summary")
         for run in self.runs.values():
             table.add_row(*self._row(run), key=run.suite.id)
         self.query_one("#tests-failures", Tree).root.expand()
         self.show_suite(self.selected)
 
-    def _row(self, run: SuiteRun) -> tuple:
-        icon, style = STATUS_STYLE[run.status]
-        if run.status == RUNNING:
-            elapsed = time.monotonic() - run.started
-        else:
-            elapsed = run.duration
+    def on_theme_changed(self) -> None:
+        for sid in self.runs:
+            self.refresh_row(sid)
+        self.show_suite(self.selected)
+
+    def _row(self, run: SuiteRun) -> tuple[object, ...]:
+        t = self.tones
+        icon, style = ICONS[run.status], status_style(t, run.status)
+        elapsed = time.monotonic() - run.started if run.status == RUNNING else run.duration
         summary = run.result.summary if run.result else run.suite.description
-        return (Text(icon, style=style), run.suite.name, Text(run.status, style=style),
-                f"{elapsed:.1f}s" if elapsed else "", Text(summary, style="" if run.result else "dim"))
+        return (
+            Text(icon, style=style),
+            Text(run.suite.name, style=f"bold {t.foreground}"),
+            Text(run.status, style=style),
+            Text(f"{elapsed:.1f}s" if elapsed else "", style=t.muted),
+            Text(summary, style=t.foreground if run.result else t.faint),
+        )
 
     def refresh_row(self, suite_id: str) -> None:
         table = self.query_one(DataTable)
         run = self.runs[suite_id]
-        for col, value in zip(("icon", "name", "status", "time", "summary"), self._row(run)):
+        for col, value in zip(
+            ("icon", "name", "status", "time", "summary"), self._row(run), strict=True
+        ):
             table.update_cell(suite_id, col, value)
 
     # -- selection / display -------------------------------------------------
@@ -140,7 +190,7 @@ class TestsPane(Vertical):
         out.clear()
         out.border_title = f"{run.suite.name} output"
         if not run.output:
-            out.write(Text(run.suite.description, style="dim"))
+            out.write(Text(run.suite.description, style=self.tones.faint))
         for line in run.output[-5000:]:
             out.write(self._style_line(line))
         self.show_failures(run)
@@ -150,14 +200,16 @@ class TestsPane(Vertical):
         tree.clear()
         res = run.result
         if res is None:
-            tree.root.set_label("Failures")
+            tree.root.add_leaf(Text("run the suite to see failures here", style=self.tones.faint))
             return
         bad = res.status in (FAILED, WARNING)
         tree.root.set_label(f"{run.suite.name}: {res.summary}")
         if not res.failures:
-            tree.root.add_leaf(Text("nothing to show" if not bad else "see output", style="dim"))
+            tree.root.add_leaf(
+                Text("nothing to show" if not bad else "see output", style=self.tones.faint)
+            )
         for f in res.failures:
-            node = tree.root.add(Text(f.name, style="bold red" if res.status == FAILED else "yellow"))
+            node = tree.root.add(Text(f.name, style=status_style(self.tones, res.status)))
             for line in f.detail.strip().splitlines()[:60]:
                 node.add_leaf(line[:300])
         tree.root.expand()
@@ -165,16 +217,18 @@ class TestsPane(Vertical):
             for child in tree.root.children:
                 child.expand()
 
-    @staticmethod
-    def _style_line(line: str) -> Text:
+    def _style_line(self, line: str) -> Text:
+        t = self.tones
         low = line.lower()
         if "error" in low or "failed" in low or " fail" in low:
-            return Text(line, style="red")
+            return Text(line, style=t.error)
         if "warning" in low:
-            return Text(line, style="yellow")
+            return Text(line, style=t.warning)
         if "passed" in low or line.startswith("PASS") or "[pass]" in low:
-            return Text(line, style="green")
-        return Text(line)
+            return Text(line, style=t.success)
+        if line.startswith("$ "):
+            return Text(line, style=f"bold {t.secondary}")
+        return Text(line, style=t.muted)
 
     # -- running -------------------------------------------------------------
     def action_run_selected(self) -> None:
@@ -226,8 +280,13 @@ class TestsPane(Vertical):
     async def run_suites(self, ids: list[str]) -> None:
         self.cancelled = False
         self.query_one("#run-cancel", Button).disabled = False
-        ticker = self.set_interval(0.5, lambda: [self.refresh_row(i) for i in ids
-                                                 if self.runs[i].status == RUNNING])
+
+        def tick() -> None:
+            for i in ids:
+                if self.runs[i].status == RUNNING:
+                    self.refresh_row(i)
+
+        ticker = self.set_interval(0.5, tick)
         try:
             for sid in ids:
                 if self.cancelled:
@@ -239,10 +298,17 @@ class TestsPane(Vertical):
             ticker.stop()
             self.proc = None
             self.query_one("#run-cancel", Button).disabled = True
-        summary = {s: sum(1 for i in ids if self.runs[i].status == s) for s in (PASSED, FAILED, WARNING)}
-        sev = "error" if summary[FAILED] else "warning" if summary[WARNING] else "information"
-        self.app.notify(f"Checks done: {summary[PASSED]} passed, {summary[FAILED]} failed, "
-                        f"{summary[WARNING]} warnings", severity=sev)
+        summary = {
+            s: sum(1 for i in ids if self.runs[i].status == s) for s in (PASSED, FAILED, WARNING)
+        }
+        sev: SeverityLevel = (
+            "error" if summary[FAILED] else "warning" if summary[WARNING] else "information"
+        )
+        self.app.notify(
+            f"Checks done: {summary[PASSED]} passed, {summary[FAILED]} failed, "
+            f"{summary[WARNING]} warnings",
+            severity=sev,
+        )
 
     async def run_one(self, run: SuiteRun) -> None:
         run.status, run.started = RUNNING, time.monotonic()
@@ -254,7 +320,7 @@ class TestsPane(Vertical):
             run.result = SuiteResult(SKIPPED, steps)
             run.status = SKIPPED
         else:
-            outcomes = []
+            outcomes: list[StepOutcome] = []
             for step in steps:
                 self.emit(run, f"$ {' '.join(step.argv)}")
                 code, text = await self.exec_step(run, step)
@@ -277,12 +343,17 @@ class TestsPane(Vertical):
         if self.selected == run.suite.id:
             self.query_one("#tests-output", RichLog).write(self._style_line(line))
 
-    async def exec_step(self, run: SuiteRun, step) -> tuple[int, str]:
+    async def exec_step(self, run: SuiteRun, step: Step) -> tuple[int, str]:
         try:
             self.proc = await asyncio.create_subprocess_exec(
-                *step.argv, cwd=step.cwd, env=checks.step_env(step),
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-                stdin=asyncio.subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+                *step.argv,
+                cwd=step.cwd,
+                env=checks.step_env(step),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                stdin=asyncio.subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
         except OSError as e:
             self.emit(run, f"could not start: {e}")
             return 127, str(e)

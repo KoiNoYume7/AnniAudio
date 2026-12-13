@@ -36,7 +36,9 @@ MISSING_IN = "zz AnniAudio test input that does not exist"
 CONFIG = {
     "outputs": [{"name": MISSING_OUT, "master": 37, "muted": True}],
     "inputs": [{"id": 1, "name": "Ghost mic", "type": "device", "source": MISSING_IN}],
-    "groups": [{"id": 1, "name": "Ghosts", "volume": 80, "inputIds": [1], "outputIds": [MISSING_OUT]}],
+    "groups": [
+        {"id": 1, "name": "Ghosts", "volume": 80, "inputIds": [1], "outputIds": [MISSING_OUT]}
+    ],
 }
 
 
@@ -80,8 +82,10 @@ def test_missing_output_survives_autosave(ghost):
 
 
 def test_missing_output_can_be_adjusted_and_removed(ghost):
-    r = httpx.post(ghost.base_url + "/api/outputs/master",
-                   json={"name": MISSING_OUT, "volume": 55, "muted": False})
+    r = httpx.post(
+        ghost.base_url + "/api/outputs/master",
+        json={"name": MISSING_OUT, "volume": 55, "muted": False},
+    )
     assert r.status_code == 200
     out = output(httpx.get(ghost.base_url + "/api/state").json(), MISSING_OUT)
     assert out["master"] == pytest.approx(55) and out["muted"] is False

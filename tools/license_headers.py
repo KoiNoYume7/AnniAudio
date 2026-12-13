@@ -92,9 +92,9 @@ SKIP_SUFFIXES = {".json", ".example", ".sln", ".png", ".sofa", ".code-workspace"
 
 @dataclass(frozen=True)
 class Style:
-    line: str = ""          # prefix for every header line, e.g. "# "
-    open: str = ""          # block comment start, e.g. "<!--"
-    close: str = ""         # block comment end
+    line: str = ""  # prefix for every header line, e.g. "# "
+    open: str = ""  # block comment start, e.g. "<!--"
+    close: str = ""  # block comment end
 
 
 HASH = Style(line="#")
@@ -105,15 +105,37 @@ BLOCK_C = Style(open="/*", close=" */", line=" *")
 XML = Style(open="<!--", close="-->")
 
 STYLES = {
-    ".py": HASH, ".ps1": HASH, ".psm1": HASH, ".psd1": HASH, ".toml": HASH,
-    ".yml": HASH, ".yaml": HASH, ".txt": HASH, ".cmake": HASH, ".gitignore": HASH,
-    ".gitattributes": HASH, ".gitmodules": HASH, ".editorconfig": HASH, ".ini": HASH,
+    ".py": HASH,
+    ".ps1": HASH,
+    ".psm1": HASH,
+    ".psd1": HASH,
+    ".toml": HASH,
+    ".yml": HASH,
+    ".yaml": HASH,
+    ".txt": HASH,
+    ".cmake": HASH,
+    ".gitignore": HASH,
+    ".gitattributes": HASH,
+    ".gitmodules": HASH,
+    ".editorconfig": HASH,
+    ".ini": HASH,
     ".clang-format": HASH,
-    ".cpp": SLASH, ".hpp": SLASH, ".h": SLASH, ".c": SLASH, ".cs": SLASH,
-    ".in": SEMI,          # AnniAudioCable.inf.in
-    ".bat": BAT, ".cmd": BAT,
-    ".tcss": BLOCK_C, ".css": BLOCK_C,
-    ".md": XML, ".xml": XML, ".csproj": XML, ".vcxproj": XML, ".props": XML, ".targets": XML,
+    ".cpp": SLASH,
+    ".hpp": SLASH,
+    ".h": SLASH,
+    ".c": SLASH,
+    ".cs": SLASH,
+    ".in": SEMI,  # AnniAudioCable.inf.in
+    ".bat": BAT,
+    ".cmd": BAT,
+    ".tcss": BLOCK_C,
+    ".css": BLOCK_C,
+    ".md": XML,
+    ".xml": XML,
+    ".csproj": XML,
+    ".vcxproj": XML,
+    ".props": XML,
+    ".targets": XML,
 }
 
 
@@ -125,7 +147,10 @@ def tracked_files() -> list[Path]:
     """Files git knows about plus new files that are not ignored."""
     out = subprocess.run(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
-        cwd=ROOT, capture_output=True, text=True, check=True,
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     files = []
     for rel in sorted(set(out.splitlines())):
@@ -141,8 +166,11 @@ def tracked_files() -> list[Path]:
 def header_lines(path: Path) -> list[str]:
     rel = path.relative_to(ROOT).as_posix()
     # The driver proper (not driver/tools or driver/certs, which are ours).
-    is_driver_source = rel.startswith("driver/") and rel.count("/") == 1 and suffix(path) in {
-        ".cpp", ".h", ".hpp", ".c", ".in", ".vcxproj", ".md"}
+    is_driver_source = (
+        rel.startswith("driver/")
+        and rel.count("/") == 1
+        and suffix(path) in {".cpp", ".h", ".hpp", ".c", ".in", ".vcxproj", ".md"}
+    )
     if is_driver_source:
         return DRIVER_LINES
     if suffix(path) == ".md":
@@ -155,33 +183,39 @@ def header_lines(path: Path) -> list[str]:
 def render(path: Path) -> str:
     style = STYLES[suffix(path)]
     lines = header_lines(path)
-    if style.open and not style.line:            # <!-- ... -->
+    if style.open and not style.line:  # <!-- ... -->
         return "\n".join([style.open, *lines, style.close]) + "\n"
     body = [f"{style.line} {text}".rstrip() if text else style.line for text in lines]
-    if style.open:                               # /* ... */
+    if style.open:  # /* ... */
         return "\n".join([style.open, *body, style.close]) + "\n"
     return "\n".join(body) + "\n"
 
 
 def has_header(text: str, path: Path) -> bool:
     head = text[:2500]
-    spdx = "SPDX-License-Identifier: MS-PL" if header_lines(path) is DRIVER_LINES else \
-        "SPDX-License-Identifier: GPL-3.0-or-later"
+    spdx = (
+        "SPDX-License-Identifier: MS-PL"
+        if header_lines(path) is DRIVER_LINES
+        else "SPDX-License-Identifier: GPL-3.0-or-later"
+    )
     return OWNER in head and spdx in head
 
 
 def add_header(path: Path) -> None:
     raw = path.read_bytes()
     bom = raw.startswith(b"\xef\xbb\xbf")
-    text = raw[3 if bom else 0:].decode("utf-8")
+    text = raw[3 if bom else 0 :].decode("utf-8")
     newline = "\r\n" if "\r\n" in text else "\n"
     header = render(path).replace("\n", newline)
 
     lines = text.splitlines(keepends=True)
     keep: list[str] = []
     # Lines that must stay first: shebangs, XML declarations, `@echo off`.
-    while lines and (lines[0].startswith("#!") or lines[0].lstrip().startswith("<?xml")
-                     or lines[0].strip().lower() == "@echo off"):
+    while lines and (
+        lines[0].startswith("#!")
+        or lines[0].lstrip().startswith("<?xml")
+        or lines[0].strip().lower() == "@echo off"
+    ):
         keep.append(lines.pop(0))
     rest = "".join(lines)
     separator = "" if rest.startswith(("\r\n", "\n")) or not rest else newline
@@ -193,7 +227,7 @@ def missing() -> list[Path]:
     result = []
     for path in tracked_files():
         if suffix(path) not in STYLES:
-            result.append(path)          # unknown type: needs a decision
+            result.append(path)  # unknown type: needs a decision
             continue
         if not has_header(path.read_text(encoding="utf-8-sig", errors="replace"), path):
             result.append(path)

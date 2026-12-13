@@ -18,7 +18,439 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-Screen { layers: base overlay; }
-TabbedContent { height: 1fr; }
-TabPane { padding: 0; height: 1fr; }
-TabbedContent ContentSwitcher { height: 1fr; }
+/*
+ * Layout and structure only. Colours come exclusively from theme
+ * variables ($primary, $surface, $text-muted, $border, ...), which the
+ * active Anni palette fills in. Never put a hex value in this file:
+ * edit the palette instead (F4 shows it, F3 reloads it, F2 cycles).
+ */
+
+Screen {
+    background: $background;
+    color: $foreground;
+    layers: base overlay;
+}
+
+/* ── Top bar ─────────────────────────────────────────── */
+
+#topbar {
+    dock: top;
+    height: 3;
+    padding: 1 2 0 2;
+    background: $background;
+    border-bottom: hkey $border-blurred;
+}
+
+#brand {
+    width: auto;
+    padding-right: 3;
+}
+
+#target-info {
+    width: 1fr;
+    height: 1;
+    overflow: hidden;
+}
+
+.pill {
+    width: auto;
+    height: 1;
+    margin-left: 1;
+    padding: 0 1;
+    text-style: bold;
+    color: $background;
+    background: $panel;
+}
+
+#target-pill.-live     { background: $secondary; }
+#target-pill.-sandbox  { background: $accent; }
+#conn-pill.-ok         { background: $success; }
+#conn-pill.-bad        { background: $error; }
+#problems-pill         { background: $warning; }
+
+#clock {
+    width: auto;
+    height: 1;
+    margin-left: 2;
+    color: $text-muted;
+}
+
+#body {
+    height: 1fr;
+}
+
+/* ── Sidebar ─────────────────────────────────────────── */
+
+#sidebar {
+    width: 26;
+    height: 1fr;
+    padding: 1 1 1 2;
+    background: $background;
+    border-right: vkey $border-blurred;
+}
+
+.side-heading {
+    color: $text-disabled;
+    text-style: bold;
+    padding-left: 1;
+    margin: 1 0 1 0;
+}
+
+NavItem {
+    height: 1;
+    margin-bottom: 1;
+    color: $text-muted;
+    border-left: tall $background;
+}
+
+NavItem:hover {
+    color: $foreground;
+    background: $surface;
+}
+
+NavItem.-active {
+    color: $foreground;
+    text-style: bold;
+    background: $primary 14%;
+    border-left: tall $primary;
+}
+
+.side-spacer {
+    height: 1fr;
+}
+
+#side-engine {
+    height: auto;
+    padding: 0 1;
+}
+
+/* ── Views ───────────────────────────────────────────── */
+
+#views {
+    width: 1fr;
+    height: 1fr;
+}
+
+.view {
+    padding: 1 3 0 2;
+    height: 1fr;
+    background: $background;
+}
+
+.view-title {
+    height: auto;
+    padding-bottom: 1;
+}
+
+.panel {
+    background: $background;
+    border: round $border-blurred;
+    border-title-color: $text-muted;
+    border-title-style: bold;
+    border-subtitle-color: $text-disabled;
+    padding: 0 1;
+}
+
+.panel:focus-within {
+    border: round $border;
+    border-title-color: $primary;
+}
+
+.hint {
+    height: 1;
+    color: $text-disabled;
+    padding: 0 1;
+}
+
+.toolbar {
+    height: 3;
+    margin-bottom: 1;
+}
+
+.toolbar > * {
+    margin-right: 1;
+}
+
+/* ── Metric cards ────────────────────────────────────── */
+
+.cards {
+    height: auto;
+    grid-size: 4;
+    grid-gutter: 0 2;
+    margin-bottom: 1;
+}
+
+.metric {
+    height: 5;
+    padding: 0 2;
+    background: $surface;
+    border-left: tall $border-blurred;
+}
+
+.metric.-primary   { border-left: tall $primary; }
+.metric.-secondary { border-left: tall $secondary; }
+.metric.-success   { border-left: tall $success; }
+.metric.-warning   { border-left: tall $warning; }
+.metric.-error     { border-left: tall $error; }
+
+.metric-label {
+    color: $text-muted;
+    text-style: bold;
+    padding-top: 1;
+}
+
+.metric-value {
+    height: 1;
+}
+
+.metric-caption {
+    height: 1;
+    color: $text-disabled;
+}
+
+/* ── Tables, logs, inputs ────────────────────────────── */
+
+DataTable {
+    background: $background;
+    scrollbar-size-vertical: 1;
+}
+
+DataTable > .datatable--header {
+    background: $background;
+    color: $text-disabled;
+    text-style: bold;
+}
+
+/* Tables are created with cursor_foreground_priority="renderable", so the
+   cursor row keeps each cell's own colours (meters, faders). */
+DataTable > .datatable--cursor {
+    background: $panel;
+}
+
+DataTable:focus > .datatable--cursor {
+    background: $primary 22%;
+}
+
+DataTable > .datatable--hover {
+    background: $surface;
+}
+
+RichLog {
+    background: $background;
+    scrollbar-size-vertical: 1;
+}
+
+Input, Select > SelectCurrent {
+    background: $surface;
+    border: tall $surface;
+}
+
+Input:focus, Select:focus > SelectCurrent {
+    border: tall $primary;
+}
+
+/* Calm, flat buttons: the variant colours the label and the left edge. */
+Button {
+    min-width: 10;
+    height: 3;
+    background: $surface;
+    color: $foreground;
+    border: none;
+    border-left: tall $border-blurred;
+    text-style: bold;
+}
+
+Button:hover {
+    background: $panel;
+}
+
+Button:focus {
+    background: $primary 18%;
+    text-style: bold;
+}
+
+Button.-primary { color: $primary; border-left: tall $primary; }
+Button.-success { color: $success; border-left: tall $success; }
+Button.-warning { color: $warning; border-left: tall $warning; }
+Button.-error   { color: $error;   border-left: tall $error; }
+
+Button:disabled {
+    color: $text-disabled;
+    border-left: tall $border-blurred;
+}
+
+/* ── Mixer ───────────────────────────────────────────── */
+
+#mx-live {
+    height: 1fr;
+}
+
+#mx-main {
+    height: 1fr;
+}
+
+#mx-groups-panel {
+    width: 3fr;
+    height: 1fr;
+    margin-right: 2;
+}
+
+#mx-outputs-panel {
+    width: 2fr;
+    height: 1fr;
+}
+
+#mx-groups, #mx-outputs {
+    height: 1fr;
+    overflow-x: hidden;
+}
+
+#mx-detail {
+    height: auto;
+    min-height: 4;
+    margin: 1 0;
+    padding: 1 2;
+    background: $surface;
+    border-left: tall $primary;
+}
+
+#mx-offline {
+    height: 1fr;
+    content-align: center middle;
+    display: none;
+}
+
+MixerView.offline #mx-live { display: none; }
+MixerView.offline #mx-offline { display: block; }
+
+/* ── Logs ────────────────────────────────────────────── */
+
+#log-level      { width: 16; }
+#log-components { width: 30; }
+#log-search     { width: 1fr; }
+#log-toolbar Checkbox { width: auto; background: $background; border: none; padding-top: 1; }
+#log-view { height: 1fr; }
+
+/* ── Checks ──────────────────────────────────────────── */
+
+#tests-table {
+    height: auto;
+    max-height: 10;
+    margin-bottom: 1;
+    overflow-x: hidden;
+}
+
+#tests-failures {
+    background: $background;
+}
+
+#tests-bottom   { height: 1fr; }
+#tests-failures { width: 2fr; margin-right: 2; }
+#tests-output   { width: 3fr; }
+
+/* ── Engine ──────────────────────────────────────────── */
+
+#proc-top {
+    height: auto;
+    margin-bottom: 1;
+}
+
+#proc-info {
+    width: 1fr;
+    height: auto;
+    padding: 1 2;
+    margin-right: 2;
+}
+
+#proc-buttons {
+    width: 28;
+    height: auto;
+}
+
+#proc-buttons Button {
+    width: 100%;
+    margin-bottom: 1;
+}
+
+#proc-output { height: 1fr; }
+
+/* ── Events ──────────────────────────────────────────── */
+
+#ev-count {
+    width: 1fr;
+    padding: 1 1 0 2;
+    color: $text-muted;
+}
+
+#ev-noisy { background: $background; border: none; padding-top: 1; }
+#ev-log   { height: 1fr; }
+
+/* ── API console ─────────────────────────────────────── */
+
+#api-method   { width: 14; }
+#api-path     { width: 1fr; }
+#api-main     { height: 1fr; }
+#api-left     { width: 1fr; margin-right: 2; }
+#api-snippets { width: 46; height: 1fr; background: $background; }
+#api-body     { height: 9; margin-bottom: 1; background: $background; }
+#api-resp     { height: 1fr; }
+
+/* ── Dialogs ─────────────────────────────────────────── */
+
+ConfirmScreen, PromptScreen, PickScreen, MixerHelp {
+    align: center middle;
+    background: $background 60%;
+}
+
+.dialog {
+    width: 66;
+    height: auto;
+    max-height: 85%;
+    padding: 1 2;
+    background: $surface;
+    border: tall $primary;
+}
+
+.dialog.-danger {
+    border: tall $error;
+}
+
+.dialog-title {
+    color: $primary;
+    text-style: bold;
+    padding-bottom: 1;
+}
+
+.dialog.-danger .dialog-title {
+    color: $error;
+}
+
+.dialog-hint {
+    color: $text-muted;
+    padding-top: 1;
+}
+
+.dialog-buttons {
+    height: auto;
+    padding-top: 1;
+    align-horizontal: right;
+}
+
+.dialog-buttons Button {
+    margin-left: 2;
+}
+
+#pick-list {
+    height: auto;
+    max-height: 24;
+    background: $surface;
+    border: none;
+}
+
+#pick-filter {
+    margin-bottom: 1;
+}
+
+MixerHelp .dialog {
+    width: 90;
+}

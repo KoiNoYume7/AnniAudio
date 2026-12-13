@@ -31,7 +31,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _license_tool():
-    spec = importlib.util.spec_from_file_location("license_headers", ROOT / "tools" / "license_headers.py")
+    spec = importlib.util.spec_from_file_location(
+        "license_headers", ROOT / "tools" / "license_headers.py"
+    )
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module  # dataclasses look the module up
@@ -43,7 +45,8 @@ def test_every_file_has_the_copyright_header():
     missing = [p.relative_to(ROOT).as_posix() for p in _license_tool().missing()]
     assert not missing, (
         "files without the copyright/licence header "
-        "(run `python tools/license_headers.py --fix`):\n  " + "\n  ".join(missing))
+        "(run `python tools/license_headers.py --fix`):\n  " + "\n  ".join(missing)
+    )
 
 
 def test_licence_files_are_present():

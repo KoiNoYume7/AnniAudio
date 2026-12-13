@@ -147,6 +147,7 @@ async def test_latest_wins_coalesces(mixer):
         async def send():
             sent.append(v)
             await mixer.update_group(gid, volume=v)
+
         return send
 
     lw = LatestWins()

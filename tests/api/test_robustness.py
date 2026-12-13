@@ -24,14 +24,32 @@ import time
 import pytest
 
 ROUTES = [
-    ("POST", "/api/inputs"), ("PATCH", "/api/inputs/1"), ("POST", "/api/inputs/1/direction"),
-    ("POST", "/api/groups"), ("PATCH", "/api/groups/1"),
-    ("POST", "/api/outputs"), ("DELETE", "/api/outputs"), ("POST", "/api/outputs/master"),
-    ("POST", "/api/scenes/save"), ("POST", "/api/scenes/apply"),
-    ("POST", "/api/presets/save"), ("POST", "/api/presets/load"),
+    ("POST", "/api/inputs"),
+    ("PATCH", "/api/inputs/1"),
+    ("POST", "/api/inputs/1/direction"),
+    ("POST", "/api/groups"),
+    ("PATCH", "/api/groups/1"),
+    ("POST", "/api/outputs"),
+    ("DELETE", "/api/outputs"),
+    ("POST", "/api/outputs/master"),
+    ("POST", "/api/scenes/save"),
+    ("POST", "/api/scenes/apply"),
+    ("POST", "/api/presets/save"),
+    ("POST", "/api/presets/load"),
 ]
-BODIES = [b"", b"null", b"[]", b"42", b'"str"', b"{", b'{"name": null}', b'{"name": {"a": 1}}',
-          b'{"volume": 1e400}', b'{"inputIds": [-1]}', b'{"name": "' + b"x" * 100000 + b'"}']
+BODIES = [
+    b"",
+    b"null",
+    b"[]",
+    b"42",
+    b'"str"',
+    b"{",
+    b'{"name": null}',
+    b'{"name": {"a": 1}}',
+    b'{"volume": 1e400}',
+    b'{"inputIds": [-1]}',
+    b'{"name": "' + b"x" * 100000 + b'"}',
+]
 
 
 @pytest.mark.parametrize("method,path", ROUTES)
@@ -48,6 +66,7 @@ def test_concurrent_patches(api, sandbox):
 
     def hammer(k):
         import httpx
+
         with httpx.Client(base_url=sandbox.base_url, timeout=10) as c:
             for i in range(40):
                 r = c.patch(f"/api/groups/{gid}", json={"volume": (k * 13 + i) % 100})
@@ -77,8 +96,16 @@ def test_live_dsp_toggles_do_not_crash(api, out, capture_device, sandbox):
     from it (access violation, mixer gone)."""
     iid = api.post("/api/inputs", json={"name": "Churn", "source": capture_device}).json()["id"]
     api.post("/api/groups", json={"name": "G", "inputIds": [iid], "outputIds": [out]})
-    steps = [{"denoise": True}, {"denoise": False}, {"eqPreset": "voice"}, {"denoise": True},
-             {"eqPreset": ""}, {"spatial": True}, {"denoise": False}, {"spatial": False}] * 3
+    steps = [
+        {"denoise": True},
+        {"denoise": False},
+        {"eqPreset": "voice"},
+        {"denoise": True},
+        {"eqPreset": ""},
+        {"spatial": True},
+        {"denoise": False},
+        {"spatial": False},
+    ] * 3
     for body in steps:
         r = api.patch(f"/api/inputs/{iid}", json=body)
         assert r.status_code == 200, r.text
@@ -91,12 +118,19 @@ def test_failed_input_is_not_retried_on_every_change(api, out):
     """A missing device used to be re-opened (and logged as an error) on every
     mutation, e.g. each volume tick while dragging a fader."""
     seq = api.get("/api/health").json()["logSeq"]
-    iid = api.post("/api/inputs", json={"name": "Ghost", "source": "No Such Device 4242"}).json()["id"]
-    gid = api.post("/api/groups", json={"name": "G", "inputIds": [iid], "outputIds": [out]}).json()["id"]
+    iid = api.post("/api/inputs", json={"name": "Ghost", "source": "No Such Device 4242"}).json()[
+        "id"
+    ]
+    gid = api.post("/api/groups", json={"name": "G", "inputIds": [iid], "outputIds": [out]}).json()[
+        "id"
+    ]
     for v in range(20):
         assert api.patch(f"/api/groups/{gid}", json={"volume": v}).status_code == 200
-    errors = [e for e in api.get("/api/logs", params={"since": seq, "level": "error"}).json()["entries"]
-              if "Ghost" in e["message"]]
+    errors = [
+        e
+        for e in api.get("/api/logs", params={"since": seq, "level": "error"}).json()["entries"]
+        if "Ghost" in e["message"]
+    ]
     assert 1 <= len(errors) <= 2, [e["message"] for e in errors]
     inp = next(i for i in api.get("/api/state").json()["inputs"] if i["id"] == iid)
     assert inp["status"] == "error" and "not found" in inp["error"]

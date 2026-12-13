@@ -16,53 +16,70 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The AnniAudio Textual app: one window, one mixer connection, several tabs."""
+"""The AnniAudio Textual app: one window, one mixer connection, several views.
+
+Layout (AnniZip style): a top bar with the brand and status pills, a sidebar
+to navigate (keys 1-6), and the active view. Colours come from the shared Anni
+palettes (``anni.tui.AnniApp``): F2 cycles them, F3 reloads, F4 shows them.
+"""
 
 from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, ClassVar
 
-from textual import work
-from textual.app import App, ComposeResult
-from textual.binding import Binding
+from rich.text import Text
+from textual import on, work
+from textual.app import ComposeResult
+from textual.binding import Binding, BindingType
+from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.reactive import reactive
-from textual.widgets import Footer, TabbedContent, TabPane
+from textual.theme import Theme
+from textual.widgets import ContentSwitcher, Footer, Static
 
-from .client import MixerClient, MixerUnavailable
+from anni.tui import AnniApp
+
+from . import __version__
+from .client import MixerClient, MixerError
 from .models import Health, MixerState
 from .paths import DEFAULT_PORT
-from .widgets.header import StatusHeader
+from .views.base import View
+from .widgets.nav import VIEWS, NavItem
+from .widgets.style import format_uptime, tones
+from .widgets.topbar import TopBar
+
+if TYPE_CHECKING:
+    from .sandbox import SandboxMixer
 
 
 @dataclass(frozen=True)
 class Target:
     """Which mixer the app talks to."""
-    label: str           # "live" or "sandbox"
+
+    label: str  # "live" or "sandbox"
     port: int
     api_key: str | None = None
 
 
-TABS = (("mixer", "Mixer"), ("logs", "Logs"), ("tests", "Tests"),
-        ("process", "Process"), ("events", "Events"), ("api", "API"))
+VIEW_IDS = tuple(v.id for v in VIEWS)
 
 
-class AnniAudioApp(App):
+class AnniAudioApp(AnniApp):
     CSS_PATH = "app.tcss"
     TITLE = "AnniAudio"
+    SUB_TITLE = f"v{__version__}"
+    DEFAULT_PALETTE = "sakura-night"
 
-    BINDINGS = [
-        Binding("q", "quit", "Quit", priority=False),
-        Binding("f1", "show_tab('mixer')", "Mixer", show=False),
-        Binding("f2", "show_tab('logs')", "Logs", show=False),
-        Binding("f3", "show_tab('tests')", "Tests", show=False),
-        Binding("f4", "show_tab('process')", "Process", show=False),
-        Binding("f5", "show_tab('events')", "Events", show=False),
-        Binding("f6", "show_tab('api')", "API", show=False),
-        Binding("ctrl+t", "toggle_target", "Live/Sandbox"),
+    BINDINGS: ClassVar[list[BindingType]] = [
+        *AnniApp.BINDINGS,
+        Binding("q", "quit", "Quit"),
+        Binding("ctrl+t", "toggle_target", "Target"),
+        *(Binding(v.key, f"show_view('{v.id}')", v.title, show=False) for v in VIEWS),
     ]
 
-    # Connection and live data, watched by the tabs.
+    # Connection and live data, watched by the views.
     target: reactive[Target] = reactive(Target("live", DEFAULT_PORT), init=False)
     connected: reactive[bool] = reactive(False)
     mixer_state: reactive[MixerState | None] = reactive(None)
@@ -70,44 +87,123 @@ class AnniAudioApp(App):
     # Bumped whenever the client is replaced, so stream consumers restart.
     generation: reactive[int] = reactive(0)
 
-    def __init__(self, port: int = DEFAULT_PORT, api_key: str | None = None, start_tab: str = "mixer",
-                 label: str = "live"):
-        super().__init__()
+    def __init__(
+        self,
+        port: int = DEFAULT_PORT,
+        api_key: str | None = None,
+        start_view: str = "mixer",
+        label: str = "live",
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
         self._initial = Target(label, port, api_key)
-        self._start_tab = start_tab
+        self._start_view = start_view if start_view in VIEW_IDS else "mixer"
         self.client = MixerClient(port=port, api_key=api_key)
-        self.sandbox = None          # anniaudio.sandbox.SandboxMixer while running
-        self._live_target = self._initial
+        self.sandbox: SandboxMixer | None = None  # while a sandbox mixer runs
+        self.live_target = self._initial
 
     # -- layout --------------------------------------------------------------
     def compose(self) -> ComposeResult:
-        from .tabs.api_console import ApiConsole
-        from .tabs.events import EventsPane
-        from .tabs.logs import LogsPane
-        from .tabs.mixer import MixerPane
-        from .tabs.process import ProcessPane
-        from .tabs.tests import TestsPane
+        from .views.api import ApiView
+        from .views.events import EventsView
+        from .views.logs import LogsView
+        from .views.mixer import MixerView
+        from .views.process import ProcessView
+        from .views.tests import ChecksView
 
-        yield StatusHeader()
-        with TabbedContent(initial=self._start_tab, id="tabs"):
-            with TabPane("Mixer [dim]F1[/]", id="mixer"):
-                yield MixerPane()
-            with TabPane("Logs [dim]F2[/]", id="logs"):
-                yield LogsPane()
-            with TabPane("Tests [dim]F3[/]", id="tests"):
-                yield TestsPane()
-            with TabPane("Process [dim]F4[/]", id="process"):
-                yield ProcessPane()
-            with TabPane("Events [dim]F5[/]", id="events"):
-                yield EventsPane()
-            with TabPane("API [dim]F6[/]", id="api"):
-                yield ApiConsole()
+        yield TopBar(id="topbar")
+        with Horizontal(id="body"):
+            with Vertical(id="sidebar"):
+                section = ""
+                for info in VIEWS:
+                    if info.section != section:
+                        section = info.section
+                        yield Static(section, classes="side-heading")
+                    yield NavItem(info)
+                yield Static(classes="side-spacer")
+                yield Static("ENGINE", classes="side-heading")
+                yield Static(id="side-engine")
+            with ContentSwitcher(initial=self._start_view, id="views"):
+                yield MixerView(id="mixer")
+                yield LogsView(id="logs")
+                yield ChecksView(id="tests")
+                yield ProcessView(id="process")
+                yield EventsView(id="events")
+                yield ApiView(id="api")
         yield Footer()
 
     def on_mount(self) -> None:
+        super().on_mount()
+        self.theme_changed_signal.subscribe(self, self._theme_changed)
+        for attr in ("target", "connected", "health"):
+            self.watch(self, attr, lambda *_: self._refresh_side(), init=False)
         self.target = self._initial
+        self._mark_nav(self._start_view)
+        self.call_after_refresh(self._focus_view, self._start_view)
+        self._refresh_side()
         self._connect()
         self.set_interval(2.0, self._poll_health)
+
+    def _theme_changed(self, _theme: Theme) -> None:
+        for view in self.query(View):
+            view.on_theme_changed()
+        for item in self.query(NavItem):
+            item.refresh()
+        self._refresh_side()
+
+    def _refresh_side(self) -> None:
+        try:
+            side = self.query_one("#side-engine", Static)
+        except NoMatches:
+            return
+        t = tones(self)
+        out = Text()
+        h = self.health
+        if self.connected and h is not None:
+            out.append("● ", style=t.success)
+            out.append(f"v{h.version}\n", style=t.foreground)
+            out.append(f"  pid {h.pid}\n", style=t.muted)
+            out.append(f"  up {format_uptime(h.uptime_sec)}\n", style=t.muted)
+        else:
+            out.append("○ ", style=t.error)
+            out.append("not running\n", style=t.muted)
+        out.append(f"  port {self.target.port}\n\n", style=t.muted)
+        other = "live" if self.target.label == "sandbox" else "sandbox"
+        key = f"bold {t.foreground} on {t.panel}"
+        out.append(" ctrl+t ", style=key)
+        out.append(f"  {other}\n", style=t.muted)
+        out.append("   F2   ", style=key)
+        out.append("  theme", style=t.muted)
+        side.update(out)
+
+    # -- navigation ----------------------------------------------------------
+    @property
+    def current_view(self) -> str | None:
+        return self.query_one("#views", ContentSwitcher).current
+
+    def action_show_view(self, view: str) -> None:
+        if view not in VIEW_IDS:
+            return
+        self.query_one("#views", ContentSwitcher).current = view
+        self._mark_nav(view)
+        self.call_after_refresh(self._focus_view, view)
+
+    def _mark_nav(self, view: str) -> None:
+        for item in self.query(NavItem):
+            item.set_class(item.info.id == view, "-active")
+            item.refresh()
+
+    def _focus_view(self, view: str) -> None:
+        try:
+            widget = self.query_one(f"#{view}", View)
+            if widget.FOCUS:
+                widget.query_one(widget.FOCUS).focus()
+        except NoMatches:
+            pass
+
+    @on(NavItem.Selected)
+    def _nav_clicked(self, event: NavItem.Selected) -> None:
+        self.action_show_view(event.view)
 
     # -- connection ----------------------------------------------------------
     def _connect(self) -> None:
@@ -136,16 +232,16 @@ class AnniAudioApp(App):
     async def _poll_health(self) -> None:
         client = self.client
         try:
-            h = await client.health()
-        except MixerUnavailable:
+            h: Health | None = await client.health()
+        except MixerError:
             h = None
-        except Exception:
+        except Exception:  # anything else from a half-open connection
             h = None
         if client is self.client:
             self.health = h
 
     async def switch_target(self, target: Target) -> None:
-        """Point every tab at another mixer (live or sandbox)."""
+        """Point every view at another mixer (live or sandbox)."""
         old = self.client
         self.client = MixerClient(port=target.port, api_key=target.api_key)
         self.target = target
@@ -156,40 +252,19 @@ class AnniAudioApp(App):
 
     async def action_toggle_target(self) -> None:
         if self.target.label == "sandbox":
-            await self.switch_target(self._live_target)
+            await self.switch_target(self.live_target)
         else:
             if self.sandbox is None or not self.sandbox.alive():
-                self.notify("Start a sandbox first (Process tab, 'Start sandbox').", severity="warning")
+                self.notify("Start a sandbox first (Engine view, 'Sandbox').", severity="warning")
                 return
             await self.switch_target(Target("sandbox", self.sandbox.port))
-
-    # Where focus lands when a tab is shown.
-    TAB_FOCUS = {"mixer": "#mx-groups", "logs": "#log-view", "tests": "#tests-table",
-                 "process": "#p-build", "events": "#ev-log", "api": "#api-path"}
-
-    def action_show_tab(self, tab: str) -> None:
-        # Drop focus first: if a widget in the old tab kept it, Textual would
-        # move focus to its hidden sibling, which re-activates the old tab.
-        self.set_focus(None)
-        self.query_one("#tabs", TabbedContent).active = tab
-        self.call_after_refresh(self._focus_tab, tab)
-
-    def _focus_tab(self, tab: str) -> None:
-        try:
-            self.query_one(self.TAB_FOCUS[tab]).focus()
-        except Exception:
-            pass
-
-    def on_tabbed_content_tab_activated(self, ev: TabbedContent.TabActivated) -> None:
-        if ev.pane.id and self.focused is None:
-            self._focus_tab(ev.pane.id)
 
     async def on_unmount(self) -> None:
         await self.client.close()
         if self.sandbox is not None:
             await asyncio.to_thread(self.sandbox.stop)
 
-    # -- helpers for tabs ------------------------------------------------------
+    # -- helpers for views ---------------------------------------------------
     def report_error(self, err: Exception, what: str = "") -> None:
         msg = getattr(err, "message", None) or str(err)
         self.notify(f"{what}: {msg}" if what else msg, severity="error", timeout=6)

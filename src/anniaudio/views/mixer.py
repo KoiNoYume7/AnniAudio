@@ -16,7 +16,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Mixer tab: groups (virtual cables) on the left, outputs on the right.
+"""Mixer view: groups (virtual cables) on the left, outputs on the right.
 
 Keys follow the original curses TUI so muscle memory carries
 over; every action is an API call, state comes back over SSE. Volume/mute
@@ -27,21 +27,30 @@ against the ~200 ms SSE echo.
 from __future__ import annotations
 
 import asyncio
-import math
+import contextlib
 import time
+from collections.abc import Awaitable
 from dataclasses import dataclass, replace
+from typing import Any, ClassVar
 
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
-from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.binding import Binding, BindingType
+from textual.containers import Grid, Horizontal, Vertical
+from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static
 
 from .. import routing
 from ..client import LatestWins, MixerError
 from ..models import Application, Endpoint, Group, Input, MixerState, Output
+from ..widgets.cards import MetricCard
 from ..widgets.confirm import ConfirmScreen, PickScreen, PromptScreen
+from ..widgets.style import Tones, fader, gradient, key_hint, level_to_pct, meter
+from ..widgets.topbar import MARK
+from .base import View
+
+__all__ = ["MixerView", "Overlay", "Row", "build_rows", "level_to_pct"]
 
 OVERLAY_SECONDS = 1.5
 MISMATCH_GRACE_SECONDS = 8.0
@@ -49,37 +58,6 @@ APPS_REFRESH_SECONDS = 2.5
 
 
 # -- pure helpers ----------------------------------------------------------------
-
-def level_to_pct(v: float) -> float:
-    """Linear 0..1 level → 0..100 meter position over a 60 dB range."""
-    if v <= 0.00001:
-        return 0.0
-    db = 20 * math.log10(min(v, 1.0))
-    return max(0.0, min(100.0, (db + 60) / 60 * 100))
-
-
-def meter(level: float, width: int = 10) -> Text:
-    pct = level_to_pct(level)
-    filled = int(round(pct / 100 * width))
-    t = Text()
-    for i in range(width):
-        if i < filled:
-            pos = (i + 1) / width
-            t.append("█", style="red" if pos > 0.9 else "yellow" if pos > 0.75 else "green")
-        else:
-            t.append("░", style="grey30")
-    return t
-
-
-def fader(vol: float, width: int = 12, muted: bool = False) -> Text:
-    filled = int(round(max(0.0, min(vol, 200.0)) / 200 * width))
-    unity = width // 2
-    t = Text()
-    for i in range(width):
-        on_ = i < filled
-        style = "grey42" if muted else ("bold magenta" if i >= unity else "bold cyan")
-        t.append("█" if on_ else ("┊" if i == unity else "░"), style=style if on_ else "grey30")
-    return t
 
 
 def clamp_vol(v: float) -> float:
@@ -91,12 +69,12 @@ class Overlay:
 
     def __init__(self, seconds: float = OVERLAY_SECONDS):
         self.seconds = seconds
-        self._vals: dict[tuple, tuple[object, float]] = {}
+        self._vals: dict[tuple[str, object, str], tuple[Any, float]] = {}
 
-    def put(self, kind: str, ident, field: str, value) -> None:
+    def put(self, kind: str, ident: object, field: str, value: object) -> None:
         self._vals[(kind, ident, field)] = (value, time.monotonic() + self.seconds)
 
-    def get(self, kind: str, ident, field: str, current):
+    def get(self, kind: str, ident: object, field: str, current: Any) -> Any:
         v = self._vals.get((kind, ident, field))
         if v is None:
             return current
@@ -105,7 +83,7 @@ class Overlay:
             return current
         return v[0]
 
-    def _fields(self, kind: str, ident) -> dict:
+    def _fields(self, kind: str, ident: object) -> dict[str, Any]:
         now = time.monotonic()
         out = {}
         for (k, i, f), (val, exp) in list(self._vals.items()):
@@ -130,13 +108,15 @@ class Overlay:
 @dataclass(frozen=True)
 class Row:
     key: str
-    kind: str                      # group | input | app
+    kind: str  # group | input | app
     group: Group
     input: Input | None = None
     app: Application | None = None
 
 
-def build_rows(st: MixerState, expanded: set[int], apps_by_dest: dict[str, list[Application]]) -> list[Row]:
+def build_rows(
+    st: MixerState, expanded: set[int], apps_by_dest: dict[str, list[Application]]
+) -> list[Row]:
     rows: list[Row] = []
     for g in st.groups:
         rows.append(Row(f"g:{g.id}", "group", g))
@@ -152,13 +132,38 @@ def build_rows(st: MixerState, expanded: set[int], apps_by_dest: dict[str, list[
     return rows
 
 
-STATUS_STYLE = {"active": "green", "idle": "dim", "error": "bold red", "lost": "bold red"}
+def status_style(t: Tones, status: str) -> str:
+    return {
+        "active": t.success,
+        "idle": t.faint,
+        "error": f"bold {t.error}",
+        "lost": f"bold {t.error}",
+    }.get(status, t.muted)
+
+
+def offline_splash(t: Tones) -> Text:
+    art = Text(justify="center")
+    art.append_text(gradient(MARK.strip() * 4, t.secondary, t.primary))
+    art.append("\n\n")
+    art.append("a n n i a u d i o", style=f"bold {t.foreground}")
+    art.append("\n")
+    art.append("no mixer is answering on this port", style=t.muted)
+    art.append("\n\n\n")
+    art.append_text(key_hint(t, "4", "Engine view: start the mixer or a sandbox"))
+    art.append("\n\n")
+    art.append_text(key_hint(t, "ctrl+t", "switch between the live mixer and a sandbox"))
+    art.append("\n\n")
+    art.append("or run .\\start-mixer.bat", style=t.faint)
+    return art
 
 
 # -- the pane ------------------------------------------------------------------------
 
-class MixerPane(Vertical):
-    BINDINGS = [
+
+class MixerView(View):
+    FOCUS = "#mx-groups"
+
+    BINDINGS: ClassVar[list[BindingType]] = [
         Binding("j", "cursor(1)", "Down", show=False),
         Binding("k", "cursor(-1)", "Up", show=False),
         Binding("plus,equals_sign", "nudge(5)", "+5%", show=False),
@@ -167,11 +172,11 @@ class MixerPane(Vertical):
         Binding("m", "mute", "Mute"),
         Binding("e", "expand", "Expand", show=False),
         Binding("c", "connect", "Connect"),
-        Binding("x", "send_level", "Send"),
-        Binding("i", "add_source", "Add src"),
-        Binding("a", "add_app", "Add app"),
+        Binding("x", "send_level", "Send", show=False),
+        Binding("i", "add_source", "Add src", show=False),
+        Binding("a", "add_app", "Add app", show=False),
         Binding("g", "add_group", "New group"),
-        Binding("o", "add_output", "Add out"),
+        Binding("o", "add_output", "Add out", show=False),
         Binding("C", "set_cable", "Cable", show=False),
         Binding("r", "rename", "Rename", show=False),
         Binding("d,delete", "delete", "Delete"),
@@ -180,25 +185,14 @@ class MixerPane(Vertical):
         Binding("E", "toggle_eq", "EQ", show=False),
         Binding("H", "toggle_spatial", "3D", show=False),
         Binding("Y", "aim", "Aim", show=False),
-        Binding("S", "scenes", "Scenes"),
+        Binding("S", "scenes", "Scenes", show=False),
         Binding("s", "save_preset", "Save", show=False),
         Binding("R", "refresh", "Refresh", show=False),
         Binding("question_mark", "help", "Keys"),
     ]
 
-    DEFAULT_CSS = """
-    MixerPane #mx-main { height: 1fr; }
-    MixerPane #mx-groups { width: 3fr; height: 1fr; border: round $primary-background; }
-    MixerPane #mx-outputs { width: 2fr; height: 1fr; border: round $primary-background; }
-    MixerPane DataTable:focus { border: round $accent; }
-    MixerPane #mx-detail { height: auto; max-height: 6; padding: 0 1; border: round $primary-background; }
-    MixerPane #mx-offline { height: 1fr; content-align: center middle; color: $text-muted; display: none; }
-    MixerPane.offline #mx-main, MixerPane.offline #mx-detail { display: none; }
-    MixerPane.offline #mx-offline { display: block; }
-    """
-
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, *, id: str | None = None) -> None:
+        super().__init__(id=id)
         self.overlay = Overlay()
         self.expanded: set[int] = set()
         self.endpoints: list[Endpoint] = []
@@ -211,52 +205,84 @@ class MixerPane(Vertical):
         self.mismatch_since: dict[int, float] = {}
         self.rows: list[Row] = []
         self.state: MixerState | None = None
-        self.writes = LatestWins(on_error=lambda e: self.app.report_error(e))
+        self.writes = LatestWins(on_error=lambda e: self.anni.report_error(e))
         self._group_keys: list[str] = []
         self._output_keys: list[str] = []
 
     def compose(self) -> ComposeResult:
-        with Horizontal(id="mx-main"):
-            yield DataTable(id="mx-groups", cursor_type="row", zebra_stripes=False)
-            yield DataTable(id="mx-outputs", cursor_type="row", zebra_stripes=False)
-        yield Static(id="mx-detail")
-        yield Static("No mixer on this port.\n\nStart it from the Process tab (F4), "
-                     "or run .\\start-mixer.bat.\nCtrl+T switches to a sandbox mixer.", id="mx-offline")
+        with Vertical(id="mx-live"):
+            with Grid(classes="cards"):
+                yield MetricCard("GROUPS", id="card-groups", classes="-primary")
+                yield MetricCard("INPUTS", id="card-inputs", classes="-secondary")
+                yield MetricCard("OUTPUTS", id="card-outputs", classes="-success")
+                yield MetricCard("APPS PLAYING", id="card-apps", classes="-warning")
+            with Horizontal(id="mx-main"):
+                with Vertical(id="mx-groups-panel", classes="panel"):
+                    yield DataTable(
+                        id="mx-groups",
+                        cursor_type="row",
+                        zebra_stripes=False,
+                        cursor_foreground_priority="renderable",
+                    )
+                with Vertical(id="mx-outputs-panel", classes="panel"):
+                    yield DataTable(
+                        id="mx-outputs",
+                        cursor_type="row",
+                        zebra_stripes=False,
+                        cursor_foreground_priority="renderable",
+                    )
+            yield Static(id="mx-detail")
+        yield Static(id="mx-offline")
 
     def on_mount(self) -> None:
+        self.query_one("#mx-groups-panel").border_title = "Groups"
+        self.query_one("#mx-outputs-panel").border_title = "Outputs"
         g = self.query_one("#mx-groups", DataTable)
-        g.border_title = "Groups / virtual cables"
-        for label, key, width in (("", "arrow", 1), ("Name", "name", 20), ("Volume", "fader", 12),
-                                  ("%", "pct", 5), ("Level", "meter", 10), ("", "mute", 1),
-                                  ("Info", "info", None)):
+        for label, key, width in (
+            ("", "arrow", 1),
+            ("NAME", "name", 18),
+            ("VOLUME", "fader", 16),
+            ("", "pct", 5),
+            ("LEVEL", "meter", 12),
+            ("", "mute", 4),
+            ("ROUTING", "info", None),
+        ):
             g.add_column(label, key=key, width=width)
         o = self.query_one("#mx-outputs", DataTable)
-        o.border_title = "Outputs"
-        for label, key, width in (("Name", "name", 22), ("Master", "fader", 12), ("%", "pct", 5),
-                                  ("Level", "meter", 10), ("State", "status", 6), ("From", "from", None)):
+        for label, key, width in (
+            ("NAME", "name", 18),
+            ("MASTER", "fader", 10),
+            ("", "pct", 4),
+            ("LEVEL", "meter", 8),
+            ("STATE", "status", None),
+        ):
             o.add_column(label, key=key, width=width)
         self.watch(self.app, "mixer_state", self.on_state, init=False)
         self.watch(self.app, "generation", lambda *_: self.on_target_changed(), init=False)
         self.on_target_changed()
         self.set_interval(APPS_REFRESH_SECONDS, self.refresh_apps)
-        # Focusing a widget activates its tab, so only grab focus when visible.
-        if self.app.query_one("#tabs").active == "mixer":
-            g.focus()
+
+    def on_theme_changed(self) -> None:
+        self.query_one("#mx-offline", Static).update(offline_splash(self.tones))
+        self._group_keys = []  # force a full redraw with the new colours
+        self._output_keys = []
+        self.render_tables()
 
     # -- data flow ---------------------------------------------------------------
     def on_target_changed(self) -> None:
-        self.tracker = routing.RouteTracker(self.app.target.port)
+        self.tracker = routing.RouteTracker(self.anni.target.port)
         self.handled.clear()
         self.pending_new.clear()
         self.expanded.clear()
         self._tracker_loaded = False
-        self.on_state(self.app.mixer_state)
+        self.on_state(self.anni.mixer_state)
         self.refresh_endpoints()
 
     def on_state(self, st: MixerState | None) -> None:
         self.set_class(st is None, "offline")
         self.state = st
         if st is None:
+            self.query_one("#mx-offline", Static).update(offline_splash(self.tones))
             return
         if not self._tracker_loaded and self.tracker is not None and self.routing_enabled:
             self.tracker.load(st)
@@ -269,20 +295,18 @@ class MixerPane(Vertical):
 
     @work(group="mx-endpoints", exclusive=True, exit_on_error=False)
     async def refresh_endpoints(self) -> None:
-        try:
-            self.endpoints = await self.app.client.endpoints()
-        except MixerError:
-            pass
+        with contextlib.suppress(MixerError):
+            self.endpoints = await self.anni.client.endpoints()
 
     @work(group="mx-apps", exclusive=True, exit_on_error=False)
     async def refresh_apps(self) -> None:
         if self.state is None:
             return
         try:
-            apps = await self.app.client.applications()
+            apps = await self.anni.client.applications()
         except MixerError:
             return  # keep the last good list
-        self.apps = apps
+        self.apps = routing.routable_apps(apps)
         pids = [a.pid for a in apps if a.pid and not a.is_input and not a.is_system]
         self.configured = await asyncio.to_thread(routing.configured_routes, pids)
         await self.scan_new_apps()
@@ -291,14 +315,21 @@ class MixerPane(Vertical):
     @property
     def routing_enabled(self) -> bool:
         """Windows per-app routing is system-wide, so only the live mixer may change it."""
-        return self.app.target.label == "live" and routing.router_available()
+        return self.anni.target.label == "live" and routing.router_available()
 
     async def scan_new_apps(self) -> None:
         if self.state is None or self.tracker is None or not self.routing_enabled:
             return
         tracked = {r.pid for r in self.tracker.snapshot().values()}
-        res = routing.scan_new_apps(self.apps, self.endpoints, self.state, self.rules,
-                                    self.configured, self.handled, tracked)
+        res = routing.scan_new_apps(
+            self.apps,
+            self.endpoints,
+            self.state,
+            self.rules,
+            self.configured,
+            self.handled,
+            tracked,
+        )
         for msg in res.problems:
             self.app.notify(msg, severity="warning")
         known = {a.pid for a in self.pending_new}
@@ -314,21 +345,69 @@ class MixerPane(Vertical):
             return
         apps_by_dest = routing.apps_by_destination(self.apps, self.configured)
         self.rows = build_rows(st, self.expanded, apps_by_dest)
-        self._fill(self.query_one("#mx-groups", DataTable), [(r.key, self.group_cells(r, st)) for r in self.rows],
-                   "_group_keys")
-        self._fill(self.query_one("#mx-outputs", DataTable),
-                   [(f"o:{o.name}", self.output_cells(o, st)) for o in st.outputs], "_output_keys")
-        g = self.query_one("#mx-groups", DataTable)
-        hint = f"  ·  {len(self.pending_new)} new app(s): press n" if self.pending_new else ""
-        g.border_subtitle = hint
+        self._fill(
+            self.query_one("#mx-groups", DataTable),
+            [(r.key, self.group_cells(r, st)) for r in self.rows],
+            "_group_keys",
+        )
+        self._fill(
+            self.query_one("#mx-outputs", DataTable),
+            [(f"o:{o.name}", self.output_cells(o, st)) for o in st.outputs],
+            "_output_keys",
+        )
+        panel = self.query_one("#mx-groups-panel")
+        panel.border_subtitle = (
+            f"{len(self.pending_new)} new app(s) · press n" if self.pending_new else "? keys"
+        )
+        self.update_cards(st)
         self.update_detail()
 
-    def _fill(self, table: DataTable, rows: list[tuple[str, tuple]], attr: str) -> None:
+    def update_cards(self, st: MixerState) -> None:
+        t = self.tones
+        muted = sum(1 for g in st.groups if g.muted)
+        unrouted = sum(1 for g in st.groups if not g.output_ids)
+        cap = Text()
+        if muted:
+            cap.append(f"{muted} muted", style=t.muted)
+        if unrouted:
+            cap.append(("  ·  " if muted else "") + f"{unrouted} not connected", style=t.warning)
+        self.query_one("#card-groups", MetricCard).set(str(len(st.groups)), cap)
+
+        active = sum(1 for i in st.inputs if i.status == "active")
+        failing = sum(1 for i in st.inputs if i.status in ("error", "lost"))
+        cap = (
+            Text(f"{failing} failing", style=t.error)
+            if failing
+            else Text("all healthy", style=t.faint)
+        )
+        self.query_one("#card-inputs", MetricCard).set(f"{active}/{len(st.inputs)} active", cap)
+
+        if st.outputs:
+            first = st.outputs[0]
+            cap = Text(first.name[:28], style=t.faint)
+            bad = [o for o in st.outputs if o.status in ("error", "lost")]
+            if bad:
+                cap = Text(f"{len(bad)} unavailable", style=t.error)
+        else:
+            cap = Text("press o to add one", style=t.warning)
+        self.query_one("#card-outputs", MetricCard).set(str(len(st.outputs)), cap)
+
+        playing = [a for a in self.apps if a.is_active and not a.is_input and not a.is_system]
+        cap = (
+            Text(f"{len(self.pending_new)} new · press n", style=t.warning)
+            if self.pending_new
+            else Text(", ".join(a.name for a in playing[:3])[:30], style=t.faint)
+        )
+        self.query_one("#card-apps", MetricCard).set(str(len(playing)), cap)
+
+    def _fill(
+        self, table: DataTable[object], rows: list[tuple[str, tuple[object, ...]]], attr: str
+    ) -> None:
         keys = [k for k, _ in rows]
         cols = [c.key for c in table.columns.values()]
         if keys == getattr(self, attr):
             for key, cells in rows:
-                for col, val in zip(cols, cells):
+                for col, val in zip(cols, cells, strict=False):
                     table.update_cell(key, col, val)
             return
         selected = self._selected_key(table)
@@ -340,7 +419,7 @@ class MixerPane(Vertical):
             table.move_cursor(row=keys.index(selected), animate=False)
 
     @staticmethod
-    def _selected_key(table: DataTable) -> str | None:
+    def _selected_key(table: DataTable[object]) -> str | None:
         if table.row_count == 0:
             return None
         try:
@@ -348,29 +427,46 @@ class MixerPane(Vertical):
         except Exception:
             return None
 
-    def group_cells(self, r: Row, st: MixerState) -> tuple:
+    def group_cells(self, r: Row, st: MixerState) -> tuple[object, ...]:
+        t = self.tones
         g = r.group
         if r.kind == "group":
-            arrow = "▼" if g.id in self.expanded else "▶"
-            name = Text(g.name, style=f"bold {g.color}" if g.color.startswith("#") else "bold")
-            sends = ", ".join(o if abs(g.send_gain(o) - 100) < 0.5 else f"{o}@{g.send_gain(o):.0f}%"
-                              for o in g.output_ids)
-            mode = f"VAC {routing.short_cable(g.cable)}" if g.cable else "loopback"
-            info = Text(f"{len(g.input_ids)} in [{mode}]", style="dim")
-            bad = [st.input(i) for i in g.input_ids]
-            bad = [i for i in bad if i and i.status in ("error", "lost")]
+            arrow = Text("▾" if g.id in self.expanded else "▸", style=t.muted)
+            name = Text("▍", style=g.color if g.color.startswith("#") else t.primary)
+            name.append(g.name, style=f"bold {t.faint}" if g.muted else f"bold {t.foreground}")
+            sends = ", ".join(
+                o if abs(g.send_gain(o) - 100) < 0.5 else f"{o}@{g.send_gain(o):.0f}%"
+                for o in g.output_ids
+            )
+            mode = f"cable {routing.short_cable(g.cable)}" if g.cable else "loopback"
+            info = Text(f"{len(g.input_ids)} in · {mode}", style=t.muted)
+            inputs = [st.input(i) for i in g.input_ids]
+            bad = [i for i in inputs if i and i.status in ("error", "lost")]
             if bad:
-                info.append(f"  ⚠ {len(bad)} input(s) failing", style="bold red")
+                info.append(f"  ⚠ {len(bad)} failing", style=f"bold {t.error}")
             if sends:
-                info.append(f"  → {sends}", style="dim")
+                info.append(f"  → {sends}", style=t.faint)
             elif not g.output_ids:
-                info.append("  → (no outputs: c to connect)", style="yellow")
-            return (arrow, name, fader(g.volume, 12, g.muted), f"{g.volume:>3.0f}%",
-                    meter(max(g.peak, g.rms)), Text("M", style="bold red") if g.muted else "", info)
+                info.append("  → not connected (c)", style=t.warning)
+            pct = Text(f"{g.volume:>3.0f}%", style=t.faint if g.muted else t.foreground)
+            mute = Text(" M ", style=t.on(t.error)) if g.muted else ""
+            return (
+                arrow,
+                name,
+                fader(t, g.volume, 16, g.muted),
+                pct,
+                meter(t, max(g.peak, g.rms), 12),
+                mute,
+                info,
+            )
         if r.kind == "input":
             i = r.input
             assert i is not None
-            label = (routing.short_cable(g.cable) + " VAC") if g.cable and i.source == g.cable else i.name
+            label = (
+                (routing.short_cable(g.cable) + " VAC")
+                if g.cable and i.source == g.cable
+                else i.name
+            )
             fx = []
             if i.denoise:
                 fx.append("NS")
@@ -378,23 +474,47 @@ class MixerPane(Vertical):
                 fx.append("EQ")
             if i.spatial:
                 fx.append(f"3D{int(i.azimuth):+d}")
-            info = Text(f"[{i.type[:4]}{' ' + ' '.join(fx) if fx else ''}] ", style="cyan")
-            info.append(i.status, style=STATUS_STYLE.get(i.status, ""))
+            info = Text(f"{i.type[:4]}{' · ' + ' '.join(fx) if fx else ''}  ", style=t.secondary)
+            info.append(i.status, style=status_style(t, i.status))
             if i.error:
-                info.append(f"  {i.error}", style="red")
+                info.append(f"  {i.error}", style=t.error)
             warn = self.route_warning(i)
             if warn:
-                info.append(f"  {warn}", style="dim" if warn.startswith("(") else "bold yellow")
-            return ("", Text(f"  • {label}"), "", "", meter(max(i.peak, i.rms)), "", info)
+                info.append(
+                    f"  {warn}", style=t.faint if warn.startswith("(") else f"bold {t.warning}"
+                )
+            return (
+                "",
+                Text(f"  └ {label}", style=t.muted),
+                "",
+                "",
+                meter(t, max(i.peak, i.rms), 12),
+                "",
+                info,
+            )
         a = r.app
         assert a is not None
         marker = "♪" if a.is_active else "·"
-        info = Text(a.window_title[:40] if a.window_title and a.window_title.lower() != a.name.lower() else "",
-                    style="dim")
+        info = Text(
+            a.window_title[:40]
+            if a.window_title and a.window_title.lower() != a.name.lower()
+            else "",
+            style=t.faint,
+        )
         if a.endpoint and g.cable and a.endpoint != g.cable:
-            info.append(f"  ! still on {routing.short_cable(a.endpoint)}: restart the app to apply",
-                        style="bold yellow")
-        return ("", Text(f"    {marker} {a.name}", style="" if a.is_active else "dim"), "", "", "", "", info)
+            info.append(
+                f"  ! still on {routing.short_cable(a.endpoint)}: restart the app to apply",
+                style=f"bold {t.warning}",
+            )
+        return (
+            "",
+            Text(f"    {marker} {a.name}", style=t.foreground if a.is_active else t.faint),
+            "",
+            "",
+            "",
+            "",
+            info,
+        )
 
     def route_warning(self, i: Input) -> str:
         if self.tracker is None:
@@ -414,55 +534,88 @@ class MixerPane(Vertical):
         self.mismatch_since.pop(i.id, None)
         return ""
 
-    def output_cells(self, o: Output, st: MixerState) -> tuple:
-        names = [g.name for g in (st.group(gid) for gid in o.group_ids) if g]
-        status = Text(o.status, style=STATUS_STYLE.get(o.status, ""))
+    def output_cells(self, o: Output, st: MixerState) -> tuple[object, ...]:
+        t = self.tones
+        status = Text(o.status or "idle", style=status_style(t, o.status))
         if o.muted:
-            status = Text("MUTED", style="bold red")
-        frm = Text(", ".join(names), style="dim")
+            status = Text(" MUTED ", style=t.on(t.error))
         if o.error:
-            frm = Text(o.error, style="red")
-        return (o.name, fader(o.master, 12, o.muted), f"{o.master:>3.0f}%", meter(max(o.peak, o.rms)), status, frm)
+            status.append(f"  {o.error}", style=t.error)
+        name = Text(o.name, style=t.faint if o.muted else f"bold {t.foreground}")
+        pct = Text(f"{o.master:>3.0f}%", style=t.faint if o.muted else t.foreground)
+        return (name, fader(t, o.master, 10, o.muted), pct, meter(t, max(o.peak, o.rms), 8), status)
 
     def update_detail(self) -> None:
+        tn = self.tones
         t = Text()
         target = self.selected()
         st = self.view
+        detail = self.query_one("#mx-detail", Static)
+        edge = tn.primary
         if target is None or st is None:
-            t.append("Tab switches panes · ? lists all keys", style="dim")
+            t.append("Nothing selected", style=f"bold {tn.foreground}")
+            t.append(
+                "\nTab switches between groups and outputs · ? lists every key", style=tn.muted
+            )
         elif isinstance(target, Output):
-            t.append(f"Output {target.name}", style="bold")
-            t.append(f"   master {target.master:.0f}%{'  MUTED' if target.muted else ''}   {target.status}")
+            t.append("OUTPUT  ", style=f"bold {tn.muted}")
+            t.append(target.name, style=f"bold {tn.foreground}")
+            t.append(f"\nmaster {target.master:.0f}%", style=tn.foreground)
+            t.append("   muted" if target.muted else "", style=tn.error)
+            t.append(f"   {target.status or 'idle'}", style=status_style(tn, target.status))
+            names = [g.name for g in (st.group(gid) for gid in target.group_ids) if g]
+            t.append(
+                f"\nfed by {', '.join(names) or 'no group yet (select a group, press c)'}",
+                style=tn.muted,
+            )
             if target.error:
-                t.append(f"\n{target.error}", style="red")
+                t.append(f"\n{target.error}", style=tn.error)
+                edge = tn.error
         elif target.kind == "group":
             g = target.group
-            t.append(f"Group {g.name}", style="bold")
-            t.append(f"  (id {g.id})   volume {g.volume:.0f}%{'  MUTED' if g.muted else ''}")
-            t.append(f"   cable: {g.cable or 'none (loopback capture)'}")
+            edge = g.color if g.color.startswith("#") else tn.primary
+            t.append("GROUP  ", style=f"bold {tn.muted}")
+            t.append(g.name, style=f"bold {tn.foreground}")
+            t.append(f"   id {g.id}", style=tn.faint)
+            t.append(f"\nvolume {g.volume:.0f}%", style=tn.foreground)
+            t.append("   muted" if g.muted else "", style=tn.error)
+            t.append(f"   cable {g.cable or 'none (loopback capture)'}", style=tn.muted)
             if g.knob_index is not None:
-                t.append(f"   knob {g.knob_index}")
-            if g.output_ids:
-                t.append("\nsends: " + "   ".join(f"{o} {g.send_gain(o):.0f}%" for o in g.output_ids), style="dim")
+                t.append(f"   knob {g.knob_index}", style=tn.muted)
+            sends = "   ".join(f"{o} {g.send_gain(o):.0f}%" for o in g.output_ids)
+            t.append(f"\nsends {sends or 'none: highlight an output and press c'}", style=tn.muted)
         elif target.kind == "input":
             i = target.input
-            t.append(f"Input {i.name}", style="bold")
-            t.append(f"  (id {i.id}, {i.type}: {i.source})   ")
-            t.append(i.status, style=STATUS_STYLE.get(i.status, ""))
-            t.append(f"\ndenoise {'on' if i.denoise else 'off'} (N)   EQ {i.eq_preset or 'off'} (E)   "
-                     f"3D {'on' if i.spatial else 'off'} (H)", style="dim")
+            assert i is not None
+            t.append("INPUT  ", style=f"bold {tn.muted}")
+            t.append(i.name, style=f"bold {tn.foreground}")
+            t.append(f"   id {i.id} · {i.type}: {i.source}   ", style=tn.faint)
+            t.append(i.status, style=status_style(tn, i.status))
+            t.append(
+                f"\ndenoise {'on' if i.denoise else 'off'} (N)   EQ {i.eq_preset or 'off'} (E)   "
+                f"3D {'on' if i.spatial else 'off'} (H)",
+                style=tn.muted,
+            )
             if i.spatial:
-                t.append(f"  az {i.azimuth:+.0f}° el {i.elevation:+.0f}° (Y)", style="dim")
+                t.append(f"   az {i.azimuth:+.0f}° el {i.elevation:+.0f}° (Y)", style=tn.muted)
             if i.error:
-                t.append(f"\n{i.error}", style="bold red")
+                t.append(f"\n{i.error}", style=f"bold {tn.error}")
+                edge = tn.error
         else:
             a = target.app
-            t.append(f"App {a.name}", style="bold")
-            t.append(f"  pid {a.pid}   playing on {a.endpoint or '?'}"
-                     f"   routed to {self.configured.get(a.pid, '(default)')}")
+            assert a is not None
+            t.append("APP  ", style=f"bold {tn.muted}")
+            t.append(a.name, style=f"bold {tn.foreground}")
+            t.append(f"   pid {a.pid}", style=tn.faint)
+            routed = self.configured.get(a.pid, "(default)")
+            t.append(
+                f"\nplaying on {a.endpoint or '?'}   routed to {routed}",
+                style=tn.muted,
+            )
             if a.window_title:
-                t.append(f"\n{a.window_title}", style="dim")
-        self.query_one("#mx-detail", Static).update(t)
+                t.append(f"\n{a.window_title}", style=tn.faint)
+        detail.styles.border_left = ("tall", edge)
+        detail.update(t)
 
     @on(DataTable.RowHighlighted)
     def _highlight(self) -> None:
@@ -487,7 +640,9 @@ class MixerPane(Vertical):
         key = self._selected_key(self.query_one("#mx-outputs", DataTable))
         return st.output(key[2:]) if (st and key) else None
 
-    def selected_row(self, kinds=("group",), msg="Select a group row first") -> Row | None:
+    def selected_row(
+        self, kinds: tuple[str, ...] = ("group",), msg: str = "Select a group row first"
+    ) -> Row | None:
         if self.focused_pane() != "groups":
             self.app.notify(msg, severity="warning")
             return None
@@ -498,7 +653,9 @@ class MixerPane(Vertical):
         return r
 
     def action_cursor(self, delta: int) -> None:
-        table = self.query_one("#mx-outputs" if self.focused_pane() == "outputs" else "#mx-groups", DataTable)
+        table = self.query_one(
+            "#mx-outputs" if self.focused_pane() == "outputs" else "#mx-groups", DataTable
+        )
         if table.row_count:
             table.move_cursor(row=max(0, min(table.row_count - 1, table.cursor_row + delta)))
 
@@ -506,13 +663,15 @@ class MixerPane(Vertical):
     def _set_group_volume(self, g: Group, vol: float) -> None:
         vol = clamp_vol(round(vol))
         self.overlay.put("group", g.id, "volume", vol)
-        self.writes.submit(("gvol", g.id), lambda: self.app.client.update_group(g.id, volume=vol))
+        self.writes.submit(("gvol", g.id), lambda: self.anni.client.update_group(g.id, volume=vol))
         self.render_tables()
 
     def _set_master(self, o: Output, vol: float) -> None:
         vol = clamp_vol(round(vol))
         self.overlay.put("output", o.name, "master", vol)
-        self.writes.submit(("master", o.name), lambda: self.app.client.set_master(o.name, volume=vol))
+        self.writes.submit(
+            ("master", o.name), lambda: self.anni.client.set_master(o.name, volume=vol)
+        )
         self.render_tables()
 
     def action_nudge(self, delta: int) -> None:
@@ -546,12 +705,16 @@ class MixerPane(Vertical):
         if isinstance(t, Output):
             new = not t.muted
             self.overlay.put("output", t.name, "muted", new)
-            self.writes.submit(("omute", t.name), lambda: self.app.client.set_master(t.name, muted=new))
+            self.writes.submit(
+                ("omute", t.name), lambda: self.anni.client.set_master(t.name, muted=new)
+            )
         elif isinstance(t, Row) and t.kind == "group":
             g = t.group
             new = not g.muted
             self.overlay.put("group", g.id, "muted", new)
-            self.writes.submit(("gmute", g.id), lambda: self.app.client.update_group(g.id, muted=new))
+            self.writes.submit(
+                ("gmute", g.id), lambda: self.anni.client.update_group(g.id, muted=new)
+            )
         self.render_tables()
 
     @work(exclusive=True, group="mx-dialog")
@@ -561,13 +724,21 @@ class MixerPane(Vertical):
             return
         g = r.group
         if not g.output_ids:
-            self.app.notify("Group is not connected to any output (c connects).", severity="warning")
+            self.app.notify(
+                "Group is not connected to any output (c connects).", severity="warning"
+            )
             return
-        out = await self.app.push_screen_wait(PickScreen(
-            "Send level to which output?", [(f"{o}  (send {g.send_gain(o):.0f}%)", o) for o in g.output_ids]))
+        out = await self.app.push_screen_wait(
+            PickScreen(
+                "Send level to which output?",
+                [(f"{o}  (send {g.send_gain(o):.0f}%)", o) for o in g.output_ids],
+            )
+        )
         if out is None:
             return
-        val = await self.app.push_screen_wait(PromptScreen(f"Send level 0–200 % → {out}", f"{g.send_gain(out):.0f}"))
+        val = await self.app.push_screen_wait(
+            PromptScreen(f"Send level 0–200 % → {out}", f"{g.send_gain(out):.0f}")
+        )
         if not val:
             return
         try:
@@ -575,7 +746,7 @@ class MixerPane(Vertical):
         except ValueError:
             self.app.notify(f"Not a number: {val}", severity="error")
             return
-        await self.call_api(self.app.client.update_group(g.id, outputGains={out: gain}))
+        await self.call_api(self.anni.client.update_group(g.id, outputGains={out: gain}))
 
     # -- actions: structure ------------------------------------------------------------
     def action_expand(self) -> None:
@@ -593,11 +764,11 @@ class MixerPane(Vertical):
     def _enter(self) -> None:
         self.action_expand()
 
-    async def call_api(self, coro, ok: str | None = None) -> bool:
+    async def call_api(self, coro: Awaitable[object], ok: str | None = None) -> bool:
         try:
             await coro
         except MixerError as e:
-            self.app.report_error(e)
+            self.anni.report_error(e)
             return False
         if ok:
             self.app.notify(ok)
@@ -607,7 +778,7 @@ class MixerPane(Vertical):
     async def action_add_group(self) -> None:
         name = await self.app.push_screen_wait(PromptScreen("New group (virtual cable) name"))
         if name:
-            await self.call_api(self.app.client.add_group(name, color="#3b82f6"), f"Created group {name}")
+            await self.call_api(self.anni.client.add_group(name), f"Created group {name}")
 
     @work(exclusive=True, group="mx-dialog")
     async def action_rename(self) -> None:
@@ -615,7 +786,7 @@ class MixerPane(Vertical):
         if r:
             name = await self.app.push_screen_wait(PromptScreen("Rename group", r.group.name))
             if name:
-                await self.call_api(self.app.client.update_group(r.group.id, name=name))
+                await self.call_api(self.anni.client.update_group(r.group.id, name=name))
 
     @work(exclusive=True, group="mx-dialog")
     async def action_add_output(self) -> None:
@@ -624,15 +795,21 @@ class MixerPane(Vertical):
         st = self.view
         taken = {o.name for o in st.outputs} if st else set()
         renders = [e for e in self.endpoints if e.is_render and e.name not in taken]
-        name = await self.app.push_screen_wait(PickScreen(
-            "Add output", [(e.name + ("  (default)" if e.is_default else ""), e.name) for e in renders]))
+        name = await self.app.push_screen_wait(
+            PickScreen(
+                "Add output",
+                [(e.name + ("  (default)" if e.is_default else ""), e.name) for e in renders],
+            )
+        )
         if name:
-            await self.call_api(self.app.client.add_output(name), f"Added output {name}")
+            await self.call_api(self.anni.client.add_output(name), f"Added output {name}")
 
     @work(exclusive=True, group="mx-dialog")
     async def action_connect(self) -> None:
         st = self.view
-        r = self.selected_row(msg="Select a group row, then press c (connects it to the highlighted output)")
+        r = self.selected_row(
+            msg="Select a group row, then press c (connects it to the highlighted output)"
+        )
         o = self.selected_output()
         if not r or not st:
             return
@@ -643,15 +820,22 @@ class MixerPane(Vertical):
         outs = list(g.output_ids)
         connected = o.name in outs
         if not connected:
-            sources = {st.input(i).source for i in g.input_ids if st.input(i)}
-            if o.name in sources and not await self.app.push_screen_wait(ConfirmScreen(
-                    f"Feedback loop: {g.name} captures '{o.name}'. Connect anyway?", "Connect")):
+            sources = {inp.source for i in g.input_ids if (inp := st.input(i))}
+            if o.name in sources and not await self.app.push_screen_wait(
+                ConfirmScreen(
+                    f"Feedback loop: {g.name} captures '{o.name}'. Connect anyway?", "Connect"
+                )
+            ):
                 return
             outs.append(o.name)
         else:
             outs.remove(o.name)
-        await self.call_api(self.app.client.update_group(g.id, outputIds=outs),
-                            f"{'Disconnected' if connected else 'Connected'} {g.name} {'from' if connected else '→'} {o.name}")
+        await self.call_api(
+            self.anni.client.update_group(g.id, outputIds=outs),
+            f"Disconnected {g.name} from {o.name}"
+            if connected
+            else f"Connected {g.name} → {o.name}",
+        )
 
     @work(exclusive=True, group="mx-dialog")
     async def action_add_source(self) -> None:
@@ -661,12 +845,17 @@ class MixerPane(Vertical):
         if not self.endpoints:
             self.refresh_endpoints()
         g = r.group
-        src = await self.app.push_screen_wait(PickScreen(
-            f"Add device source to {g.name}", [(f"{n}  [{k}]", n) for n, k in routing.device_sources(self.endpoints)]))
+        src = await self.app.push_screen_wait(
+            PickScreen(
+                f"Add device source to {g.name}",
+                [(f"{n}  [{k}]", n) for n, k in routing.device_sources(self.endpoints)],
+            )
+        )
         if src is None:
             return
-        if src in g.output_ids and not await self.app.push_screen_wait(ConfirmScreen(
-                f"Feedback loop: {g.name} already outputs to '{src}'. Add anyway?", "Add")):
+        if src in g.output_ids and not await self.app.push_screen_wait(
+            ConfirmScreen(f"Feedback loop: {g.name} already outputs to '{src}'. Add anyway?", "Add")
+        ):
             return
         name = await self.app.push_screen_wait(PromptScreen("Source name", src))
         if name is None:
@@ -675,17 +864,19 @@ class MixerPane(Vertical):
 
     async def add_input_to_group(self, g: Group, name: str, type_: str, source: str) -> int | None:
         try:
-            inp = await self.app.client.add_input(name, source, type_)
+            inp = await self.anni.client.add_input(name, source, type_)
             iid = int(inp["id"])
             current = self.state.group(g.id) if self.state else g
             ids = list((current or g).input_ids)
             if iid not in ids:
-                await self.app.client.update_group(g.id, inputIds=ids + [iid])
+                await self.anni.client.update_group(g.id, inputIds=[*ids, iid])
         except MixerError as e:
-            self.app.report_error(e, f"Adding {name}")
+            self.anni.report_error(e, f"Adding {name}")
             return None
         if inp.get("status") == "error" or inp.get("error"):
-            self.app.notify(f"{name}: {inp.get('error') or 'failed to start'}", severity="error", timeout=8)
+            self.app.notify(
+                f"{name}: {inp.get('error') or 'failed to start'}", severity="error", timeout=8
+            )
         else:
             self.app.notify(f"Added {name} to {g.name}")
         return iid
@@ -696,14 +887,18 @@ class MixerPane(Vertical):
         if not r:
             return
         apps = [a for a in self.apps if not a.is_input]
-        manual = object()
-        opts: list[tuple[str, object]] = [(self.app_label(a), a) for a in apps]
+        manual = "\0manual"
+        opts: list[tuple[str, Application | str]] = [(self.app_label(a), a) for a in apps]
         opts.append(("<app not listed: enter PID>", manual))
-        choice = await self.app.push_screen_wait(PickScreen(f"Add application to {r.group.name}", opts))
+        choice = await self.app.push_screen_wait(
+            PickScreen(f"Add application to {r.group.name}", opts)
+        )
         if choice is None:
             return
-        if choice is manual:
-            val = await self.app.push_screen_wait(PromptScreen("Process ID", hint="Task Manager → Details"))
+        if isinstance(choice, str):
+            val = await self.app.push_screen_wait(
+                PromptScreen("Process ID", hint="Task Manager → Details")
+            )
             if not val:
                 return
             try:
@@ -737,22 +932,31 @@ class MixerPane(Vertical):
             return None
 
         if g.cable and not self.routing_enabled:
-            self.app.notify("Per-app routing changes Windows settings, so it is only available on the live mixer.",
-                            severity="warning")
+            self.app.notify(
+                "Per-app routing changes Windows settings, "
+                "so it is only available on the live mixer.",
+                severity="warning",
+            )
             return False
         if g.cable:
             try:
                 await asyncio.to_thread(routing.route_app, a.pid, g.cable)
             except routing.RoutingError as e:
-                self.app.notify(f"Could not route {a.name} → {g.cable}: {e}", severity="error", timeout=8)
+                self.app.notify(
+                    f"Could not route {a.name} → {g.cable}: {e}", severity="error", timeout=8
+                )
                 return False
             self.configured[a.pid] = g.cable
-            iid = existing("device", g.cable) or await self.add_input_to_group(g, a.name, "device", g.cable)
+            iid = existing("device", g.cable) or await self.add_input_to_group(
+                g, a.name, "device", g.cable
+            )
             if iid is None:
                 return False
             tracker.set(iid, routing.TrackedRoute(a.pid, g.cable, g.id))
             if not quiet:
-                self.app.notify(f"Routed {a.name} → {g.cable} (restart the app if it doesn't switch)")
+                self.app.notify(
+                    f"Routed {a.name} → {g.cable} (restart the app if it doesn't switch)"
+                )
         else:
             if existing("application", str(a.pid)):
                 self.app.notify(f"{a.name} is already captured by {g.name}")
@@ -762,8 +966,10 @@ class MixerPane(Vertical):
                 return False
             tracker.set(iid, routing.TrackedRoute(a.pid, "", g.id))
             if not quiet:
-                self.app.notify(f"Capturing {a.name} by loopback (it is also still heard on its own device)",
-                                severity="warning")
+                self.app.notify(
+                    f"Capturing {a.name} by loopback (it is also still heard on its own device)",
+                    severity="warning",
+                )
         if self.state and self.routing_enabled:
             tracker.save(self.state)
         return True
@@ -775,19 +981,27 @@ class MixerPane(Vertical):
             return
         renders = [e.name for e in self.endpoints if e.is_render]
         none = "\0none"
-        cable = await self.app.push_screen_wait(PickScreen(
-            f"Cable for {r.group.name}", [("(none: loopback capture)", none)] + [(n, n) for n in renders]))
+        cable = await self.app.push_screen_wait(
+            PickScreen(
+                f"Cable for {r.group.name}",
+                [("(none: loopback capture)", none)] + [(n, n) for n in renders],
+            )
+        )
         if cable is None:
             return
         cable = "" if cable == none else cable
-        if not await self.call_api(self.app.client.update_group(r.group.id, cable=cable)):
+        if not await self.call_api(self.anni.client.update_group(r.group.id, cable=cable)):
             return
         if not self.routing_enabled:
-            self.app.notify(f"Cable set to {cable or 'none'} (apps not re-routed: not the live mixer)")
+            self.app.notify(
+                f"Cable set to {cable or 'none'} (apps not re-routed: not the live mixer)"
+            )
             return
         moved, failed = await self.reroute_group_apps(r.group, cable)
         if failed:
-            self.app.notify(f"Cable set; re-routed {moved} app(s), {failed} failed", severity="warning")
+            self.app.notify(
+                f"Cable set; re-routed {moved} app(s), {failed} failed", severity="warning"
+            )
         else:
             self.app.notify(f"Cable set to {cable or 'none'}; {moved} app(s) re-routed")
 
@@ -814,13 +1028,13 @@ class MixerPane(Vertical):
             try:
                 if cable:
                     await asyncio.to_thread(routing.route_app, pid, cable)
-                    await self.app.client.update_input(iid, name=name, type="device", source=cable)
+                    await self.anni.client.update_input(iid, name=name, type="device", source=cable)
                 else:
-                    try:
+                    with contextlib.suppress(routing.RoutingError):
                         await asyncio.to_thread(routing.clear_app_route, pid)
-                    except routing.RoutingError:
-                        pass
-                    await self.app.client.update_input(iid, name=name, type="application", source=str(pid))
+                    await self.anni.client.update_input(
+                        iid, name=name, type="application", source=str(pid)
+                    )
                 tracker.set(iid, routing.TrackedRoute(pid, cable, g.id))
                 moved += 1
             except (routing.RoutingError, MixerError):
@@ -845,50 +1059,64 @@ class MixerPane(Vertical):
             r = tracked.get(iid)
             if r and self.routing_enabled:
                 tracker.forget_pid(r.pid)
-                try:
+                with contextlib.suppress(routing.RoutingError):
                     await asyncio.to_thread(routing.clear_app_route, r.pid)
-                except routing.RoutingError:
-                    pass
 
         if isinstance(t, Output):
-            if await self.app.push_screen_wait(ConfirmScreen(f"Remove output '{t.name}' from the mixer?", "Remove")):
-                await self.call_api(self.app.client.delete_output(t.name), f"Removed {t.name}")
+            if await self.app.push_screen_wait(
+                ConfirmScreen(f"Remove output '{t.name}' from the mixer?", "Remove")
+            ):
+                await self.call_api(self.anni.client.delete_output(t.name), f"Removed {t.name}")
             return
         if not isinstance(t, Row):
             return
         g = t.group
         if t.kind == "group":
-            if not await self.app.push_screen_wait(ConfirmScreen(
-                    f"Delete group '{g.name}' and its {len(g.input_ids)} input(s)?", "Delete")):
+            if not await self.app.push_screen_wait(
+                ConfirmScreen(
+                    f"Delete group '{g.name}' and its {len(g.input_ids)} input(s)?", "Delete"
+                )
+            ):
                 return
             for iid in g.input_ids:
                 await unroute(iid)
                 if not used_elsewhere(iid, g.id):
-                    await self.call_api(self.app.client.delete_input(iid))
-            await self.call_api(self.app.client.delete_group(g.id), f"Deleted {g.name}")
+                    await self.call_api(self.anni.client.delete_input(iid))
+            await self.call_api(self.anni.client.delete_group(g.id), f"Deleted {g.name}")
             self.expanded.discard(g.id)
-        elif t.kind == "app":
+        elif t.kind == "app" and t.app is not None:
             a = t.app
             if not self.routing_enabled:
-                self.app.notify("Unrouting apps is only available on the live mixer.", severity="warning")
+                self.app.notify(
+                    "Unrouting apps is only available on the live mixer.", severity="warning"
+                )
                 return
-            if await self.app.push_screen_wait(ConfirmScreen(
-                    f"Unroute {a.name} from {g.name} (back to the Windows default device)?", "Unroute", danger=False)):
+            if await self.app.push_screen_wait(
+                ConfirmScreen(
+                    f"Unroute {a.name} from {g.name} (back to the Windows default device)?",
+                    "Unroute",
+                    danger=False,
+                )
+            ):
                 tracker.forget_pid(a.pid)
                 try:
                     await asyncio.to_thread(routing.clear_app_route, a.pid)
                     self.configured.pop(a.pid, None)
                     self.app.notify(f"{a.name} unrouted (restart it if audio doesn't move)")
                 except routing.RoutingError as e:
-                    self.app.report_error(e, f"Unrouting {a.name}")
-        else:
+                    self.anni.report_error(e, f"Unrouting {a.name}")
+        elif t.input is not None:
             i = t.input
-            if not await self.app.push_screen_wait(ConfirmScreen(f"Remove input '{i.name}' from {g.name}?", "Remove")):
+            if not await self.app.push_screen_wait(
+                ConfirmScreen(f"Remove input '{i.name}' from {g.name}?", "Remove")
+            ):
                 return
             await unroute(i.id)
-            await self.call_api(self.app.client.update_group(g.id, inputIds=[x for x in g.input_ids if x != i.id]))
+            await self.call_api(
+                self.anni.client.update_group(g.id, inputIds=[x for x in g.input_ids if x != i.id])
+            )
             if not used_elsewhere(i.id, g.id):
-                await self.call_api(self.app.client.delete_input(i.id))
+                await self.call_api(self.anni.client.delete_input(i.id))
         if self.state and self.routing_enabled:
             tracker.save(self.state)
 
@@ -897,11 +1125,13 @@ class MixerPane(Vertical):
         r = self.selected_row(("input",), "Expand a group (Enter) and select an input row first")
         return r.input if r else None
 
-    def _patch_input(self, i: Input, **fields) -> None:
+    def _patch_input(self, i: Input, **fields: Any) -> None:
         for k, v in fields.items():
             attr = {"eqPreset": "eq_preset"}.get(k, k)
             self.overlay.put("input", i.id, attr, v)
-        self.writes.submit(("input", i.id, tuple(fields)), lambda: self.app.client.update_input(i.id, **fields))
+        self.writes.submit(
+            ("input", i.id, tuple(fields)), lambda: self.anni.client.update_input(i.id, **fields)
+        )
         self.render_tables()
 
     def action_toggle_denoise(self) -> None:
@@ -924,9 +1154,13 @@ class MixerPane(Vertical):
         if not i.spatial:
             self.app.notify("Enable 3D with H first.", severity="warning")
             return
-        val = await self.app.push_screen_wait(PromptScreen(
-            "Direction: azimuth [elevation]", f"{i.azimuth:.0f} {i.elevation:.0f}",
-            hint="azimuth −180..180 (0 front, +90 left, −90 right) · elevation −90..90"))
+        val = await self.app.push_screen_wait(
+            PromptScreen(
+                "Direction: azimuth [elevation]",
+                f"{i.azimuth:.0f} {i.elevation:.0f}",
+                hint="azimuth −180..180 (0 front, +90 left, −90 right) · elevation −90..90",
+            )
+        )
         if not val:
             return
         try:
@@ -939,60 +1173,77 @@ class MixerPane(Vertical):
         self.overlay.put("input", i.id, "azimuth", az)
         if el is not None:
             self.overlay.put("input", i.id, "elevation", el)
-        await self.call_api(self.app.client.set_direction(i.id, az, el))
+        await self.call_api(self.anni.client.set_direction(i.id, az, el))
 
     # -- actions: scenes, presets, apps ------------------------------------------------
     @work(exclusive=True, group="mx-dialog")
     async def action_scenes(self) -> None:
         try:
-            scenes = await self.app.client.scenes()
+            scenes = await self.anni.client.scenes()
         except MixerError as e:
-            self.app.report_error(e)
+            self.anni.report_error(e)
             return
         save = "\0save"
-        pick = await self.app.push_screen_wait(PickScreen(
-            "Scenes", [(f"Apply: {s}", s) for s in scenes] + [("<save current levels as a new scene>", save)]))
+        pick = await self.app.push_screen_wait(
+            PickScreen(
+                "Scenes",
+                [(f"Apply: {s}", s) for s in scenes]
+                + [("<save current levels as a new scene>", save)],
+            )
+        )
         if pick is None:
             return
         if pick == save:
             name = await self.app.push_screen_wait(PromptScreen("New scene name"))
             if name:
-                await self.call_api(self.app.client.save_scene(name), f"Saved scene {name}")
+                await self.call_api(self.anni.client.save_scene(name), f"Saved scene {name}")
         else:
-            await self.call_api(self.app.client.apply_scene(pick), f"Applied scene {pick}")
+            await self.call_api(self.anni.client.apply_scene(pick), f"Applied scene {pick}")
 
     @work(exclusive=True, group="mx-dialog")
     async def action_save_preset(self) -> None:
-        path = await self.app.push_screen_wait(PromptScreen(
-            "Save preset", hint="path to a .json file; empty saves to the autosave file"))
+        path = await self.app.push_screen_wait(
+            PromptScreen(
+                "Save preset", hint="path to a .json file; empty saves to the autosave file"
+            )
+        )
         if path is not None:
             try:
-                res = await self.app.client.save_preset(path)
+                res = await self.anni.client.save_preset(path)
                 self.app.notify(f"Saved to {(res or {}).get('path', path or 'autosave')}")
             except MixerError as e:
-                self.app.report_error(e)
+                self.anni.report_error(e)
 
     @work(exclusive=True, group="mx-dialog")
     async def action_new_apps(self) -> None:
         if not self.pending_new:
-            self.app.notify("No new apps waiting." if routing.router_available()
-                            else "App auto-assignment needs winappaudiorouter.")
+            self.app.notify(
+                "No new apps waiting."
+                if routing.router_available()
+                else "App auto-assignment needs winappaudiorouter."
+            )
             return
-        a = await self.app.push_screen_wait(PickScreen("New applications", [(self.app_label(x), x) for x in self.pending_new]))
+        a = await self.app.push_screen_wait(
+            PickScreen("New applications", [(self.app_label(x), x) for x in self.pending_new])
+        )
         if a is None:
             return
         st = self.state
         cabled = [g for g in (st.groups if st else ()) if g.cable]
         ignore, later = "\0ignore", "\0later"
-        choice = await self.app.push_screen_wait(PickScreen(
-            f"Assign {a.name} to", [(f"{g.name} (cable {routing.short_cable(g.cable)})", g) for g in cabled]
-            + [("<ignore this app from now on>", ignore), ("<not now>", later)]))
+        choice = await self.app.push_screen_wait(
+            PickScreen[Group | str](
+                f"Assign {a.name} to",
+                [(f"{g.name} (cable {routing.short_cable(g.cable)})", g) for g in cabled]
+                + [("<ignore this app from now on>", ignore), ("<not now>", later)],
+            )
+        )
         if choice is None:
             return
         self.pending_new = [p for p in self.pending_new if p.pid != a.pid]
         if choice == later:
             return
-        if choice == ignore:
+        if isinstance(choice, str):
             self.rules.add_ignore(a.name)
             self.app.notify(f"{a.name} will be ignored from now on")
         else:
@@ -1009,18 +1260,9 @@ class MixerPane(Vertical):
         self.app.push_screen(MixerHelp())
 
 
-from textual.screen import ModalScreen  # noqa: E402
-
-
-class MixerHelp(ModalScreen):
-    BINDINGS = [Binding("escape,question_mark,q", "dismiss", "Close")]
-    DEFAULT_CSS = """
-    MixerHelp { align: center middle; }
-    MixerHelp > Static { width: 84; height: auto; border: thick $primary; background: $surface; padding: 1 2; }
-    """
-    TEXT = """[b]Mixer keys[/b]
-
-[b]Tab[/b] groups ⇄ outputs      [b]↑↓[/b] move      [b]Enter[/b]/[b]e[/b] expand a group
+class MixerHelp(ModalScreen[None]):
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape,question_mark,q", "dismiss", "Close")]
+    TEXT = """[b]Tab[/b] groups ⇄ outputs    [b]↑↓[/b] move    [b]Enter[/b]/[b]e[/b] expand a group
 [b]+ / -[/b] volume ±5 %        [b]v[/b] exact volume (0–200)      [b]m[/b] mute
 [b]c[/b] connect/disconnect the selected group to the highlighted output
 [b]x[/b] send level of a group into one output (e.g. 100 % phones, 15 % speakers)
@@ -1028,10 +1270,12 @@ class MixerHelp(ModalScreen):
 [b]i[/b] add a device source   [b]a[/b] add an application   [b]o[/b] add an output
 [b]d[/b] delete: group / input / output, or unroute an app row
 [b]N[/b] denoise   [b]E[/b] voice EQ   [b]H[/b] 3D (HRTF)   [b]Y[/b] aim 3D   (on input rows)
-[b]n[/b] assign newly detected apps (rules in config/app-rules.json)
+[b]n[/b] assign newly detected apps (rules in %APPDATA%\\AnniAudio\\app-rules.json)
 [b]S[/b] scenes   [b]s[/b] save preset   [b]R[/b] refresh devices/apps
 
 [dim]Per-app routing only takes effect when the app restarts its audio stream.[/dim]"""
 
     def compose(self) -> ComposeResult:
-        yield Static(self.TEXT)
+        with Vertical(classes="dialog"):
+            yield Static("Mixer keys", classes="dialog-title")
+            yield Static(self.TEXT)

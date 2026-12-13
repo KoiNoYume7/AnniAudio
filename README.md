@@ -197,19 +197,20 @@ The mixer embeds a local HTTP+SSE control API (bound to `127.0.0.1`, default por
 
 #### TUI
 
-`anniaudio.bat` opens the Textual TUI: a Mixer tab to drive the mixer from the
-keyboard, plus developer tabs (Logs, Tests, Process, Events, API console). It is a
+`anniaudio.bat` opens the Textual TUI: a Mixer view to drive the mixer from the
+keyboard, plus developer views (Logs, Checks, Engine, Events, API console), in
+the shared Anni look and themes (`F2` switches theme). It is a
 thin client of the control API, so it never touches audio and can be closed and
 reopened at any time without affecting playback.
 
 ```powershell
 .\start-mixer.bat          # 1. start the mixer (control API on port 8850)
-.\anniaudio.bat            # 2. open the TUI (installs its Python package on first run)
-.\anniaudio.bat dev        #    ...or open it on the Logs tab
-.\anniaudio.bat check      #    run every check headless: lint, build, DSP, API, TUI
+.\anniaudio.bat            # 2. open the TUI (sets up .venv with ..\Anni on first run)
+.\anniaudio.bat dev        #    ...or open it on the Logs view
+.\anniaudio.bat check      #    run every check headless: lint, build, unit, DSP, API, TUI
 ```
 
-See `docs/TUI.md` for the tabs and the full keybinding reference.
+See `docs/TUI.md` for the views and the full keybinding reference.
 
 #### Dev environment setup
 

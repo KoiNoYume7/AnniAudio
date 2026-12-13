@@ -87,8 +87,9 @@ Audio flows one way: **inputs → groups → outputs**.
   pipeline end-to-end; `test_new_pipeline` tests `InputProcessor → GroupBus →
   OutputMixer` in isolation. The legacy `AudioMixer`/`Strip` path and
   `test_mixer_live_edit` have been removed.
-- `src/anniaudio/` — the Textual app (`anniaudio.bat`): Mixer tab plus dev
-  tabs (Logs, Tests, Process, Events, API console). `client.py` is the async API
+- `src/anniaudio/` — the Textual app (`anniaudio.bat`), an `anni.tui.AnniApp`:
+  Mixer view plus dev views (Logs, Checks, Engine, Events, API console) in
+  `views/`, shared widgets and palette helpers in `widgets/`. `client.py` is the async API
   client every Python tool should use; `routing.py` holds per-app routing (no UI);
   `sandbox.py` runs a throwaway mixer. See `docs/TUI.md`.
 - `engine/core/log.cpp` — structured logger: ring buffer served at `/api/logs` and
@@ -125,7 +126,7 @@ cmake --build build --target anniaudio-engine --config Release
 ```powershell
 .\dev_setup.bat              # one-time dev env bootstrap (pwsh, toolchain, python pkgs)
 .\start-mixer.bat            # mixer + control API on 8850 (loads %APPDATA%\AnniAudio\mixers\main.json)
-.\anniaudio.bat              # Textual TUI (mixer + dev tabs); `dev` opens on Logs, `check` runs all checks
+.\anniaudio.bat              # Textual TUI (mixer + dev views); `dev` opens on Logs, `check` runs all checks
 .\anniaudioctl.exe state    # standalone CLI: state, groups, outputs, set-volume, mute, etc.
 .\stop-mixer.bat             # stop it (before rebuilding)
 .\install-autostart.bat      # hidden-at-logon launcher via Task Scheduler task (user session, not a service; no admin). `uninstall` arg removes it
@@ -148,12 +149,15 @@ Windows settings, so it is never exercised against a sandbox.
 - Everything at once: `.\anniaudio.bat check` (lint, build, C++ unit tests, DSP
   checks, API tests, TUI tests; the API tests use a sandbox, never the live mixer). Or `python -m pytest`
   from the repo root (set `ANNI_ENGINE` to test a different `anniaudio-engine.exe`).
-- Python lint alone: `python -m pyflakes src tests tools`; licence headers:
+- Python lint alone: `python -m ruff check .`, `python -m ruff format --check .`,
+  `python -m mypy` (strict, `src/`); licence headers:
   `python tools/license_headers.py --check`; C++ formatting:
   `python tools/clang_format.py --check` (`--fix` to apply; style in `.clang-format`).
 - C++ builds with `/W4 /WX` (`anni_strict_warnings` in `engine/CMakeLists.txt`):
   a warning is a build failure.
-- Python setup: `pip install -e .[dev]` (the launcher does this on first run).
+- Python setup: a venv in `.venv` with `pip install -e ..\Anni -e .[dev]` (the
+  launcher does this on first run). `anni` (the shared `..\Anni` repo) provides
+  `AnniApp`, the palettes and the theme keys.
 - C++: a clean *compile* (link may fail on the exe lock — that's fine).
 - Plugin: `dotnet build ... -c Release` (0 warnings/errors).
 

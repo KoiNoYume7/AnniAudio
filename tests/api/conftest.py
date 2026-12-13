@@ -29,7 +29,6 @@ import httpx
 import pytest
 
 
-
 def reset(client: httpx.Client) -> None:
     s = client.get("/api/state").json()
     for g in s["groups"]:

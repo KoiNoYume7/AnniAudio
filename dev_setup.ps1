@@ -279,7 +279,7 @@ $script:PythonPackages = @(
     @{ Pip = 'winappaudiorouter'; Import = 'winappaudiorouter' },
     @{ Pip = 'pytest';            Import = 'pytest' },
     @{ Pip = 'pytest-asyncio';    Import = 'pytest_asyncio' },
-    @{ Pip = 'pyflakes';          Import = 'pyflakes' },
+    @{ Pip = 'mypy';              Import = 'mypy' },
     @{ Pip = 'ruff';              Import = 'ruff' }
 )
 

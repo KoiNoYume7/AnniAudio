@@ -20,9 +20,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from typing import ClassVar, Generic, TypeVar
+
 from textual import on
 from textual.app import ComposeResult
-from textual.binding import Binding
+from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, OptionList, Static
@@ -31,24 +34,23 @@ from textual.widgets import Button, Input, OptionList, Static
 class ConfirmScreen(ModalScreen[bool]):
     """Yes/no question. Dismisses with True only on an explicit yes."""
 
-    BINDINGS = [Binding("escape", "no", "Cancel"), Binding("y", "yes", "Yes", show=False),
-                Binding("n", "no", "No", show=False)]
-    DEFAULT_CSS = """
-    ConfirmScreen { align: center middle; }
-    ConfirmScreen > Vertical { width: 64; height: auto; border: thick $warning; background: $surface; padding: 1 2; }
-    ConfirmScreen #confirm-text { margin-bottom: 1; }
-    ConfirmScreen Horizontal { height: auto; align-horizontal: right; }
-    ConfirmScreen Button { margin-left: 1; }
-    """
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "no", "Cancel"),
+        Binding("y", "yes", "Yes", show=False),
+        Binding("n", "no", "No", show=False),
+    ]
 
     def __init__(self, text: str, yes: str = "Yes", danger: bool = True):
         super().__init__()
         self.text, self.yes, self.danger = text, yes, danger
 
     def compose(self) -> ComposeResult:
-        with Vertical():
-            yield Static(self.text, id="confirm-text")
-            with Horizontal():
+        with Vertical(classes="dialog -danger" if self.danger else "dialog"):
+            title, _, body = self.text.partition("\n")
+            yield Static(title, classes="dialog-title", markup=False)
+            if body.strip():
+                yield Static(body.strip(), id="confirm-text", markup=False)
+            with Horizontal(classes="dialog-buttons"):
                 yield Button("Cancel", id="no")
                 yield Button(self.yes, id="yes", variant="error" if self.danger else "primary")
 
@@ -67,23 +69,18 @@ class ConfirmScreen(ModalScreen[bool]):
 class PromptScreen(ModalScreen[str | None]):
     """Single-line text input. Dismisses with the text, or None on Esc."""
 
-    BINDINGS = [Binding("escape", "cancel", "Cancel")]
-    DEFAULT_CSS = """
-    PromptScreen { align: center middle; }
-    PromptScreen > Vertical { width: 60; height: auto; border: thick $primary; background: $surface; padding: 1 2; }
-    PromptScreen #prompt-hint { color: $text-muted; }
-    """
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "Cancel")]
 
     def __init__(self, title: str, value: str = "", placeholder: str = "", hint: str = ""):
         super().__init__()
         self.title_text, self.value, self.placeholder, self.hint = title, value, placeholder, hint
 
     def compose(self) -> ComposeResult:
-        with Vertical():
-            yield Static(f"[b]{self.title_text}[/b]")
+        with Vertical(classes="dialog"):
+            yield Static(self.title_text, classes="dialog-title", markup=False)
             yield Input(value=self.value, placeholder=self.placeholder, id="prompt-input")
             if self.hint:
-                yield Static(self.hint, id="prompt-hint")
+                yield Static(self.hint, id="prompt-hint", classes="dialog-hint")
 
     @on(Input.Submitted)
     def _submit(self, ev: Input.Submitted) -> None:
@@ -93,25 +90,23 @@ class PromptScreen(ModalScreen[str | None]):
         self.dismiss(None)
 
 
-class PickScreen(ModalScreen[object | None]):
+T = TypeVar("T")
+
+
+class PickScreen(ModalScreen[T | None], Generic[T]):
     """Pick one of several (label, value) options. None on Esc."""
 
-    BINDINGS = [Binding("escape", "cancel", "Cancel")]
-    DEFAULT_CSS = """
-    PickScreen { align: center middle; }
-    PickScreen > Vertical { width: 72; height: auto; max-height: 80%; border: thick $primary; background: $surface; padding: 1 2; }
-    PickScreen OptionList { height: auto; max-height: 24; }
-    PickScreen #pick-filter { margin-bottom: 1; }
-    """
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "Cancel")]
 
-    def __init__(self, title: str, options: list[tuple[str, object]], filterable: bool = True):
+    def __init__(self, title: str, options: Sequence[tuple[str, T]], filterable: bool = True):
         super().__init__()
-        self.title_text, self.options, self.filterable = title, options, filterable
-        self.visible: list[tuple[str, object]] = list(options)
+        self.title_text, self.filterable = title, filterable
+        self.options: list[tuple[str, T]] = list(options)
+        self.shown: list[tuple[str, T]] = list(options)
 
     def compose(self) -> ComposeResult:
-        with Vertical():
-            yield Static(f"[b]{self.title_text}[/b]")
+        with Vertical(classes="dialog"):
+            yield Static(self.title_text, classes="dialog-title", markup=False)
             if self.filterable and len(self.options) > 8:
                 yield Input(placeholder="type to filter", id="pick-filter")
             yield OptionList(*[label for label, _ in self.options], id="pick-list")
@@ -125,20 +120,20 @@ class PickScreen(ModalScreen[object | None]):
     @on(Input.Changed, "#pick-filter")
     def _filter(self, ev: Input.Changed) -> None:
         q = ev.value.lower()
-        self.visible = [o for o in self.options if q in o[0].lower()]
+        self.shown = [o for o in self.options if q in o[0].lower()]
         ol = self.query_one(OptionList)
         ol.clear_options()
-        ol.add_options([label for label, _ in self.visible])
+        ol.add_options([label for label, _ in self.shown])
 
     @on(Input.Submitted, "#pick-filter")
     def _filter_submit(self) -> None:
-        if self.visible:
-            self.dismiss(self.visible[0][1])
+        if self.shown:
+            self.dismiss(self.shown[0][1])
 
     @on(OptionList.OptionSelected, "#pick-list")
     def _picked(self, ev: OptionList.OptionSelected) -> None:
-        if self.visible:
-            self.dismiss(self.visible[ev.option_index][1])
+        if self.shown:
+            self.dismiss(self.shown[ev.option_index][1])
 
     def action_cancel(self) -> None:
         self.dismiss(None)

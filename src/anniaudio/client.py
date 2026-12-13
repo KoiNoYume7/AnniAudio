@@ -45,7 +45,7 @@ class MixerError(Exception):
     pass
 
 
-class MixerUnavailable(MixerError):
+class MixerUnavailable(MixerError):  # noqa: N818
     """Nothing answered on the control port, or the connection dropped."""
 
 
@@ -57,8 +57,13 @@ class ApiError(MixerError):
 
 
 class MixerClient:
-    def __init__(self, port: int = DEFAULT_PORT, host: str = "127.0.0.1",
-                 api_key: str | None = None, timeout: float = 5.0):
+    def __init__(
+        self,
+        port: int = DEFAULT_PORT,
+        host: str = "127.0.0.1",
+        api_key: str | None = None,
+        timeout: float = 5.0,
+    ):
         self.port = port
         self.host = host
         self.base_url = f"http://{host}:{port}"
@@ -66,13 +71,14 @@ class MixerClient:
         self._http = httpx.AsyncClient(base_url=self.base_url, timeout=timeout, headers=headers)
         # Streams get their own client: no read timeout, and they must not
         # occupy connections needed by ordinary requests.
-        self._stream_http = httpx.AsyncClient(base_url=self.base_url, headers=headers,
-                                              timeout=httpx.Timeout(5.0, read=None))
+        self._stream_http = httpx.AsyncClient(
+            base_url=self.base_url, headers=headers, timeout=httpx.Timeout(5.0, read=None)
+        )
 
-    async def __aenter__(self) -> "MixerClient":
+    async def __aenter__(self) -> MixerClient:
         return self
 
-    async def __aexit__(self, *exc) -> None:
+    async def __aexit__(self, *exc: object) -> None:
         await self.close()
 
     async def close(self) -> None:
@@ -80,11 +86,22 @@ class MixerClient:
         await self._stream_http.aclose()
 
     # -- plumbing ---------------------------------------------------------
-    async def request(self, method: str, path: str, body: Any = None, params: dict | None = None) -> Any:
+    async def call(
+        self, method: str, path: str, body: Any = None, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Like :meth:`request`, for endpoints that answer with a JSON object."""
+        data = await self.request(method, path, body, params)
+        return data if isinstance(data, dict) else {}
+
+    async def request(
+        self, method: str, path: str, body: Any = None, params: dict[str, Any] | None = None
+    ) -> Any:
         try:
             r = await self._http.request(method, path, json=body, params=params)
         except httpx.TransportError as e:
-            raise MixerUnavailable(f"mixer not reachable on {self.base_url} ({type(e).__name__})") from e
+            raise MixerUnavailable(
+                f"mixer not reachable on {self.base_url} ({type(e).__name__})"
+            ) from e
         if r.status_code >= 400:
             try:
                 msg = r.json().get("error", r.text)
@@ -114,7 +131,9 @@ class MixerClient:
         j = await self.request("GET", "/api/scenes")
         return sorted(s["name"] for s in j.get("scenes", []))
 
-    async def logs(self, since: int = 0, limit: int = 500, level: str | None = None) -> list[LogEntry]:
+    async def logs(
+        self, since: int = 0, limit: int = 500, level: str | None = None
+    ) -> list[LogEntry]:
         params: dict[str, Any] = {"since": since, "limit": limit}
         if level:
             params["level"] = level
@@ -122,77 +141,90 @@ class MixerClient:
         return [LogEntry.from_json(e) for e in j.get("entries", [])]
 
     # -- inputs ------------------------------------------------------------
-    async def add_input(self, name: str, source: str, type: str = "device", **fields: Any) -> dict:
-        return await self.request("POST", "/api/inputs", {"name": name, "source": source, "type": type} | fields)
+    async def add_input(
+        self, name: str, source: str, type: str = "device", **fields: Any
+    ) -> dict[str, Any]:
+        return await self.call(
+            "POST", "/api/inputs", {"name": name, "source": source, "type": type} | fields
+        )
 
-    async def update_input(self, input_id: int, **fields: Any) -> dict:
-        return await self.request("PATCH", f"/api/inputs/{input_id}", fields)
+    async def update_input(self, input_id: int, **fields: Any) -> dict[str, Any]:
+        return await self.call("PATCH", f"/api/inputs/{input_id}", fields)
 
-    async def set_direction(self, input_id: int, azimuth: float | None = None,
-                            elevation: float | None = None) -> dict:
+    async def set_direction(
+        self, input_id: int, azimuth: float | None = None, elevation: float | None = None
+    ) -> dict[str, Any]:
         body = {k: v for k, v in (("azimuth", azimuth), ("elevation", elevation)) if v is not None}
-        return await self.request("POST", f"/api/inputs/{input_id}/direction", body)
+        return await self.call("POST", f"/api/inputs/{input_id}/direction", body)
 
     async def delete_input(self, input_id: int) -> None:
         await self.request("DELETE", f"/api/inputs/{input_id}")
 
     # -- groups ------------------------------------------------------------
-    async def add_group(self, name: str, **fields: Any) -> dict:
-        return await self.request("POST", "/api/groups", {"name": name} | fields)
+    async def add_group(self, name: str, **fields: Any) -> dict[str, Any]:
+        return await self.call("POST", "/api/groups", {"name": name} | fields)
 
-    async def update_group(self, group_id: int, **fields: Any) -> dict:
-        return await self.request("PATCH", f"/api/groups/{group_id}", fields)
+    async def update_group(self, group_id: int, **fields: Any) -> dict[str, Any]:
+        return await self.call("PATCH", f"/api/groups/{group_id}", fields)
 
     async def delete_group(self, group_id: int) -> None:
         await self.request("DELETE", f"/api/groups/{group_id}")
 
     # -- outputs -----------------------------------------------------------
-    async def add_output(self, name: str) -> dict:
-        return await self.request("POST", "/api/outputs", {"name": name})
+    async def add_output(self, name: str) -> dict[str, Any]:
+        return await self.call("POST", "/api/outputs", {"name": name})
 
     async def delete_output(self, name: str) -> None:
         await self.request("DELETE", "/api/outputs", {"name": name})
 
-    async def set_master(self, name: str, volume: float | None = None, muted: bool | None = None) -> dict:
+    async def set_master(
+        self, name: str, volume: float | None = None, muted: bool | None = None
+    ) -> dict[str, Any]:
         body: dict[str, Any] = {"name": name}
         if volume is not None:
             body["volume"] = volume
         if muted is not None:
             body["muted"] = muted
-        return await self.request("POST", "/api/outputs/master", body)
+        return await self.call("POST", "/api/outputs/master", body)
 
     # -- scenes / presets / lifecycle --------------------------------------
     async def save_scene(self, name: str) -> None:
         await self.request("POST", "/api/scenes/save", {"name": name})
 
-    async def apply_scene(self, name: str) -> dict:
-        return await self.request("POST", "/api/scenes/apply", {"name": name})
+    async def apply_scene(self, name: str) -> dict[str, Any]:
+        return await self.call("POST", "/api/scenes/apply", {"name": name})
 
-    async def save_preset(self, path: str = "") -> dict:
-        return await self.request("POST", "/api/presets/save", {"path": path})
+    async def save_preset(self, path: str = "") -> dict[str, Any]:
+        return await self.call("POST", "/api/presets/save", {"path": path})
 
-    async def load_preset(self, path: str) -> dict:
-        return await self.request("POST", "/api/presets/load", {"path": path})
+    async def load_preset(self, path: str) -> dict[str, Any]:
+        return await self.call("POST", "/api/presets/load", {"path": path})
 
     async def shutdown(self) -> None:
         await self.request("POST", "/api/shutdown")
 
     # -- streams -----------------------------------------------------------
-    async def _sse(self, path: str, params: dict | None = None) -> AsyncIterator[dict]:
+    async def _sse(
+        self, path: str, params: dict[str, Any] | None = None
+    ) -> AsyncIterator[dict[str, Any]]:
         """One SSE connection; yields each `data:` payload. Ends when the server closes."""
         try:
             async with self._stream_http.stream("GET", path, params=params) as r:
                 if r.status_code >= 400:
-                    raise ApiError(r.status_code, (await r.aread()).decode(errors="replace"), "GET", path)
+                    raise ApiError(
+                        r.status_code, (await r.aread()).decode(errors="replace"), "GET", path
+                    )
                 async for line in r.aiter_lines():
                     if line.startswith("data: "):
                         yield json.loads(line[6:])
         except httpx.TransportError as e:
             raise MixerUnavailable(f"stream {path} dropped ({type(e).__name__})") from e
 
-    async def state_events(self, retry_delay: float = 1.0,
-                           on_status: Callable[[bool], Awaitable[None] | None] | None = None
-                           ) -> AsyncIterator[MixerState]:
+    async def state_events(
+        self,
+        retry_delay: float = 1.0,
+        on_status: Callable[[bool], Awaitable[None] | None] | None = None,
+    ) -> AsyncIterator[MixerState]:
         """Live state, forever: reconnects with backoff when the mixer goes away.
 
         on_status(connected) is called on every connect/disconnect.
@@ -213,9 +245,12 @@ class MixerClient:
             await asyncio.sleep(delay)
             delay = min(delay * 2, 10.0)
 
-    async def log_events(self, since: int = 0, retry_delay: float = 1.0,
-                         on_status: Callable[[bool], Awaitable[None] | None] | None = None
-                         ) -> AsyncIterator[LogEntry]:
+    async def log_events(
+        self,
+        since: int = 0,
+        retry_delay: float = 1.0,
+        on_status: Callable[[bool], Awaitable[None] | None] | None = None,
+    ) -> AsyncIterator[LogEntry]:
         """Live log entries newer than `since`, resuming across reconnects.
 
         A restarted mixer starts its sequence numbers again from 1; that is
@@ -226,7 +261,7 @@ class MixerClient:
         while True:
             try:
                 health = await self.health()
-                if health.log_seq < cursor:      # mixer restarted
+                if health.log_seq < cursor:  # mixer restarted
                     cursor = 0
                 await _maybe_await(on_status, True)
                 delay = retry_delay
@@ -241,7 +276,7 @@ class MixerClient:
             delay = min(delay * 2, 10.0)
 
 
-async def _maybe_await(cb, *args) -> None:
+async def _maybe_await(cb: Callable[..., object] | None, *args: object) -> None:
     if cb is None:
         return
     res = cb(*args)
@@ -261,7 +296,7 @@ class LatestWins:
         self._pending: dict[Any, Callable[[], Awaitable[Any]]] = {}
         self._running: set[Any] = set()
         self._on_error = on_error
-        self._tasks: set[asyncio.Task] = set()
+        self._tasks: set[asyncio.Task[None]] = set()
 
     def submit(self, key: Any, send: Callable[[], Awaitable[Any]]) -> None:
         self._pending[key] = send

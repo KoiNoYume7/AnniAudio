@@ -16,7 +16,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""API tab: send raw requests to the current target and read the response."""
+"""API console: send raw requests to the current target and read the response."""
 
 from __future__ import annotations
 
@@ -30,6 +30,8 @@ from textual import on, work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, Input, OptionList, RichLog, Select, TextArea
+
+from .base import View
 
 METHODS = ("GET", "POST", "PATCH", "DELETE")
 MUTATING = {"POST", "PATCH", "DELETE"}
@@ -48,28 +50,21 @@ SNIPPETS: list[tuple[str, str, str]] = [
 ]
 
 
-class ApiConsole(Vertical):
-    DEFAULT_CSS = """
-    ApiConsole #api-req { height: 3; }
-    ApiConsole #api-method { width: 14; }
-    ApiConsole #api-path { width: 1fr; }
-    ApiConsole #api-main { height: 1fr; }
-    ApiConsole #api-left { width: 2fr; }
-    ApiConsole #api-snippets { width: 1fr; border: round $primary-background; }
-    ApiConsole #api-body { height: 10; border: round $primary-background; }
-    ApiConsole #api-resp { height: 1fr; border: round $primary-background; }
-    """
+class ApiView(View):
+    FOCUS = "#api-path"
 
     def compose(self) -> ComposeResult:
-        with Horizontal(id="api-req"):
+        with Horizontal(id="api-req", classes="toolbar"):
             yield Select([(m, m) for m in METHODS], value="GET", allow_blank=False, id="api-method")
             yield Input(value="/api/health", id="api-path")
             yield Button("Send", id="api-send", variant="primary")
         with Horizontal(id="api-main"):
             with Vertical(id="api-left"):
-                yield TextArea("", language="json", id="api-body")
-                yield RichLog(id="api-resp", wrap=True, max_lines=4000)
-            yield OptionList(*[f"{m:<6} {p}" for m, p, _ in SNIPPETS], id="api-snippets")
+                yield TextArea("", language="json", id="api-body", classes="panel")
+                yield RichLog(id="api-resp", wrap=True, max_lines=4000, classes="panel")
+            yield OptionList(
+                *[f"{m:<6} {p}" for m, p, _ in SNIPPETS], id="api-snippets", classes="panel"
+            )
 
     def on_mount(self) -> None:
         self.query_one("#api-body", TextArea).border_title = "Body (JSON)"
@@ -102,19 +97,25 @@ class ApiConsole(Vertical):
         self.send(method, path, body)
 
     @work(group="api-console", exit_on_error=False)
-    async def send(self, method: str, path: str, body) -> None:
-        app = self.app
+    async def send(self, method: str, path: str, body: object) -> None:
+        app = self.anni
+        tn = self.tones
         log = self.query_one("#api-resp", RichLog)
         if method in MUTATING and app.target.label == "live":
-            log.write(Text(f"note: {method} goes to the LIVE mixer", style="yellow"))
+            log.write(Text(f"note: {method} goes to the LIVE mixer", style=tn.warning))
         t0 = time.perf_counter()
         try:
             r = await app.client._http.request(method, path, json=body)
         except httpx.TransportError as e:
-            log.write(Text(f"{method} {path}  →  {type(e).__name__}: {e}", style="bold red"))
+            log.write(
+                Text(f"{method} {path}  →  {type(e).__name__}: {e}", style=f"bold {tn.error}")
+            )
             return
         ms = (time.perf_counter() - t0) * 1000
-        style = "bold green" if r.status_code < 300 else "bold yellow" if r.status_code < 500 else "bold red"
+        colour = (
+            tn.success if r.status_code < 300 else tn.warning if r.status_code < 500 else tn.error
+        )
+        style = f"bold {colour}"
         log.write(Text(f"{method} {path}  →  {r.status_code}  ({ms:.0f} ms)", style=style))
         if r.content:
             try:
