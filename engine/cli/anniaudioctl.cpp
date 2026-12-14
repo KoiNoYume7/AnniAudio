@@ -41,6 +41,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -168,10 +169,14 @@ bool parseBool(const std::string& s)
     return t == "on" || t == "true" || t == "1" || t == "yes";
 }
 
-void printUsage(const char* prog)
+void printUsage(const char* argv0)
 {
+    // "anniaudioctl.exe", not the full path it was started from.
+    const std::string name = std::filesystem::path(argv0).filename().string();
+    const char* prog = name.c_str();
     std::printf(R"(
-Usage: %s [--port <port>] [--api-key <key>] <command> [args]
+anniaudioctl %s
+Usage: %s [--port <port>] [--api-key <key>] [--version] <command> [args]
 
   --api-key is required when the mixer is configured with an API key.
 
@@ -201,7 +206,7 @@ Examples:
   %s --api-key secret --port 8850 state
 
 )",
-                prog, prog, prog, prog, prog, prog);
+                ANNI_VERSION_STR, prog, prog, prog, prog, prog, prog);
 }
 
 } // namespace
@@ -224,6 +229,9 @@ int main(int argc, char* argv[])
             apiKey = args[++i];
         } else if (args[i] == "--help" || args[i] == "-h") {
             printUsage(args[0].c_str());
+            return 0;
+        } else if (args[i] == "--version" || args[i] == "-v") {
+            std::printf("anniaudioctl %s\n", ANNI_VERSION_STR);
             return 0;
         } else {
             positional.push_back(args[i]);

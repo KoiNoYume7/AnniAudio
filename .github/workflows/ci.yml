@@ -41,15 +41,15 @@ jobs:
     name: Lint
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: AnniAudio
       # The shared Anni package is expected next to the repo (..\Anni).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: KoiNoYume7/Anni
           path: Anni
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
           cache: pip
@@ -76,15 +76,15 @@ jobs:
     name: Engine build and tests
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: AnniAudio
           submodules: recursive
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: KoiNoYume7/Anni
           path: Anni
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
           cache: pip

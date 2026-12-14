@@ -16,7 +16,17 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
-## [0.6.1] - unreleased
+## [0.6.2] - unreleased
+
+### Changed
+- CI uses `actions/checkout@v7` and `actions/setup-python@v7`, which run on
+  Node 24; GitHub had deprecated the Node 20 versions used before.
+- `anniaudio-engine` and `anniaudioctl` accept `--version` (and the engine
+  `--help` / `help` at the top level, exiting 0 instead of reporting an
+  unknown command). Their usage text shows the program name instead of the
+  full path it was started from, and the engine's columns line up.
+
+## [0.6.1] - 2026-12-14
 
 ### Fixed
 - CI: two tests assumed the machine has an audio device and failed on the

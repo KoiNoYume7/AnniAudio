@@ -25,25 +25,33 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 
 using namespace anniaudio::app;
 
 namespace {
 
-void printUsage(const char* prog)
+// "anniaudio-engine.exe", not the full path it was started from.
+std::string programName(const char* argv0)
 {
+    return std::filesystem::path(argv0).filename().string();
+}
+
+void printUsage(const char* argv0)
+{
+    const std::string name = programName(argv0);
+    const char* prog = name.c_str();
     std::printf("AnniAudio engine %s\n", ANNI_VERSION_STR);
     std::printf("Usage:\n");
-    std::printf("  %s list                             List all audio endpoints, marking AnniAudio cables\n",
+    std::printf("  %s list                            List all audio endpoints, marking AnniAudio cables\n",
                 prog);
     std::printf(
-        "  %s mixer [config.json] [options]      Run the mixer and its control API (see 'mixer --help')\n",
+        "  %s mixer [config.json] [options]   Run the mixer and its control API (see 'mixer --help')\n",
         prog);
-    std::printf("  %s midi [list|<device-hint>]        List MIDI inputs or monitor messages\n", prog);
-    std::printf(
-        "  %s default <render_device>           Set default playback device to the matching endpoint\n",
-        prog);
+    std::printf("  %s midi [list|<device-hint>]       List MIDI inputs or monitor messages\n", prog);
+    std::printf("  %s default <render_device>         Set default playback device to the matching endpoint\n",
+                prog);
     std::printf("\nMixer commands while running: v <group> <0-200>, m <group>, o <output>, +/=, -, ?, q.\n");
     std::printf("\nExamples:\n");
     std::printf("  %s list\n", prog);
@@ -52,6 +60,7 @@ void printUsage(const char* prog)
     std::printf("  %s midi list\n", prog);
     std::printf("  %s midi Loupedeck\n", prog);
     std::printf("  %s default \"Speakers\"\n", prog);
+    std::printf("\nOptions: --version, --help\n");
 }
 
 } // namespace
@@ -69,7 +78,13 @@ int main(int argc, char* argv[])
     std::string cmd = argv[1];
     for (auto& c : cmd) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
-    if (cmd == "list") {
+    if (cmd == "--version" || cmd == "-v" || cmd == "version") {
+        std::printf("AnniAudio engine %s\n", ANNI_VERSION_STR);
+        return 0;
+    } else if (cmd == "--help" || cmd == "-h" || cmd == "help") {
+        printUsage(argv[0]);
+        return 0;
+    } else if (cmd == "list") {
         return runList();
     } else if (cmd == "mixer") {
         MixerOptions opt;

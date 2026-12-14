@@ -73,6 +73,7 @@ autosaves, so nothing is lost), build, and start it again.
 .\build\bin\Release\anniaudio-engine.exe list                 # audio endpoints
 .\build\bin\Release\anniaudio-engine.exe mixer <config.json>  # run a mixer
 .\build\bin\Release\anniaudio-engine.exe midi list            # MIDI diagnostics
+.\build\bin\Release\anniaudio-engine.exe --version            # also: anniaudioctl --version
 ```
 
 `mixer` options: `--port` (default 8850), `--headless` (no console; stop it with
