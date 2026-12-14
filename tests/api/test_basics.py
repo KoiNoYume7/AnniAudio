@@ -33,10 +33,15 @@ def test_state_shape(api):
 
 
 def test_endpoints_have_names_and_flags(api):
+    # May be empty: CI runners have no audio devices.
     eps = api.get("/api/endpoints").json()["endpoints"]
-    assert eps
+    assert isinstance(eps, list)
     for e in eps:
         assert e["name"] and isinstance(e["isRender"], bool) and isinstance(e["isDefault"], bool)
+
+
+def test_a_render_endpoint_is_the_default(api, render_device):
+    eps = api.get("/api/endpoints").json()["endpoints"]
     assert any(e["isRender"] and e["isDefault"] for e in eps)
 
 

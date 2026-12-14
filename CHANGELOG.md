@@ -16,7 +16,14 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
-## [0.6.0] - unreleased
+## [0.6.1] - unreleased
+
+### Fixed
+- CI: two tests assumed the machine has an audio device and failed on the
+  device-less GitHub runner. They now check only the response shape there;
+  the device checks moved into tests that skip without a render endpoint.
+
+## [0.6.0] - 2026-12-14
 
 Tooling and documentation: the plugin builds again, CI exists, the shared
 PowerShell modules live in Anni, and the docs are rewritten.

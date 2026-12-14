@@ -43,10 +43,14 @@ async def test_reads(mixer, sandbox):
     h = await mixer.health()
     assert h.pid == sandbox.proc.pid and h.version
     assert (await mixer.state()).groups == ()
-    eps = await mixer.endpoints()
-    assert any(e.is_render for e in eps)
+    assert isinstance(await mixer.endpoints(), list)
     assert isinstance(await mixer.applications(), list)
     assert isinstance(await mixer.scenes(), list)
+
+
+async def test_endpoints_parse(mixer, render_device):
+    eps = await mixer.endpoints()
+    assert any(e.is_render and e.name == render_device for e in eps)
 
 
 async def test_group_crud_and_models(mixer):
