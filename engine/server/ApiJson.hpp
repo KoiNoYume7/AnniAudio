@@ -50,6 +50,9 @@ void sendError(httplib::Response& res, int status, const std::string& message);
 bool isSafePresetPath(const std::string& path);
 // Scene names become file names; keep them to a boring safe alphabet.
 bool isSafeSceneName(const std::string& name);
+// An application input's source: a process ID ("1234") or a bare executable
+// name ("spotify.exe"), never a path.
+bool isValidApplicationSource(const std::string& source);
 std::optional<int> parseOptionalInt(const nlohmann::json& j, const std::string& key);
 
 bool checkType(const nlohmann::json& body, const char* key, nlohmann::json::value_t want,

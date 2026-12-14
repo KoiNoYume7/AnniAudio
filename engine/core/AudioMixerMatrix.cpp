@@ -18,6 +18,7 @@
 
 #include "AudioMixerMatrix.hpp"
 #include "log.hpp"
+#include "process_utils.hpp"
 
 #include "InputProcessor.hpp"
 #include "GroupBus.hpp"
@@ -27,6 +28,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <condition_variable>
 #include <filesystem>
 #include <cstdio>
@@ -210,6 +212,12 @@ struct AudioMixerMatrix::Impl {
     // opens: one line per retry while the delay grows, one more when it
     // reaches the cap, then nothing. A device left unplugged for days used to
     // add a line every minute and push everything else out of /api/logs.
+    // An application input that follows an executable name across restarts.
+    static bool followsApp(const InputConfig& cfg)
+    {
+        return cfg.type == "application" && isExecutableName(cfg.source);
+    }
+
     static void logOfflineRetry(const char* kind, const std::string& name, int failures)
     {
         const auto next = retryDelay(failures);
@@ -291,11 +299,15 @@ struct AudioMixerMatrix::Impl {
             it->second.error = proc->lastError();
             if (it->second.error.empty()) it->second.error = "failed to open";
             if (it->second.offline && !wasOffline) {
-                ANNI_LOGI("mixer", "input '%s' is offline (not connected); waiting for it", cfg.name.c_str());
+                ANNI_LOGI("mixer", "input '%s' is offline (%s); waiting for it", cfg.name.c_str(),
+                          it->second.error.c_str());
             }
             it->second.failedAt = std::chrono::steady_clock::now();
             ++it->second.failures;
-            if (it->second.offline && wasOffline) logOfflineRetry("input", cfg.name, it->second.failures);
+            // An app followed by name is re-checked every 2 s by maintainDevices(),
+            // not on the back-off, so there is no retry schedule to trace.
+            if (it->second.offline && wasOffline && !followsApp(cfg))
+                logOfflineRetry("input", cfg.name, it->second.failures);
             return nullptr;
         }
         proc->setDirection(cfg.azimuth, cfg.elevation);
@@ -812,6 +824,7 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
                 in.peak = kv.second.processor->peak();
                 in.rms = kv.second.processor->rms();
             }
+            in.pid = kv.second.processor->capturedPid();
         } else if (!kv.second.error.empty()) {
             in.status = kv.second.offline ? "offline" : "error";
             in.error = kv.second.error;
@@ -1009,6 +1022,8 @@ bool AudioMixerMatrix::load(const std::string& path)
     }
 
     if (j.contains("inputs") && j["inputs"].is_array()) {
+        std::vector<ProcessEntry> procs; // filled on first use
+        bool procsLoaded = false;
         for (const auto& i : j["inputs"]) {
             InputConfig ic;
             ic.name = i.value("name", std::string{});
@@ -1022,6 +1037,26 @@ bool AudioMixerMatrix::load(const std::string& path)
             ic.hrtfPath = i.value("hrtfPath", std::string{});
             if (ic.source.empty()) continue;
             if (ic.name.empty()) ic.name = ic.source;
+            if (ic.type == "application" && !isExecutableName(ic.source)) {
+                // Configs before 0.7.0 stored application inputs by process ID,
+                // which is stale after the app restarts. Follow the app by name
+                // instead: the running process's exe, else an input named
+                // after its exe ("brave.exe", as the TUI named them).
+                if (!procsLoaded) {
+                    procs = listProcesses();
+                    procsLoaded = true;
+                }
+                std::string exe =
+                    exeOfPid(procs, static_cast<uint32_t>(std::strtoul(ic.source.c_str(), nullptr, 10)));
+                const std::string lname = lowerAscii(ic.name);
+                if (exe.empty() && lname.size() > 4 && lname.compare(lname.size() - 4, 4, ".exe") == 0)
+                    exe = lname;
+                if (!exe.empty()) {
+                    ANNI_LOGI("mixer", "input '%s' now follows %s instead of process %s", ic.name.c_str(),
+                              exe.c_str(), ic.source.c_str());
+                    ic.source = exe;
+                }
+            }
             InputId iid = i.value("id", 0);
             if (iid == 0)
                 iid = m_impl->nextInputId.fetch_add(1);
@@ -1258,6 +1293,33 @@ void AudioMixerMatrix::maintainDevices()
 {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     bool changed = false;
+
+    // Applications followed by name: one process snapshot per tick tells which
+    // captured apps have exited and which offline ones have started.
+    const bool anyApp = std::any_of(m_impl->inputs.begin(), m_impl->inputs.end(),
+                                    [](const auto& kv) { return Impl::followsApp(kv.second.cfg); });
+    if (anyApp) {
+        const auto procs = listProcesses();
+        for (auto& kv : m_impl->inputs) {
+            auto& entry = kv.second;
+            if (!Impl::followsApp(entry.cfg)) continue;
+            const std::string exe = lowerAscii(entry.cfg.source);
+            if (entry.processor) {
+                if (exeOfPid(procs, entry.processor->capturedPid()) == exe) continue;
+                ANNI_LOGI("mixer", "input '%s' went offline (%s closed); waiting for it",
+                          entry.cfg.name.c_str(), entry.cfg.source.c_str());
+                m_impl->destroyProcessorLocked(entry);
+                entry.error = "'" + entry.cfg.source + "' is not running";
+                entry.offline = true;
+                entry.failures = 1;
+                entry.failedAt = {}; // retried right away: it may have restarted already
+                changed = true;
+            } else if (entry.offline && findAppRoot(procs, exe)) {
+                entry.failedAt = {}; // started: re-attach now, not on the back-off
+                changed = true;
+            }
+        }
+    }
 
     // Inputs whose capture device disappeared: release them and let
     // rebuildLocked() re-open them (with back-off) once they are back.

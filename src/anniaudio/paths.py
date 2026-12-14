@@ -45,18 +45,18 @@ def repo_root() -> Path:
 def engine_path() -> Path:
     """The engine executable.
 
-    ANNI_ENGINE overrides; otherwise the Release build, then the Debug build.
-    The returned path may not exist (not built yet); callers report that.
+    ANNI_ENGINE overrides; otherwise the Release build, then the Debug build,
+    in the build folder (ANNI_BUILD_DIR, default build/). The returned path may
+    not exist (not built yet); callers report that.
     """
     override = os.environ.get("ANNI_ENGINE")
     if override:
         return Path(override)
-    root = repo_root()
     for config in ("Release", "Debug"):
-        candidate = root / "build" / "bin" / config / ENGINE_EXE
+        candidate = build_dir() / "bin" / config / ENGINE_EXE
         if candidate.exists():
             return candidate
-    return root / "build" / "bin" / "Release" / ENGINE_EXE
+    return build_dir() / "bin" / "Release" / ENGINE_EXE
 
 
 def build_dir() -> Path:

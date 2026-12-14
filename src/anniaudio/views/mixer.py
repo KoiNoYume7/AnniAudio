@@ -659,7 +659,8 @@ class MixerView(View):
             assert i is not None
             t.append("INPUT  ", style=f"bold {tn.muted}")
             t.append(i.name, style=f"bold {tn.foreground}")
-            t.append(f"   id {i.id} · {i.type}: {i.source}   ", style=tn.faint)
+            pid = f" (pid {i.pid})" if i.follows_app and i.pid else ""
+            t.append(f"   id {i.id} · {i.type}: {i.source}{pid}   ", style=tn.faint)
             t.append(i.status, style=status_style(tn, i.status))
             t.append(
                 f"\ndenoise {'on' if i.denoise else 'off'} (N)   EQ {i.eq_preset or 'off'} (E)   "
@@ -1047,7 +1048,7 @@ class MixerView(View):
             cur = st.group(g.id) if st else g
             for iid in (cur or g).input_ids:
                 i = st.input(iid) if st else None
-                if i and i.type == type_ and i.source == source:
+                if i and i.type == type_ and i.source.lower() == source.lower():
                     return iid
             return None
 
@@ -1078,10 +1079,12 @@ class MixerView(View):
                     f"Routed {a.name} → {g.cable} (restart the app if it doesn't switch)"
                 )
         else:
-            if existing("application", str(a.pid)):
+            # Follow the app by exe name, so the input survives app restarts.
+            source = routing.app_source(a.name, a.pid)
+            if existing("application", source) or existing("application", str(a.pid)):
                 self.app.notify(f"{a.name} is already captured by {g.name}")
                 return True
-            iid = await self.add_input_to_group(g, a.name, "application", str(a.pid))
+            iid = await self.add_input_to_group(g, a.name, "application", source)
             if iid is None:
                 return False
             tracker.set(iid, routing.TrackedRoute(a.pid, "", g.id))
@@ -1139,6 +1142,12 @@ class MixerView(View):
                 todo[iid] = tracked[iid].pid
             elif inp and inp.type == "application" and inp.source.isdigit():
                 todo[iid] = int(inp.source)
+            elif inp and inp.follows_app:
+                pid = inp.pid or next(
+                    (a.pid for a in self.apps if a.name.lower() == inp.source.lower()), 0
+                )
+                if pid:  # not running: nothing to route now
+                    todo[iid] = pid
         for iid, r in tracked.items():
             if r.group_id == g.id:
                 todo.setdefault(iid, r.pid)
@@ -1153,7 +1162,7 @@ class MixerView(View):
                     with contextlib.suppress(routing.RoutingError):
                         await asyncio.to_thread(routing.clear_app_route, pid)
                     await self.anni.client.update_input(
-                        iid, name=name, type="application", source=str(pid)
+                        iid, name=name, type="application", source=routing.app_source(name, pid)
                     )
                 tracker.set(iid, routing.TrackedRoute(pid, cable, g.id))
                 moved += 1

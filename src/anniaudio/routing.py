@@ -360,8 +360,12 @@ def scan_new_apps(
     dflt = default_render(endpoints)
     if not dflt:
         return res
+    # Apps an input already follows by exe name (they keep it across restarts).
+    followed = {i.source.lower() for i in state.inputs if i.follows_app}
     for a in apps:
         if not a.pid or a.is_system or a.is_input or a.pid in handled or a.pid in tracked_pids:
+            continue
+        if a.name.lower() in followed:
             continue
         if is_engine(a):
             continue
@@ -382,6 +386,16 @@ def scan_new_apps(
         else:
             res.problems.append(f"app rule for {a.name}: group '{gname}' missing or has no cable")
     return res
+
+
+def app_source(exe: str, pid: int) -> str:
+    """An application input's source: the exe name, so the input follows the app
+    across restarts; the pid only if the name is not a usable exe name."""
+    name = exe.strip()
+    ok = (
+        name.lower().endswith(".exe") and len(name) > 4 and not any(c in name for c in '\\/:*?"<>|')
+    )
+    return name if ok else str(pid)
 
 
 def device_sources(endpoints: list[Endpoint]) -> list[tuple[str, str]]:

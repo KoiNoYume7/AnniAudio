@@ -147,7 +147,7 @@ struct InputConfig {
     bool        spatial = false;   // HRTF binaural positioning
     float       azimuth = 0.0f;    // 0 = front, +90 = left, -90 = right
     float       elevation = 0.0f;  // 0 = ear level, +90 = above
-    std::string source;            // endpoint name or decimal PID
+    std::string source;            // endpoint name; application: exe name (or a PID)
 };
 
 struct GroupConfig {
@@ -293,7 +293,7 @@ and nothing is changed.
 | `GET`    | `/api/events`           | —                                               | Server-Sent Events stream; pushes a `state` event on every change, plus a periodic heartbeat comment |
 | `WebSocket` | `/api/ws`            | —                                            | Same live state stream as SSE, delivered as WebSocket text frames (one JSON snapshot per change). Useful for browser/JS clients and future UI |
 
-| `POST`   | `/api/inputs`           | `{ name, type, source, denoise?, eqPreset?, spatial?, azimuth?, elevation?, hrtfPath? }` | Add an input source (type = `device` or `application`). `denoise` enables RNNoise suppression (48 kHz captures); `eqPreset` = `"voice"` enables the built-in voice EQ. `spatial` enables HRTF binaural positioning at `azimuth`/`elevation` (degrees; azimuth 0 = front, +90 = left, -90 = right; elevation 0 = ear level, +90 = above) — requires a stereo-or-wider output. `hrtfPath` is a SOFA dataset path; empty means bundled MIT KEMAR. All run engine-side before mixing |
+| `POST`   | `/api/inputs`           | `{ name, type, source, denoise?, eqPreset?, spatial?, azimuth?, elevation?, hrtfPath? }` | Add an input source (type = `device` or `application`). An application's `source` is its executable name (`"spotify.exe"`): the input follows the app across restarts and is `offline` while it is not running. A decimal process id is still accepted and captures exactly that process; anything else (a path, a name without `.exe`) is a 400. `denoise` enables RNNoise suppression (48 kHz captures); `eqPreset` = `"voice"` enables the built-in voice EQ. `spatial` enables HRTF binaural positioning at `azimuth`/`elevation` (degrees; azimuth 0 = front, +90 = left, -90 = right; elevation 0 = ear level, +90 = above) — requires a stereo-or-wider output. `hrtfPath` is a SOFA dataset path; empty means bundled MIT KEMAR. All run engine-side before mixing |
 | `PATCH`  | `/api/inputs/{id}`      | `{ name?, type?, source?, denoise?, eqPreset?, spatial?, azimuth?, elevation?, hrtfPath? }`| Partial update of an input (omitted fields keep their value); re-creates routes for any groups that use it. Use this to toggle `spatial` on/off or change `hrtfPath`; for smooth live direction changes prefer `POST /api/inputs/{id}/direction` |
 | `POST`   | `/api/inputs/{id}/direction` | `{ azimuth?, elevation? }`                 | Live HRTF direction change for a spatialized input. Updates the running spatializer in place without rebuilding its routes — glitch-free and safe at knob-turn rates. No-op on the audio if the input isn't spatial (value is still stored) |
 | `DELETE` | `/api/inputs/{id}`      | —                                               | Remove an input and remove it from all groups |
@@ -315,7 +315,7 @@ and nothing is changed.
 
 | | `status` values |
 |---|---|
-| input | `active` (capturing), `idle` (not used by any group with an output), `offline` (device not connected, e.g. unplugged headphones or a cable that is not installed; `error` says `'…' is not connected` or `device disconnected`), `error` (the device is there but could not be opened; `error` has the reason) |
+| input | `active` (capturing), `idle` (not used by any group with an output), `offline` (device not connected, e.g. unplugged headphones or a cable that is not installed; `error` says `'…' is not connected` or `device disconnected`; for an application: not running, `'spotify.exe' is not running`), `error` (the device is there but could not be opened; `error` has the reason). Inputs also carry `pid`: the process an application input is capturing right now (its root process, so child processes such as browser tabs are included), 0 otherwise |
 | output | `active` (rendering), `idle` (no group feeds it), `offline` (device not connected), `error` (could not be opened for another reason) |
 
 `offline` is a normal state, not a fault: the device keeps its place and its
@@ -333,7 +333,7 @@ rename, cable, mute) are logged at info level by component `mixer`.
 every mutation (at debug level) is logged with component `http`.
 
 **State model: inputs → groups → outputs.**
-- An *input* is a source (`device` = WASAPI endpoint, `application` = process ID captured via process loopback).
+- An *input* is a source (`device` = WASAPI endpoint, `application` = an app captured via process loopback, by executable name).
 - A *group* is a mix bus: one fader/mute, a color, an optional `cable` (a render endpoint used for per-app routing), a list of input IDs, and a list of output names it feeds.
 - An *output* is a render endpoint with a master fader.
 

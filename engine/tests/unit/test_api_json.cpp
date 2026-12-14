@@ -34,6 +34,18 @@ TEST_CASE("api: scene names are restricted to a safe alphabet")
     CHECK(!isSafeSceneName("c:\\x"));
 }
 
+TEST_CASE("api: application sources are a process id or a bare exe name")
+{
+    CHECK(isValidApplicationSource("1234"));
+    CHECK(isValidApplicationSource("spotify.exe"));
+    CHECK(isValidApplicationSource("Ready Or Not.EXE"));
+    CHECK(!isValidApplicationSource(""));
+    CHECK(!isValidApplicationSource("spotify"));
+    CHECK(!isValidApplicationSource(".exe"));
+    CHECK(!isValidApplicationSource("C:\\Games\\game.exe"));
+    CHECK(!isValidApplicationSource("dir/game.exe"));
+}
+
 TEST_CASE("api: preset paths stay relative, inside the working directory")
 {
     CHECK(isSafePresetPath("config/presets/stream.json"));

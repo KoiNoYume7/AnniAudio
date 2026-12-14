@@ -77,8 +77,8 @@ Each element is an `InputConfig`:
 
 - `id` (uint32) — stable input identifier. Auto-assigned if omitted on load.
 - `name` (string) — display name.
-- `type` (string) — `"device"` (WASAPI endpoint or loopback) or `"application"` (process-ID string).
-- `source` (string) — endpoint name or decimal process ID.
+- `type` (string) — `"device"` (WASAPI endpoint or loopback) or `"application"` (one app, captured via process loopback).
+- `source` (string) — for a device, the endpoint name. For an application, its executable name (`"spotify.exe"`): the input follows the app across restarts and is offline while it is not running. A decimal process ID still works and captures exactly that process. Configs from before 0.7.0 stored process IDs; they are converted to the exe name on load (from the running process, or from an input named after its exe).
 - `denoise` (bool, default `false`) — RNNoise suppression (only effective at 48 kHz capture).
 - `eqPreset` (string, default `""`) — `"voice"` enables the built-in voice EQ; empty is off.
 - `spatial` (bool, default `false`) — HRTF binaural spatialization.

@@ -19,6 +19,7 @@
 #include "ApiJson.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 
@@ -41,6 +42,7 @@ nlohmann::json toJson(const InputSnapshot& in)
     j["rms"] = in.rms;
     j["status"] = in.status;
     j["error"] = in.error;
+    j["pid"] = in.pid;
     return j;
 }
 
@@ -220,6 +222,17 @@ bool checkPercent(const nlohmann::json& body, const char* key, float maxPct, htt
         return false;
     }
     return true;
+}
+
+bool isValidApplicationSource(const std::string& source)
+{
+    if (source.empty()) return false;
+    if (std::all_of(source.begin(), source.end(), [](char c) { return c >= '0' && c <= '9'; })) return true;
+    if (source.find_first_of("\\/:*?\"<>|") != std::string::npos) return false;
+    if (source.size() <= 4) return false;
+    std::string ext = source.substr(source.size() - 4);
+    for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext == ".exe";
 }
 
 bool checkInputFields(const nlohmann::json& body, httplib::Response& res)

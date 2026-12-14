@@ -117,7 +117,9 @@ When a group has a `cable` set, adding an application with `a` routes that
 application's Windows output to the cable (via `winappaudiorouter`) and the
 mixer captures the cable once. This avoids double audio. Without a cable, the
 application is captured via process loopback and is still heard on its
-original device.
+original device. Either way the input follows the app by its exe name: when
+the app is closed the input shows `offline`, and it picks the app up again when
+it starts (the details panel shows the process it is capturing).
 
 Windows only applies a per-app route when the app recreates its audio stream.
 The Mixer view says so (`! still on <device>: restart the app to apply`), but only

@@ -35,8 +35,11 @@ using GroupId = uint32_t;
 
 // An audio source that feeds into one or more groups.
 // type = "device" uses a WASAPI endpoint name as source (render loopback or capture).
-// type = "application" uses the source as a decimal process ID and captures that
-// process's audio via Windows process loopback capture.
+// type = "application" captures one application via Windows process loopback.
+// Its source is an executable name ("spotify.exe"): the mixer captures that
+// app's root process tree, shows the input offline while the app is not
+// running, and re-attaches when it starts again. A decimal process ID is still
+// accepted and captures exactly that process (gone for good once it exits).
 struct InputConfig {
     std::string name;
     std::string type = "device";
@@ -91,10 +94,12 @@ struct InputSnapshot {
     float peak = 0.0f;
     float rms = 0.0f;
     // "active" (capturing), "idle" (not routed to any open output),
-    // "offline" (device not connected; used again when it is back) or
-    // "error" (could not be opened for another reason; see error).
+    // "offline" (device not connected, or the application not running; used
+    // again when it is back) or "error" (could not be opened for another
+    // reason; see error).
     std::string status = "idle";
     std::string error;
+    uint32_t pid = 0; // process captured by an application input; 0 = none
 };
 
 struct GroupSnapshot {

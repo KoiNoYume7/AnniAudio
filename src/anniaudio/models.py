@@ -58,6 +58,12 @@ class Input:
     rms: float = 0.0
     status: str = "idle"  # active | idle | offline | error
     error: str = ""
+    pid: int = 0  # process an application input is capturing right now; 0 = none
+
+    @property
+    def follows_app(self) -> bool:
+        """An application input that follows an exe name across restarts."""
+        return self.type == "application" and not self.source.isdigit()
 
     @classmethod
     def from_json(cls, j: dict[str, Any]) -> Input:
@@ -76,6 +82,7 @@ class Input:
             rms=float(j.get("rms", 0.0)),
             status=device_status(j),
             error=j.get("error", ""),
+            pid=int(j.get("pid", 0)),
         )
 
 

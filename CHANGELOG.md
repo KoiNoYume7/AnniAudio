@@ -16,7 +16,38 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
-## [0.6.3] - unreleased
+## [0.7.0] - unreleased
+
+First step of single-cable mode (see the roadmap): application inputs follow
+the app, not one process.
+
+### Added
+- **Application inputs follow the app by executable name.** An application
+  input's `source` is now the exe (`"spotify.exe"`) instead of a process id.
+  The engine captures the app's root process, and with it child processes such
+  as browser tabs; it shows the input `offline` ("'spotify.exe' is not
+  running") while the app is closed, and picks the app up again within about
+  two seconds of it starting. Inputs report the captured process as `pid`.
+- The TUI adds applications by exe name (`a`), shows the captured process in
+  the details panel, and no longer offers an app as new after it restarted
+  when an input already follows it. Moving a group to or from a cable keeps
+  its apps followed by name.
+
+### Changed
+- Configs from before 0.7.0 stored application inputs by process id, which
+  went stale whenever the app restarted. On load they are converted to the exe
+  name, taken from the running process or from an input named after its exe;
+  the next autosave keeps the new form. A process id is still accepted and
+  captures exactly that process.
+- The API rejects an application `source` that is neither a process id nor a
+  bare `.exe` name (e.g. a path) with 400.
+
+### Fixed
+- `anniaudio check` with `ANNI_BUILD_DIR` built the engine there but ran the
+  API tests against the one in `build/` (the engine path ignored the build
+  folder), so engine changes were tested against the previously built engine.
+
+## [0.6.3] - 2026-12-14
 
 ### Fixed
 - **Unplugged devices no longer flood the log.** Every once-a-minute retry of

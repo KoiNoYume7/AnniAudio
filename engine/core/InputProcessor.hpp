@@ -34,7 +34,7 @@ namespace anniaudio::core {
 struct InputProcessorConfig {
     std::string name;
     std::string type = "device"; // "device" or "application"
-    std::string source;          // endpoint name or decimal process id
+    std::string source;          // endpoint name; for applications an exe name or a process id
     bool denoise = false;
     std::string eqPreset;
     bool spatial = false;
@@ -90,6 +90,10 @@ public:
     // True when the last init() failed because the capture device is not
     // connected (unplugged or disabled): a normal state, not an error.
     bool deviceMissing() const;
+
+    // The process captured by an application input (the app's root process
+    // for an exe-name source); 0 for device inputs or before init().
+    uint32_t capturedPid() const;
 
     // Runtime toggles and source changes are not live; they require stop/init/start.
     // The owning matrix should recreate the InputProcessor when those change.

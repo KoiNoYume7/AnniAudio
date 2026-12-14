@@ -29,6 +29,7 @@
 #include "eq.hpp"
 #include "log.hpp"
 #include "noise_suppressor.hpp"
+#include "process_utils.hpp"
 #include "spatializer.hpp"
 
 #include <windows.h>
@@ -98,6 +99,7 @@ public:
     bool deviceLost() const { return deviceLost_.load(); }
     const std::string& lastError() const { return lastError_; }
     bool deviceMissing() const { return deviceMissing_; }
+    uint32_t capturedPid() const { return capturedPid_; }
 
 private:
     struct DspState {
@@ -170,6 +172,7 @@ private:
     // Reason the last init()/start() failed; written only on the control thread.
     std::string lastError_;
     bool deviceMissing_ = false;
+    uint32_t capturedPid_ = 0;
 };
 
 InputProcessor::InputProcessor() : p(std::make_unique<Impl>()) {}
@@ -220,6 +223,10 @@ bool InputProcessor::deviceMissing() const
 {
     return p->deviceMissing();
 }
+uint32_t InputProcessor::capturedPid() const
+{
+    return p->capturedPid();
+}
 
 // Log an error for this input and remember it as lastError_. Always returns false
 // so init paths can `return fail(...)`.
@@ -241,6 +248,7 @@ bool InputProcessor::Impl::init(const InputProcessorConfig& cfg)
     cfg_ = cfg;
     lastError_.clear();
     deviceMissing_ = false;
+    capturedPid_ = 0;
     deviceLost_.store(false);
 
     EnsureComInitializedOnThisThread();
@@ -254,9 +262,20 @@ bool InputProcessor::Impl::init(const InputProcessorConfig& cfg)
     bool ok = false;
     if (cfg_.type == "application") {
         uint32_t pid = 0;
-        if (!parseApplicationPid(cfg_.source, pid)) {
+        if (isExecutableName(cfg_.source)) {
+            // Follow the app by name: capture its root process (and so its
+            // whole process tree). Not running is a normal state, like an
+            // unplugged device; the matrix re-attaches when it starts.
+            pid = findAppRoot(listProcesses(), cfg_.source);
+            if (!pid) {
+                deviceMissing_ = true;
+                lastError_ = "'" + cfg_.source + "' is not running";
+                return false;
+            }
+        } else if (!parseApplicationPid(cfg_.source, pid)) {
             return fail("invalid application process id '%s'", cfg_.source.c_str());
         }
+        capturedPid_ = pid;
         ok = openApplicationLoopback(pid);
     } else {
         ok = openEndpointCapture(cfg_.source);

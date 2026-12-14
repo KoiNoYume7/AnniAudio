@@ -422,3 +422,51 @@ def test_unknown_view_is_rejected():
     with pytest.raises(SystemExit) as exc:
         main(["--view", "nonsense"])
     assert exc.value.code == 2
+
+
+def test_followed_apps_are_not_offered_again(tmp_path):
+    """An app an input follows by exe name gets a new pid when it restarts; it
+    must not show up as a new app then."""
+    dflt = "Speakers"
+    endpoints = [Endpoint(id="e1", name=dflt, is_render=True, is_default=True)]
+    apps = [
+        Application(pid=40, name="Spotify.exe", endpoint=dflt),
+        Application(pid=41, name="discord.exe", endpoint=dflt),
+    ]
+    state = MixerState(
+        inputs=(Input(id=1, name="Spotify", type="application", source="spotify.exe"),)
+    )
+    rules_file = tmp_path / "app-rules.json"
+    rules_file.write_text('{"rules": [], "ignore": []}', encoding="utf-8")
+    res = routing.scan_new_apps(
+        apps, endpoints, state, routing.AppRules(rules_file), {}, set(), set()
+    )
+    assert [a.name for a in res.new] == ["discord.exe"]
+
+
+@pytest.mark.parametrize(
+    ("exe", "expected"),
+    [("spotify.exe", "spotify.exe"), ("Ready Or Not.EXE", "Ready Or Not.EXE"), ("weird", "7")],
+)
+def test_apps_are_captured_by_exe_name(exe, expected):
+    assert routing.app_source(exe, 7) == expected
+
+
+def test_input_follows_app():
+    assert Input(id=1, name="a", type="application", source="a.exe").follows_app
+    assert not Input(id=1, name="a", type="application", source="123").follows_app
+    assert not Input(id=1, name="a", type="device", source="Mic").follows_app
+
+
+def test_engine_path_follows_the_build_dir(monkeypatch, tmp_path):
+    """`check` builds into ANNI_BUILD_DIR; its API tests must run that engine,
+    not an older one in build/."""
+    from anniaudio.paths import engine_path
+
+    monkeypatch.delenv("ANNI_ENGINE", raising=False)
+    monkeypatch.setenv("ANNI_BUILD_DIR", str(tmp_path))
+    exe = tmp_path / "bin" / "Release" / "anniaudio-engine.exe"
+    assert engine_path() == exe
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    assert engine_path() == exe

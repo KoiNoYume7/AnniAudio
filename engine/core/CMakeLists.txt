@@ -25,6 +25,7 @@ add_library(audio_core STATIC
     log.cpp
     OutputMixer.cpp
     midi_input.cpp
+    process_utils.cpp
 )
 target_include_directories(audio_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(audio_core PUBLIC ole32 avrt winmm audio_dsp)

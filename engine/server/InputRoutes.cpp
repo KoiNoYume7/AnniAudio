@@ -62,6 +62,12 @@ void MixerControlServer::Impl::registerInputRoutes()
             sendError(res, 400, "missing required fields 'name' and 'source'");
             return;
         }
+        if (cfg.type == "application" && !isValidApplicationSource(cfg.source)) {
+            sendError(res, 400,
+                      "an application's 'source' must be an executable name (e.g. \"spotify.exe\") or a "
+                      "process id");
+            return;
+        }
 
         auto id = matrix.addInput(cfg);
         if (!id) {
@@ -123,6 +129,12 @@ void MixerControlServer::Impl::registerInputRoutes()
         cfg.azimuth = body.value("azimuth", cur->azimuth);
         cfg.elevation = body.value("elevation", cur->elevation);
         cfg.hrtfPath = body.value("hrtfPath", cur->hrtfPath);
+        if (cfg.type == "application" && !isValidApplicationSource(cfg.source)) {
+            sendError(res, 400,
+                      "an application's 'source' must be an executable name (e.g. \"spotify.exe\") or a "
+                      "process id");
+            return;
+        }
         if (cfg.name.empty() || cfg.source.empty()) {
             sendError(res, 400, "'name' and 'source' cannot be empty");
             return;
