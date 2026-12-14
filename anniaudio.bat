@@ -27,17 +27,20 @@ setlocal
 ::
 :: Runs from a virtual environment in .venv. The first start creates it
 :: (reusing packages already installed for the system Python) and installs
-:: the shared Anni package from ..\Anni plus AnniAudio itself, editable.
+:: the shared Anni package from ..\Anni (or ANNI_ROOT) plus AnniAudio itself,
+:: editable.
 
 cd /d "%~dp0"
 chcp 65001 >nul
 
 set "VENV_PY=%~dp0.venv\Scripts\python.exe"
+set "ANNI_DIR=%~dp0..\Anni"
+if defined ANNI_ROOT set "ANNI_DIR=%ANNI_ROOT%"
 
 if not exist "%VENV_PY%" (
-    if not exist "%~dp0..\Anni\pyproject.toml" (
-        echo The shared Anni package was not found next to this folder: %~dp0..\Anni
-        echo Clone it there first, then run this again.
+    if not exist "%ANNI_DIR%\pyproject.toml" (
+        echo The shared Anni package was not found: %ANNI_DIR%
+        echo Clone it next to this folder, or set ANNI_ROOT to it, then run this again.
         pause
         exit /b 1
     )
@@ -57,9 +60,9 @@ if not exist "%VENV_PY%" (
 "%VENV_PY%" -c "import anni, anniaudio, textual, httpx" 2>nul
 if errorlevel 1 (
     echo Installing AnniAudio and the shared Anni package into .venv ...
-    "%VENV_PY%" -m pip install -e "%~dp0..\Anni" -e "%~dp0.[dev]"
+    "%VENV_PY%" -m pip install -e "%ANNI_DIR%" -e "%~dp0.[dev]"
     if errorlevel 1 (
-        echo Failed. Run:  .venv\Scripts\python.exe -m pip install -e ..\Anni -e .[dev]
+        echo Failed. Run:  .venv\Scripts\python.exe -m pip install -e "%ANNI_DIR%" -e .[dev]
         pause
         exit /b 1
     )

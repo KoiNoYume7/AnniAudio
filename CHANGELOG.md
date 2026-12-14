@@ -16,7 +16,30 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
-## [0.6.2] - unreleased
+## [0.6.3] - unreleased
+
+### Fixed
+- **Unplugged devices no longer flood the log.** Every once-a-minute retry of
+  an offline device logged a debug line, so a device left unplugged for days
+  pushed everything else out of `/api/logs`. The retries now leave one debug
+  line each while the back-off grows (5, 10, 20, 40 s), one when it reaches the
+  one-minute cap, and then nothing until the device is back; going offline and
+  coming back are still logged at info.
+- **`dev_setup` sets up the `.venv` the TUI actually uses.** It installed the
+  Python packages into the system Python, while `anniaudio.bat` runs from
+  `.venv`, so it reported tools as missing that were installed and vice versa.
+  It now creates or completes `.venv` exactly like the launcher (Anni and
+  AnniAudio editable, with the dev tools) and no longer keeps its own copy of
+  the package list.
+- `dev_setup` keeps `ANNI_ROOT` when it restarts itself as administrator (the
+  elevated copy gets a fresh environment); `-AnniRoot <dir>` sets it directly.
+- `anniaudio.bat` honours `ANNI_ROOT` too, instead of always looking in
+  `..\Anni`.
+- `anniaudio --view` takes the names shown in the sidebar (`checks`, `engine`)
+  as well as the internal ids, and rejects unknown names instead of quietly
+  opening the Mixer.
+
+## [0.6.2] - 2026-12-14
 
 ### Changed
 - CI uses `actions/checkout@v7` and `actions/setup-python@v7`, which run on

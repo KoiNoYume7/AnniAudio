@@ -45,7 +45,12 @@ set `ANNI_ROOT` if Anni is cloned somewhere else.
 2. Edit `dev_setup.ps1`:
    - Set `$script:ProjectName` to the project name.
    - Adjust `$script:Components` to match the project stack.
-   - Add any required `pip` packages to `$script:PythonPackages` as `@{ Pip = '<package>'; Import = '<module>' }` entries.
+   - Python: `$script:PythonVenv` creates (or completes) a virtual environment and
+     runs `pip install` in it. AnniAudio uses it for `.venv` with Anni and the
+     project installed editable, exactly as `anniaudio.bat` does, so the package
+     list stays in `pyproject.toml`. For a project without a venv, set it to
+     `$null` and list packages in `$script:PythonPackages` as
+     `@{ Pip = '<package>'; Import = '<module>' }` entries instead.
 
 3. Double-click `dev_setup.bat`.
 

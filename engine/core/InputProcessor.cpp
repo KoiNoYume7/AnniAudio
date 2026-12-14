@@ -271,10 +271,10 @@ bool InputProcessor::Impl::openEndpointCapture(const std::string& sourceHint)
     EDataFlow foundFlow = eAll;
     ComPtr<IMMDevice> dev = findAnyDevice(enumerator_.Get(), sourceHint, &foundFlow);
     if (!dev) {
-        // Not connected is a normal state; the matrix reports it once as offline.
+        // Not connected is a normal state. No log line here: the matrix retries
+        // every minute and reports the state changes itself.
         deviceMissing_ = true;
         lastError_ = "'" + sourceHint + "' is not connected";
-        ANNI_LOGD("input", "'%s': audio device '%s' not found", cfg_.name.c_str(), sourceHint.c_str());
         return false;
     }
     captureIsLoopback_ = (foundFlow == eRender);

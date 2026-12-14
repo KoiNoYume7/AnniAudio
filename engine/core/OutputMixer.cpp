@@ -233,10 +233,10 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
 
     renderDev_ = findDevice(enumerator_.Get(), eRender, outputHint);
     if (!renderDev_) {
-        // Not connected is a normal state; the matrix reports it once as offline.
+        // Not connected is a normal state. No log line here: the matrix retries
+        // every minute and reports the state changes itself.
         deviceMissing_ = true;
         lastError_ = "'" + outputHint + "' is not connected";
-        ANNI_LOGD("output", "output device '%s' not found", outputHint.c_str());
         return false;
     }
 

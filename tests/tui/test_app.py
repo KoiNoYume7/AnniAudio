@@ -402,3 +402,23 @@ async def test_warnings_reach_the_logs_view(sandbox, clean, tmp_path):
         app.notify("Add an output first (o).", severity="warning")
         logs = app.query_one(LogsView)
         assert any(e.component == "tui" and "output first" in e.message for e in logs.entries)
+
+
+@pytest.mark.parametrize(
+    ("arg", "view"), [("engine", "process"), ("Checks", "tests"), ("process", "process")]
+)
+def test_view_option_takes_sidebar_names(monkeypatch, arg, view):
+    from anniaudio.__main__ import main
+
+    opened: list[str] = []
+    monkeypatch.setattr(AnniAudioApp, "run", lambda self: opened.append(self._start_view))
+    assert main(["--view", arg]) == 0
+    assert opened == [view]
+
+
+def test_unknown_view_is_rejected():
+    from anniaudio.__main__ import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(["--view", "nonsense"])
+    assert exc.value.code == 2

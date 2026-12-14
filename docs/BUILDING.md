@@ -33,8 +33,8 @@ git clone https://github.com/KoiNoYume7/Anni
 git clone -b dev --recurse-submodules https://github.com/KoiNoYume7/AnniAudio
 ```
 
-If Anni lives somewhere else, set `ANNI_ROOT` to its folder for the PowerShell
-scripts, and install it into the venv yourself (`pip install -e <path>`).
+If Anni lives somewhere else, set `ANNI_ROOT` to its folder; `anniaudio.bat`,
+`dev_setup` and the driver scripts all honour it.
 
 ### RNNoise model data
 

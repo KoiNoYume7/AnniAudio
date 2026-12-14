@@ -18,7 +18,7 @@ other connected client (Loupedeck, CLI, a second TUI).
 ```powershell
 .\anniaudio.bat                  # Mixer view, mixer on port 8850
 .\anniaudio.bat dev              # same app, opened on the Logs view
-.\anniaudio.bat --view process   # open on another view (mixer logs tests process events api)
+.\anniaudio.bat --view engine    # open on another view (mixer logs checks engine events api)
 .\anniaudio.bat --port 8851      # another mixer
 .\anniaudio.bat check            # run all checks headless (CI-style summary)
 .\anniaudio.bat check api tui    # only some suites: lint build unit dsp api tui

@@ -206,6 +206,22 @@ struct AudioMixerMatrix::Impl {
         return std::chrono::steady_clock::now() - failedAt >= retryDelay(failures);
     }
 
+    // Debug trace of an offline device's retries, after `failures` failed
+    // opens: one line per retry while the delay grows, one more when it
+    // reaches the cap, then nothing. A device left unplugged for days used to
+    // add a line every minute and push everything else out of /api/logs.
+    static void logOfflineRetry(const char* kind, const std::string& name, int failures)
+    {
+        const auto next = retryDelay(failures);
+        const long long secs = std::chrono::duration_cast<std::chrono::seconds>(next).count();
+        if (next < kRetryMax) {
+            ANNI_LOGD("mixer", "%s '%s' still offline; next check in %lld s", kind, name.c_str(), secs);
+        } else if (retryDelay(failures - 1) < kRetryMax) {
+            ANNI_LOGD("mixer", "%s '%s' still offline; checking every %lld s from now on, quietly", kind,
+                      name.c_str(), secs);
+        }
+    }
+
     mutable std::recursive_mutex mtx;
     std::map<std::string, std::unique_ptr<OutputMixer>> outputs;
     std::map<std::string, PendingOutput> pendingOutputs;
@@ -279,6 +295,7 @@ struct AudioMixerMatrix::Impl {
             }
             it->second.failedAt = std::chrono::steady_clock::now();
             ++it->second.failures;
+            if (it->second.offline && wasOffline) logOfflineRetry("input", cfg.name, it->second.failures);
             return nullptr;
         }
         proc->setDirection(cfg.azimuth, cfg.elevation);
@@ -1291,7 +1308,8 @@ void AudioMixerMatrix::maintainDevices()
         }
         auto out = std::make_unique<OutputMixer>();
         if (!out->init(it->first)) {
-            if (out->deviceMissing() && !p.offline) {
+            const bool wasOffline = p.offline;
+            if (out->deviceMissing() && !wasOffline) {
                 ANNI_LOGI("mixer", "output '%s' is offline (not connected); waiting for it",
                           it->first.c_str());
             }
@@ -1299,6 +1317,7 @@ void AudioMixerMatrix::maintainDevices()
             p.error = out->lastError();
             p.failedAt = std::chrono::steady_clock::now();
             ++p.failures;
+            if (p.offline && wasOffline) Impl::logOfflineRetry("output", it->first, p.failures);
             ++it;
             continue;
         }

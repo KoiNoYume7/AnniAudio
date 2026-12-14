@@ -22,7 +22,7 @@
 # --------------------------
 # Template for bootstrapping a fresh Windows dev machine.
 # Copy `dev_setup.bat` and `dev_setup.ps1` to a project root and edit the
-# `$script:Components` and `$script:PythonPackages` lists below. Logging and the
+# `$script:Components` list and `$script:PythonVenv` (or `$script:PythonPackages`) below. Logging and the
 # banner come from the shared modules in ..\Anni\powershell (or $env:ANNI_ROOT).
 #
 # Usage:
@@ -30,13 +30,19 @@
 #   .\dev_setup.ps1 -Unattended    (install without asking, no pause at end)
 #   .\dev_setup.ps1 -CheckOnly     (report what is missing, do not install)
 #   .\dev_setup.ps1 -Quiet         (INFO-level log only, hides DEBUG detail)
+#   .\dev_setup.ps1 -AnniRoot <dir> (the Anni checkout; default $env:ANNI_ROOT, then ..\Anni)
 
 [CmdletBinding()]
 param(
     [switch]$CheckOnly,
     [switch]$Unattended,
-    [switch]$Quiet
+    [switch]$Quiet,
+    [string]$AnniRoot
 )
+
+# The elevated copy started below gets a fresh environment, so ANNI_ROOT is
+# passed on as a parameter.
+if (-not $AnniRoot -and $env:ANNI_ROOT) { $AnniRoot = $env:ANNI_ROOT }
 
 # ------- Section: Self-elevation ------- #
 
@@ -48,7 +54,9 @@ function Test-IsAdmin {
 
 if (-not (Test-IsAdmin) -and -not $CheckOnly) {
     Write-Host 'This setup needs administrator privileges. Requesting elevation...' -ForegroundColor Yellow
-    $argList = $MyInvocation.BoundParameters.GetEnumerator() | ForEach-Object {
+    $params = @{} + $PSBoundParameters
+    if ($AnniRoot) { $params['AnniRoot'] = $AnniRoot }
+    $argList = $params.GetEnumerator() | ForEach-Object {
         $k = $_.Key
         $v = $_.Value
         if ($v -is [switch]) { "-$k" } else { "-$k `"$v`"" }
@@ -63,7 +71,7 @@ $ErrorActionPreference = 'Stop'
 
 # The shared PowerShell modules live in the Anni repository next to this one
 # (..\Anni\powershell); ANNI_ROOT points elsewhere if it is cloned elsewhere.
-$anniRoot = if ($env:ANNI_ROOT) { $env:ANNI_ROOT } else { Join-Path $PSScriptRoot '..' 'Anni' }
+$anniRoot = if ($AnniRoot) { $AnniRoot } else { Join-Path $PSScriptRoot '..' 'Anni' }
 $anniLogPath = Join-Path $anniRoot 'powershell' 'AnniLog' 'AnniLog.psd1'
 if (Test-Path $anniLogPath) {
     Import-Module $anniLogPath -Force
@@ -273,21 +281,24 @@ $script:Components = @(
     }
 )
 
-# Optional: pip packages required by the project, installed into the newest
-# Python interpreter (>=3.11) after it is present. Each entry maps the pip
-# package name to the module name used for the presence check:
+# Optional: the project's Python environment. A virtual environment at Path,
+# created from the newest Python (>=3.11) with --system-site-packages, and
+# `pip install <Install>` run in it. Ready when `import <Check>` succeeds.
+# This is the same .venv that anniaudio.bat creates on its first start, with
+# the shared Anni package and AnniAudio (plus its dev tools) installed editable;
+# the package list itself lives in pyproject.toml. Set to $null to use
+# $PythonPackages instead.
+$script:PythonVenv = @{
+    Path    = Join-Path $PSScriptRoot '.venv'
+    Install = @('-e', $anniRoot, '-e', "$PSScriptRoot\.[dev]")
+    Check   = 'anni, anniaudio, textual, httpx, pytest, ruff, mypy'
+}
+
+# Optional, for projects without a venv: pip packages installed into the newest
+# Python interpreter (>=3.11) itself. Each entry maps the pip package name to
+# the module name used for the presence check:
 #   @{ Pip = 'windows-curses'; Import = 'curses' }
-# The anniaudio Python package (src/anniaudio) and its dev tools; the same set
-# as pyproject.toml, which `pip install -e .[dev]` uses for plain installs.
-$script:PythonPackages = @(
-    @{ Pip = 'textual';           Import = 'textual' },
-    @{ Pip = 'httpx';             Import = 'httpx' },
-    @{ Pip = 'winappaudiorouter'; Import = 'winappaudiorouter' },
-    @{ Pip = 'pytest';            Import = 'pytest' },
-    @{ Pip = 'pytest-asyncio';    Import = 'pytest_asyncio' },
-    @{ Pip = 'mypy';              Import = 'mypy' },
-    @{ Pip = 'ruff';              Import = 'ruff' }
-)
+$script:PythonPackages = @()
 
 # ------- Section: External command runner ------- #
 
@@ -377,19 +388,79 @@ function Install-DevComponent {
     }
 }
 
-function Install-PythonPackages {
-    if ($script:PythonPackages.Count -eq 0) {
-        Write-AnniLog -Level INFO -Message 'No Python packages configured in $PythonPackages.'
-        return
-    }
-
+function Resolve-SetupPython {
     # Re-resolve the interpreter in case Python was installed above and this
     # shell's PATH predates it.
     if (-not $script:PythonExe) {
         $best = Resolve-DevPython
         if ($best -and $best.Major -ge 3 -and $best.Minor -ge 11) { $script:PythonExe = $best.Exe }
     }
-    if (-not $script:PythonExe) {
+    return [bool]$script:PythonExe
+}
+
+function Install-PythonVenv {
+    $venv = $script:PythonVenv
+    $venvPy = Join-Path $venv.Path 'Scripts\python.exe'
+
+    if (Test-Path $venvPy) {
+        & $venvPy -c "import $($venv.Check)" *> $null
+        if ($LASTEXITCODE -eq 0) {
+            Write-AnniLog -Level SUCCESS -Message "Python environment $($venv.Path) is ready."
+            return
+        }
+        Write-AnniLog -Level WARNING -Message "Python environment $($venv.Path) is incomplete (import $($venv.Check) failed)."
+    } else {
+        Write-AnniLog -Level WARNING -Message "Python environment $($venv.Path) does not exist yet."
+    }
+
+    if (-not (Test-Path (Join-Path $anniRoot 'pyproject.toml'))) {
+        Write-AnniLog -Level ERROR -Message "The shared Anni package was not found at $anniRoot. Clone it next to this project (or set ANNI_ROOT), then run this again."
+        $script:MissingPythonPackages = @('.venv')
+        return
+    }
+    if ($CheckOnly) {
+        Write-AnniLog -Level INFO -Message "Would set up $($venv.Path): pip install $($venv.Install -join ' ')"
+        $script:MissingPythonPackages = @('.venv')
+        return
+    }
+    if (-not (Resolve-SetupPython)) {
+        Write-AnniLog -Level WARNING -Message 'No Python >= 3.11 found; skipping the Python environment.'
+        $script:MissingPythonPackages = @('.venv')
+        return
+    }
+    if (-not $Unattended) {
+        $choice = Read-Host "Set up the Python environment in $($venv.Path)? [Y/n]"
+        if ($choice -and $choice.ToLower() -eq 'n') {
+            Write-AnniLog -Level WARNING -Message 'Python environment skipped by user.'
+            $script:MissingPythonPackages = @('.venv')
+            return
+        }
+    }
+
+    if (-not (Test-Path $venvPy)) {
+        $exitCode = Invoke-DevCommand -FilePath $script:PythonExe -ArgumentList @('-m', 'venv', '--system-site-packages', $venv.Path)
+        if ($exitCode -ne 0 -or -not (Test-Path $venvPy)) {
+            Write-AnniLog -Level ERROR -Message "Could not create $($venv.Path)."
+            $script:MissingPythonPackages = @('.venv')
+            return
+        }
+    }
+    $exitCode = Invoke-DevCommand -FilePath $venvPy -ArgumentList (@('-m', 'pip', 'install') + $venv.Install)
+    if ($exitCode -ne 0) {
+        Write-AnniLog -Level ERROR -Message "pip install into $($venv.Path) failed."
+        $script:MissingPythonPackages = @('.venv')
+    } else {
+        Write-AnniLog -Level SUCCESS -Message "Python environment $($venv.Path) is ready."
+    }
+}
+
+function Install-PythonPackages {
+    if ($script:PythonPackages.Count -eq 0) {
+        Write-AnniLog -Level INFO -Message 'No Python packages configured in $PythonPackages.'
+        return
+    }
+
+    if (-not (Resolve-SetupPython)) {
         Write-AnniLog -Level WARNING -Message 'No Python >= 3.11 found; skipping Python packages.'
         return
     }
@@ -481,7 +552,7 @@ try {
         }
     }
 
-    Install-PythonPackages
+    if ($script:PythonVenv) { Install-PythonVenv } else { Install-PythonPackages }
     $skipped += $script:MissingPythonPackages.Count
 
     # ------- Section: Summary ------- #

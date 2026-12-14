@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
         "--tab",
         dest="view",
         default=None,
-        help="view to open: mixer, logs, tests, process, events, api",
+        help="view to open: mixer, logs, checks, engine, events, api",
     )
     ap.add_argument("suites", nargs="*", help="(check) suite ids: lint build unit dsp api tui")
     ap.add_argument("-v", "--verbose", action="store_true", help="(check) print full tool output")
@@ -55,8 +55,15 @@ def main(argv: list[str] | None = None) -> int:
         return run_cli(args.suites or None, args.verbose)
 
     from .app import AnniAudioApp
+    from .widgets.nav import VIEWS
 
-    view = args.view or ("logs" if args.mode == "dev" else "mixer")
+    # The names shown in the sidebar (checks, engine, ...) and the internal
+    # view ids (tests, process, ...) both work.
+    views = {v.id: v.id for v in VIEWS} | {v.title.split()[0].lower(): v.id for v in VIEWS}
+    view = (args.view or ("logs" if args.mode == "dev" else "mixer")).lower()
+    if view not in views:
+        ap.error(f"unknown view {args.view!r} (choose from: {', '.join(sorted(views))})")
+    view = views[view]
     AnniAudioApp(port=args.port, api_key=args.api_key, start_view=view).run()
     return 0
 
