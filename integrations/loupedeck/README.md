@@ -31,8 +31,10 @@ dotnet build integrations/loupedeck/src/AnniAudioMixerPlugin.csproj -c Release
 ```
 
 The post-build step links the output into the Logi Plugin Service and hot-reloads
-it. `PluginApi.dll` must be available from `C:\Program Files\Logi\LogiPluginService\`
-(net8.0 target).
+it; add `-p:LinkPlugin=false` to build without touching the service. It needs
+`PluginApi.dll` from `C:\Program Files\Logi\LogiPluginService\` and the
+**.NET 10 SDK**: the service now runs on .NET 10, and its
+`PluginApi.dll` can no longer be referenced from a .NET 8 plugin (error CS1705).
 
 ## Verify load
 

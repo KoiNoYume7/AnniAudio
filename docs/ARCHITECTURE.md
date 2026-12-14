@@ -15,7 +15,7 @@ long-term design that is not yet implemented, see `docs/DESIGN-FUTURE.md`.
 
 **One process.** Everything runs in a single background service (`anniaudio-engine mixer`). No inter-process complexity for the core audio chain.
 
-**Driver-first (eventually).** The goal is to own a virtual WDM device so apps see it as real hardware. The driver in `driver/` builds but is not yet Microsoft-signed, so it cannot load on a normal Windows install. Daily use today uses WASAPI loopback plus a third-party virtual cable (e.g. VB-Cable) for application routing.
+**Driver-first (eventually).** The goal is to own a virtual WDM device so apps see it as real hardware. The driver in `driver/` builds but is not yet Microsoft-signed, so it cannot load on a normal Windows install. Until then, the mixer captures applications per process (WASAPI process loopback) and devices directly; a group can optionally route its apps to an existing virtual cable (`cable`).
 
 **Non-destructive.** If AnniAudio crashes or is killed, Windows audio falls back gracefully. We never break the system.
 
@@ -230,7 +230,7 @@ Each audio thread calls `AvSetMmThreadCharacteristics(L"Pro Audio", ...)` (and `
 ## Known Issues and Open Questions
 
 - **Driver signing for distribution:** EV cert or Microsoft attestation signing required. For personal use, test signing mode is sufficient. Microsoft attestation signing is the target for open source distribution.
-- **HRTF licensing:** MIT KEMAR (no restrictions) is bundled. SADIE II (free) and user-provided SOFA files are supported. IRCAM Listen requires attribution and is not bundled. See `docs/RESEARCH.md` for historical notes.
+- **HRTF licensing:** MIT KEMAR (no restrictions) is bundled. SADIE II (free) and user-provided SOFA files are supported. IRCAM Listen requires attribution and is not bundled. See `docs/history/RESEARCH.md` for historical notes.
 - **Exclusive mode conflicts:** If another app grabs a device in exclusive mode, WASAPI capture from it will fail. The mixer surfaces this as a failure to add the input.
 - **FFTW GPL:** Not used. KissFFT only; pffft is a future fallback if performance is insufficient.
 - **Windows version target:** Win11 only.

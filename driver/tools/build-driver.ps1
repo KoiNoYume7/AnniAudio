@@ -38,7 +38,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-Import-Module "$PSScriptRoot\lib\AnniLog.psd1" -Force
+# Shared logging module from the Anni repository next to this one (or ANNI_ROOT).
+$anniRoot = if ($env:ANNI_ROOT) { $env:ANNI_ROOT } else { Join-Path $PSScriptRoot '..\..\..\Anni' }
+Import-Module (Join-Path $anniRoot 'powershell\AnniLog\AnniLog.psd1') -Force
 . "$PSScriptRoot\lib\config.ps1"
 
 if (-not $Thumbprint) {

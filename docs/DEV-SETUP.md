@@ -21,23 +21,25 @@ A reusable, self-contained Windows dev-environment bootstrap for Anni projects.
 | File | Purpose |
 |---|---|
 | `dev_setup.bat` | Entry point. Handles PowerShell 7 detection/installation, then launches the `.ps1` and exits. The `.ps1` holds the window open. |
-| `dev_setup.ps1` | Main setup logic. Checks configured tools and installs missing ones via winget. Uses `AnniLog` for console/file logging. |
-| `.assets/AnniArt.ps1` | ASCII banner (`Show-AnniArt`) shown at the start of `dev_setup.ps1`. |
-| `.assets/AnniLog.psm1` | Shared logging module (`Initialize-AnniLog`, `Write-AnniLog`, `Close-AnniLog`). Logs are written to `logs/` next to `dev_setup.ps1`. |
-| `README.md` | This file. |
+| `dev_setup.ps1` | Main setup logic. Checks configured tools and installs missing ones via winget. Logs to the console and to `logs/` next to the script. |
+| `..\Anni\powershell\AnniLog` | Shared logging module from the [Anni](https://github.com/KoiNoYume7/Anni) repository (`Initialize-AnniLog`, `Write-AnniLog`, `Invoke-AnniCommand`, `Close-AnniLog`). Without it the script falls back to plain console output. |
+| `..\Anni\powershell\AnniArt` | The ASCII banner (`Show-AnniArt`) shown at start-up; skipped if missing. |
+
+The modules are loaded from the Anni checkout next to the project (`..\Anni`);
+set `ANNI_ROOT` if Anni is cloned somewhere else.
 
 ## How to use in a new project
 
-1. Copy these files to the project root:
+1. Copy `dev_setup.bat` and `dev_setup.ps1` to the project root, and clone
+   Anni next to the project (or set `ANNI_ROOT`):
 
    ```text
-   project-root/
-   ├── dev_setup.bat
-   ├── dev_setup.ps1
-   ├── .assets/
-   │   ├── AnniArt.ps1
-   │   └── AnniLog.psm1
-   └── ...
+   Projects/
+   ├── Anni/              (shared modules in powershell/)
+   └── project-root/
+       ├── dev_setup.bat
+       ├── dev_setup.ps1
+       └── ...
    ```
 
 2. Edit `dev_setup.ps1`:
@@ -76,9 +78,8 @@ dev_setup.bat -Quiet
 The template ships with these checks (edit as needed):
 
 - Git
-- Python 3.10+ (the newest interpreter wins; pip packages install into it)
-- Node.js LTS
-- .NET 8 SDK
+- Python 3.11+ (the newest interpreter wins; pip packages install into it)
+- .NET 10 SDK (the Logi Plugin Service, and so the Loupedeck plugin, runs on .NET 10)
 - Visual Studio Build Tools 2022 (with the C++/VCTools workload — a bare BuildTools install does not count; the test requires `Microsoft.VisualStudio.Component.VC.Tools.x86.x64`)
 - Windows SDK
 - CMake

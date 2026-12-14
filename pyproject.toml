@@ -35,7 +35,7 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio :: Mixers",
 ]
 dependencies = [
-    "anni>=0.2.1,<0.3",          # shared Anni foundation, expected in ..\\Anni (pip install -e ..\\Anni)
+    "anni>=0.2.2,<0.3",          # shared Anni foundation, expected in ..\\Anni (pip install -e ..\\Anni)
     "textual>=8.0,<9",
     "httpx>=0.27",
     "winappaudiorouter>=1.1",

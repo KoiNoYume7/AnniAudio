@@ -1,0 +1,181 @@
+<!--
+AnniAudio - system-wide audio mixer for Windows 11
+Copyright (C) 2026 KoiNoYume7
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+# Building and testing AnniAudio
+
+## Toolchain
+
+| Tool | Needed for |
+|---|---|
+| Windows 11 | everything (WASAPI process loopback needs Windows 10 2004+; developed on 11) |
+| Visual Studio 2022 Build Tools, **Desktop development with C++** | the engine |
+| Windows SDK (tested with 10.0.26100.0) | the engine |
+| CMake 3.20+ | the engine |
+| Python 3.11+ | the TUI, the checks and the test suites |
+| Git with submodules | RNNoise is a submodule |
+| .NET 10 SDK | the Loupedeck plugin only |
+| Windows Driver Kit (WDK) | the virtual-cable driver only |
+
+`dev_setup.bat` checks for all of these and installs what is missing with
+winget (`dev_setup.bat -CheckOnly` only reports). See [DEV-SETUP.md](DEV-SETUP.md).
+
+## Clone
+
+AnniAudio's Python side depends on the shared [Anni](https://github.com/KoiNoYume7/Anni)
+package, and the dev scripts use Anni's PowerShell modules. Both are expected in a
+checkout **next to** this one (`..\Anni`):
+
+```powershell
+git clone https://github.com/KoiNoYume7/Anni
+git clone -b dev --recurse-submodules https://github.com/KoiNoYume7/AnniAudio
+```
+
+If Anni lives somewhere else, set `ANNI_ROOT` to its folder for the PowerShell
+scripts, and install it into the venv yourself (`pip install -e <path>`).
+
+### RNNoise model data
+
+The RNNoise weights are not in git. Download the model named in
+`engine/third_party/rnnoise/model_version` once:
+
+```powershell
+cd engine\third_party\rnnoise
+$hash = (Get-Content model_version -Raw).Trim()
+curl.exe -L -O "https://media.xiph.org/rnnoise/models/rnnoise_data-$hash.tar.gz"
+(Get-FileHash "rnnoise_data-$hash.tar.gz" -Algorithm SHA256).Hash -eq $hash   # True
+tar -xzf "rnnoise_data-$hash.tar.gz"
+cd ..\..\..
+```
+
+## Engine
+
+```powershell
+cmake -B build -G "Visual Studio 17 2022" -A x64      # once
+cmake --build build --config Release
+```
+
+This builds `anniaudio-engine.exe` (the mixer), `anniaudioctl.exe` (command-line
+API client) and `anniaudio-unit-tests.exe` into `build\bin\Release\`. The version
+comes from the `VERSION` file; CMake reconfigures on its own when it changes.
+
+Our targets compile with `/W4 /WX`, so a warning fails the build.
+
+**A running mixer locks `anniaudio-engine.exe`.** The build then compiles but
+fails to link with `LNK1104`. Stop the mixer first (`.\stop-mixer.bat`; it
+autosaves, so nothing is lost), build, and start it again.
+
+### Engine commands
+
+```powershell
+.\build\bin\Release\anniaudio-engine.exe list                 # audio endpoints
+.\build\bin\Release\anniaudio-engine.exe mixer <config.json>  # run a mixer
+.\build\bin\Release\anniaudio-engine.exe midi list            # MIDI diagnostics
+```
+
+`mixer` options: `--port` (default 8850), `--headless` (no console; stop it with
+`POST /api/shutdown`), `--log-file`, `--log-level`. `start-mixer.bat` runs it on
+`%APPDATA%\AnniAudio\mixers\main.json`.
+
+### POCs and manual harnesses
+
+`engine/tests/` holds the Phase-0 proofs of concept and manual harnesses. They are
+not built by default:
+
+```powershell
+cmake -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTS=ON
+cmake --build build --config Release
+```
+
+| Binary | What it checks |
+|---|---|
+| `poc_eq.exe` | Biquad EQ frequency response (automatic, part of `check dsp`) |
+| `poc_rnnoise.exe` | RNNoise suppression on a test signal (automatic, part of `check dsp`) |
+| `poc_hrtf.exe` | HRTF convolution and spatial cues against MIT KEMAR (automatic, part of `check dsp`); also renders `hrtf_orbit_48k.wav` for a listening check |
+| `poc_wasapi.exe` | Plays a 1 kHz sine and finds it again in loopback capture. **Plays audio.** |
+| `test_input_processor.exe`, `test_new_pipeline.exe`, `test_mixer_matrix.exe` | Manual harnesses for one input, the input → bus → output path, and a whole mixer config. **Need real devices**; stop with Ctrl+C |
+
+## Python package and TUI
+
+`anniaudio.bat` creates `.venv` on first run and installs `..\Anni` and this
+package into it, both editable. By hand:
+
+```powershell
+py -m venv .venv --system-site-packages
+.venv\Scripts\python -m pip install -e ..\Anni -e .[dev]
+```
+
+## Checks
+
+`.\anniaudio.bat check` runs every check headless and prints a summary:
+
+| Suite | What runs |
+|---|---|
+| `lint` | ruff (lint + format), mypy `--strict` on `src/`, licence headers, clang-format |
+| `build` | `cmake --build` of the engine, `anniaudioctl` and the unit tests |
+| `unit` | `anniaudio-unit-tests.exe` |
+| `dsp` | the automatic POCs (needs `-DBUILD_TESTS=ON`) |
+| `api` | `tests/api`: the control API against a sandbox mixer |
+| `tui` | `tests/tui`: the API client and the TUI, driven by Textual's Pilot |
+
+Run one suite with `.\anniaudio.bat check unit` (or `lint`, `build`, `dsp`, `api`,
+`tui`). `python -m pytest` runs the Python suites directly; `ANNI_ENGINE` points
+them at a different `anniaudio-engine.exe`.
+
+**The tests never touch your live mixer or play sound.** Each one starts a
+sandbox mixer on a free port with a temporary config, adds outputs muted at 0 %,
+and shuts it down afterwards. Tests that need a render or capture device skip
+themselves when there is none.
+
+### C++ unit tests
+
+`engine/tests/unit/` holds fast, device-free tests (ring buffer lag handling,
+data paths and migration, API JSON helpers, EQ):
+
+```powershell
+.\build\bin\Release\anniaudio-unit-tests.exe          # all tests
+.\build\bin\Release\anniaudio-unit-tests.exe ring     # names containing "ring"
+```
+
+Add a test with `TEST_CASE("name") { CHECK(...); }` from `UnitTest.hpp` in a new
+`test_*.cpp`, and list the file in `engine/tests/unit/CMakeLists.txt`.
+
+### Formatting
+
+- Python: `python -m ruff format .` (line length 100).
+- C++: `python tools/clang_format.py --fix` (style in `.clang-format`; uses the
+  clang-format that ships with the VS Build Tools, currently 19.1.5).
+- Licence headers: `python tools/license_headers.py --fix`.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request, on a hosted
+Windows runner with Anni checked out next to the repo:
+
+- **Lint**: ruff, mypy, licence headers and the project consistency tests.
+- **Engine build and tests**: downloads and verifies the RNNoise model, checks
+  C++ formatting (clang-format pinned to 19.1.5), builds the engine, runs the
+  unit tests, then the API and TUI suites against sandbox mixers.
+
+The runner has no audio devices, so device-dependent tests are skipped there:
+run `.\anniaudio.bat check` locally before committing. The Loupedeck plugin and
+the driver are not built in CI (they need the Logi Plugin Service and the WDK).
+
+## Loupedeck plugin
+
+```powershell
+dotnet build integrations\loupedeck\src\AnniAudioMixerPlugin.csproj -c Release
+```
+
+Needs the .NET 10 SDK and an installed Logi Plugin Service (for `PluginApi.dll`).
+The post-build step registers the build with the service and hot-reloads it; add
+`-p:LinkPlugin=false` to build without touching the service. See
+[integrations/loupedeck/README.md](../integrations/loupedeck/README.md).
+
+## Driver
+
+The virtual-cable driver is a separate MSBuild project that needs the WDK. Its
+build, signing and installation are described in
+[driver/README.md](../driver/README.md).

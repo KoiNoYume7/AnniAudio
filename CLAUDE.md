@@ -33,7 +33,8 @@ mixer + dev tools), a Loupedeck C# plugin, and any HTTP client. Default branch o
 | `engine/` | C++ mixer: `app/` (exe entry), `core/`, `server/` (control API), `dsp/`, `cli/`, `tests/` (`unit/` + POCs), `third_party/` (vendored) |
 | `src/anniaudio/` | Python package: Textual TUI, API client, sandbox, checks |
 | `tests/` | pytest: `api/` (sandbox mixer), `tui/` (client + Pilot), `test_project.py` |
-| `integrations/loupedeck/` | Loupedeck / Logi Actions C# plugin |
+| `integrations/loupedeck/` | Loupedeck / Logi Actions C# plugin (.NET 10) |
+| `.github/workflows/` | CI: lint, engine build, unit/API/TUI tests on a Windows runner |
 | `driver/` | Virtual cable WDM driver (MS-PL, parked until v2.0) and its `tools/`, `certs/` |
 | `config/`, `assets/`, `docs/`, `tools/` | Configs, HRTF data, documentation, repo maintenance scripts |
 
@@ -63,7 +64,7 @@ Audio flows one way: **inputs → groups → outputs**.
   (unplugged is normal: logged once at info, retries at debug; `error` is for real failures).
 - `GroupBus` bounds each source cursor's lag (`kMaxLagMs`/`kKeepLagMs`): after a
   stall (sleep/resume) it skips ahead instead of playing seconds late.
-- `engine/server/` (`audio_server` lib) — httplib HTTP + SSE server on `127.0.0.1:8850`,
+- `engine/server/` (`audio_server` lib) — httplib HTTP + SSE (+ WebSocket `/api/ws`) server on `127.0.0.1:8850`,
   one `*Routes.cpp` per resource; JSON helpers in `ApiJson.*`.
   SSE broadcasts full state on any `markDirty()`. Full endpoint list in
   `docs/MIXER-CONTROL-API.md` — **keep that doc in sync when you touch routes**.
@@ -119,7 +120,8 @@ cmake --build build --target anniaudio-engine --config Release
   a clean compile is enough to verify C++ changes.
 - Loupedeck plugin: `dotnet build integrations/loupedeck/src/AnniAudioMixerPlugin.csproj
   -c Release`. Post-build links it into the Logi Plugin Service and hot-reloads it.
-  Needs `PluginApi.dll` from `C:\Program Files\Logi\LogiPluginService\` (net8.0).
+  Needs `PluginApi.dll` from `C:\Program Files\Logi\LogiPluginService\` and the .NET 10 SDK
+  (the service runs on .NET 10). `-p:LinkPlugin=false` builds without registering/reloading it.
   Verify load via `%LOCALAPPDATA%\Logi\LogiPluginService\Logs\plugin_logs\AnniAudioMixer.log`.
 
 ## Run / verify
@@ -158,9 +160,13 @@ Windows settings, so it is never exercised against a sandbox.
   a warning is a build failure.
 - Python setup: a venv in `.venv` with `pip install -e ..\Anni -e .[dev]` (the
   launcher does this on first run). `anni` (the shared `..\Anni` repo) provides
-  `AnniApp`, the palettes and the theme keys.
+  `AnniApp`, the palettes and the theme keys, plus the PowerShell modules the dev
+  scripts import (`..\Anni\powershell\AnniLog`, `AnniArt`; `ANNI_ROOT` overrides).
 - C++: a clean *compile* (link may fail on the exe lock — that's fine).
-- Plugin: `dotnet build ... -c Release` (0 warnings/errors).
+- Plugin: `dotnet build ... -c Release -p:LinkPlugin=false` (0 warnings/errors; without
+  the flag it hot-reloads the user's live plugin).
+- CI (`.github/workflows/ci.yml`) runs the same lint/build/tests on a device-less
+  runner; build and test details are in `docs/BUILDING.md`.
 
 ## Conventions
 
@@ -215,8 +221,7 @@ and API. That drives the GUI (to be built from scratch; the Electron stub was
 removed in 0.3.0), installer, background service, and auto-updater work in later
 phases.
 
-Near-term open items, roughly ranked: WebSocket event stream as an alternative to
-SSE; per-output HRTF virtualization / Windows Sonic replacement (needs multi-channel
+Near-term open items, roughly ranked: per-output HRTF virtualization / Windows Sonic replacement (needs multi-channel
 output/virtual driver work); Loupedeck action artwork/icons; a graphical mixer;
 driver signing + installer — the installer technology has not been chosen (NSIS,
 WiX, and Inno Setup are candidates) and the driver-signing cost (EV cert + MS

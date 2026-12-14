@@ -109,7 +109,7 @@ errors. Warnings and errors from the TUI itself also appear in the Logs view
 under component `tui`.
 
 The panel below the tables shows details for the selected row, including why
-an input or output failed (`audio device '…' not found`, device lost).
+an input or output is offline (`'…' is not connected`) or failed.
 
 ## Per-app routing
 

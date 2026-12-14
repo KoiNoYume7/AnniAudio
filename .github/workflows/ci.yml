@@ -1,0 +1,126 @@
+# AnniAudio - system-wide audio mixer for Windows 11
+# Copyright (C) 2026 KoiNoYume7
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Build and test on every push and pull request. Runs on a hosted Windows
+# runner, which has no audio devices: tests that need a render or capture
+# endpoint skip themselves; everything else (lint, unit, API, TUI) runs.
+# The Loupedeck plugin is not built here: it needs PluginApi.dll from an
+# installed Logi Plugin Service.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Lint
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: AnniAudio
+      # The shared Anni package is expected next to the repo (..\Anni).
+      - uses: actions/checkout@v4
+        with:
+          repository: KoiNoYume7/Anni
+          path: Anni
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: AnniAudio/pyproject.toml
+      - name: Install
+        working-directory: AnniAudio
+        run: python -m pip install -e ..\Anni -e .[dev]
+      - name: Ruff
+        working-directory: AnniAudio
+        run: |
+          python -m ruff check .
+          python -m ruff format --check .
+      - name: Mypy
+        working-directory: AnniAudio
+        run: python -m mypy
+      - name: Licence headers
+        working-directory: AnniAudio
+        run: python tools/license_headers.py --check
+      - name: Project consistency tests
+        working-directory: AnniAudio
+        run: python -m pytest tests/test_project.py -q
+
+  engine:
+    name: Engine build and tests
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: AnniAudio
+          submodules: recursive
+      - uses: actions/checkout@v4
+        with:
+          repository: KoiNoYume7/Anni
+          path: Anni
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: AnniAudio/pyproject.toml
+      - name: RNNoise model data
+        working-directory: AnniAudio/engine/third_party/rnnoise
+        shell: pwsh
+        run: |
+          $hash = (Get-Content model_version -Raw).Trim()
+          $file = "rnnoise_data-$hash.tar.gz"
+          Invoke-WebRequest "https://media.xiph.org/rnnoise/models/$file" -OutFile $file
+          $actual = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $hash) { throw "RNNoise model checksum mismatch: $actual" }
+          tar -xzf $file
+      # Same clang-format as the VS 2022 Build Tools copy used locally, so a
+      # newer runner image can't change the formatting verdict.
+      - name: C++ formatting
+        working-directory: AnniAudio
+        run: |
+          python -m pip install clang-format==19.1.5
+          python tools/clang_format.py --check
+      - name: Configure
+        working-directory: AnniAudio
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+      - name: Build
+        working-directory: AnniAudio
+        run: cmake --build build --config Release --parallel
+      - name: Unit tests
+        working-directory: AnniAudio
+        run: build\bin\Release\anniaudio-unit-tests.exe
+      - name: Install Python packages
+        working-directory: AnniAudio
+        run: python -m pip install -e ..\Anni -e .[dev]
+      # API and TUI tests both drive sandbox mixers on free ports.
+      - name: API and TUI tests
+        working-directory: AnniAudio
+        env:
+          ANNI_ENGINE: ${{ github.workspace }}\AnniAudio\build\bin\Release\anniaudio-engine.exe
+        run: python -m pytest tests/api tests/tui -q

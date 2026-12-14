@@ -21,7 +21,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <RootNamespace>Loupedeck.AnniAudioMixerPlugin</RootNamespace>
@@ -59,7 +59,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <Message Text="✅ Package files copied to $(OutputPath)..\" Importance="High" />
   </Target>
 
-  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
+  <!-- Registers the build with the Logi Plugin Service and reloads it there.
+       Skip with -p:LinkPlugin=false (CI, test builds). -->
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent" Condition="'$(LinkPlugin)' != 'false'">
     <Exec Condition="$(OS) == 'Windows_NT'" Command="echo $(BaseOutputPath)$(Configuration)\ &gt; &quot;$(PluginDir)$(ProjectName).link&quot;" />
     <Exec Condition="$(OS) != 'Windows_NT'" Command="echo $(BaseOutputPath)$(Configuration)\ &gt; $(PluginDir)$(ProjectName).link" />
     <Message Text="🔨 Created plugin link at: $(PluginDir)$(ProjectName).link" Importance="High" />

@@ -16,7 +16,41 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
-## [0.5.2] - unreleased
+## [0.6.0] - unreleased
+
+Tooling and documentation: the plugin builds again, CI exists, the shared
+PowerShell modules live in Anni, and the docs are rewritten.
+
+### Added
+- **Continuous integration** (`.github/workflows/ci.yml`): every push and pull
+  request is linted (ruff, mypy, licence headers, project tests) and built on
+  a Windows runner, which then runs the C++ unit tests and the API and TUI
+  suites against sandbox mixers. The RNNoise model is downloaded and its
+  checksum verified; clang-format is pinned to the local version (19.1.5).
+  Tests that need audio devices skip themselves on the runner.
+- `docs/BUILDING.md` (toolchain, build, checks, CI, plugin) and `docs/README.md`
+  (an index of every document).
+- Loupedeck plugin: `-p:LinkPlugin=false` builds it without registering it with
+  the Logi Plugin Service or hot-reloading it.
+
+### Changed
+- **Loupedeck plugin targets .NET 10.** The Logi Plugin Service moved to .NET 10,
+  and its `PluginApi.dll` can no longer be referenced from the old .NET 8 target
+  (error CS1705). `dev_setup` now checks for the .NET 10 SDK.
+- **Shared PowerShell modules come from Anni.** `dev_setup.ps1` and
+  `driver/tools/build-driver.ps1` import `AnniLog` (now 2.0, with
+  `Invoke-AnniCommand` and transcripts) and `AnniArt` from
+  `..\Anni\powershell` (or `ANNI_ROOT`). The copies in `.assets/` and
+  `driver/tools/lib/` are gone. Requires Anni 0.2.2.
+- **Documentation rewritten.** The README is a short, user-facing overview;
+  build details moved to `docs/BUILDING.md`, driver signing to
+  `driver/README.md`, and `CONTRIBUTING.md` describes the version workflow.
+  The Phase-0 research notes and the finished DSP-refactor design moved to
+  `docs/history/`. Stale statements fixed: the WebSocket stream exists, the
+  graphical UI's stack is not chosen yet, unplugged devices are `offline`.
+- `dev_setup` requires Python 3.11, like the package itself.
+
+## [0.5.2] - 2026-12-13
 
 ### Fixed
 - The engine reported the version its build folder was first configured with

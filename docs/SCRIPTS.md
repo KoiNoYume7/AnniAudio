@@ -24,6 +24,7 @@ builds, signs or installs the virtual cable driver lives in `driver/tools/`.
 | File | What it does |
 |---|---|
 | `tools/license_headers.py` | `--check` lists files without the copyright/licence header; `--fix` adds it |
+| `tools/clang_format.py` | `--check` / `--fix` the engine's C++ formatting (`.clang-format`) |
 
 ## Driver build / signing / install (`driver/tools/`)
 
@@ -56,7 +57,7 @@ builds, signs or installs the virtual cable driver lives in `driver/tools/`.
 | File | What it does |
 |---|---|
 | `driver/tools/lib/config.ps1` | Common path helpers used by the build/driver scripts (see `Get-AnniConfigPath`, `Get-AnniBuildDir`, `Get-DevConPath`, `Get-CertificateThumbprint`) |
-| `driver/tools/lib/AnniLog.psd1` / `driver/tools/lib/AnniLog.psm1` | Logging module imported by `build-driver.ps1` for structured build output |
+| `..\Anni\powershell\AnniLog` | Shared logging module (from the Anni repository) imported by `build-driver.ps1` and `dev_setup.ps1`; `ANNI_ROOT` overrides where Anni is |
 
 ## Certificates
 

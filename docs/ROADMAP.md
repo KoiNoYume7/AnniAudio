@@ -17,7 +17,7 @@ Phases are defined by completion criteria, not dates. Work on phases can overlap
 - [x] Finalize the config JSON schema — done, see `docs/CONFIG.md`
 - [x] Finalize the mixer REST API schema — done, see `docs/MIXER-CONTROL-API.md`
 - [x] Decide Windows version target — **Win11 only**
-- [x] Decide UI stack — **curses TUI + Loupedeck C# plugin; graphical UI later (Electron is a candidate)**
+- [x] Decide UI stack — **Textual TUI + Loupedeck C# plugin; graphical UI later (stack not chosen yet)**
 - [x] Read through Microsoft `sysvad` sample driver and understand the structure
 - [x] Write a minimal WDM virtual audio device that appears in Windows (driver builds; not signed)
 - [x] Get WASAPI loopback capture working — capture what's playing on a device
@@ -144,7 +144,7 @@ better than Windows Sonic.
 
 ## Phase 5 — UI
 
-**Stack: Electron.** Talks to the same REST API and WebSocket as the CLI — no special IPC needed.
+**Stack: not chosen yet** (the early Electron stub was removed in 0.3.0). Whatever it is, it talks to the same REST API, SSE and WebSocket as every other client — no special IPC needed.
 
 **Goal:** A control panel that's actually good to use.
 

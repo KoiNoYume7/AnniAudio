@@ -52,19 +52,38 @@ build\driver\release\AnniAudioCable.cat
 
 ## Development install
 
-1. Enable test signing mode: `.\driver\tools\dev-mode.ps1` then reboot.
-2. Import the test cert: `.\driver\tools\install-cert.ps1`
-3. Install the driver: `.\driver\tools\install-driver.ps1`
+Windows 11 only loads kernel drivers that Microsoft has signed. For development,
+enable **test signing** and use the self-signed certificate in `certs/`.
+`driver/tools/anniaudio.ps1` wraps the individual scripts:
+
+```powershell
+.\driver\tools\anniaudio.ps1 dev-mode      # enable test signing; reboot when prompted
+.\driver\tools\anniaudio.ps1 install       # generate the INF, build, trust the test cert, install each cable
+.\driver\tools\anniaudio.ps1 status        # what is installed
+.\driver\tools\anniaudio.ps1 uninstall
+.\driver\tools\anniaudio.ps1 gaming-mode   # disable test signing again; reboot when prompted
+```
+
+Many games with anti-cheat refuse to start while test signing is on, which is
+what `gaming-mode` is for. Test the driver in a virtual machine (Hyper-V) rather
+than on your daily machine. The individual scripts are listed in
+[docs/SCRIPTS.md](../docs/SCRIPTS.md).
 
 ## Distribution
 
-For the driver to load on a normal Windows 11 install (Secure Boot, anti-cheat),
-it must be **Microsoft attestation signed**. That requires an EV code signing
-certificate and a Windows Hardware Dev Center account. See `README.md` for the
-signing discussion.
+To load on a normal Windows 11 install (Secure Boot, anti-cheat), the driver must
+be **Microsoft attestation signed**:
+
+1. Buy an **EV code signing certificate** (roughly $220–$280 a year at the low end).
+2. Register a Windows Hardware Dev Center account with it.
+3. Submit `AnniAudioCable.sys` and `AnniAudioCable.inf` as a signed `.cab`.
+4. Microsoft returns a signed package that loads on any Windows 11 machine.
+
+That cost is why the driver waits until the rest of the product is ready.
 
 ## Current status
 
-The driver builds, but is **not signed** and therefore not used by the daily
-mixer path. Daily use currently relies on third-party virtual cables + WASAPI
-loopback capture.
+The driver builds, but it is **not signed**, so it is not part of daily use. The
+mixer works without it: it captures applications per process and devices via
+WASAPI. The planned single-cable mode and the installer will use this driver once
+it is attestation-signed (see [docs/ROADMAP.md](../docs/ROADMAP.md)).

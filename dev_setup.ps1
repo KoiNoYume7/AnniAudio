@@ -21,8 +21,9 @@
 # Anni Dev Environment Setup
 # --------------------------
 # Template for bootstrapping a fresh Windows dev machine.
-# Copy `dev_setup.bat`, `dev_setup.ps1` and `.assets/` to a project root and edit
-# the `$script:Components` and `$script:PythonPackages` lists below.
+# Copy `dev_setup.bat` and `dev_setup.ps1` to a project root and edit the
+# `$script:Components` and `$script:PythonPackages` lists below. Logging and the
+# banner come from the shared modules in ..\Anni\powershell (or $env:ANNI_ROOT).
 #
 # Usage:
 #   .\dev_setup.bat                (interactive, prompts before each install)
@@ -60,14 +61,18 @@ $ErrorActionPreference = 'Stop'
 
 # ------- Section: AnniLog bootstrap ------- #
 
-$anniLogPath = Join-Path $PSScriptRoot '.assets' 'AnniLog.psm1'
+# The shared PowerShell modules live in the Anni repository next to this one
+# (..\Anni\powershell); ANNI_ROOT points elsewhere if it is cloned elsewhere.
+$anniRoot = if ($env:ANNI_ROOT) { $env:ANNI_ROOT } else { Join-Path $PSScriptRoot '..' 'Anni' }
+$anniLogPath = Join-Path $anniRoot 'powershell' 'AnniLog' 'AnniLog.psd1'
 if (Test-Path $anniLogPath) {
-    Import-Module $anniLogPath
+    Import-Module $anniLogPath -Force
 } else {
     # Console-only fallback so the script still runs if the module is missing.
     function Write-AnniLog { param([string]$Level = 'INFO', [string]$Message) Write-Host "[$Level] $Message" }
     function Close-AnniLog {}
-    Write-Warning "AnniLog module not found at $anniLogPath; logging to console only."
+    function Initialize-AnniLog { param([string]$LogFilePath, [string]$LogLevel, [switch]$EnableStopwatch) }
+    Write-Warning "AnniLog module not found at $anniLogPath (clone the Anni repo next to this one); logging to console only."
 }
 
 $script:ProjectName = 'AnniAudio'     # Change to your project name
@@ -170,17 +175,17 @@ $script:Components = @(
         }
     }
     @{
-        Name     = 'Python 3.10+'
+        Name     = 'Python 3.11+'
         WingetId = 'Python.Python.3.13'   # or 'Microsoft.Python.3.12' if you prefer
         Test     = {
-            # >=3.10 because e.g. winappaudiorouter requires it. The resolved
+            # >=3.11 because the anniaudio package (pyproject.toml) requires it. The resolved
             # interpreter is stored in $script:PythonExe for the pip stage.
             $script:PythonExe = $null
             $best = Resolve-DevPython
             if (-not $best) { Write-AnniLog -Level DEBUG -Message 'no python interpreter found'; return $false }
             Write-AnniLog -Level DEBUG -Message "newest python: $($best.Exe) ($($best.Major).$($best.Minor))"
-            if ($best.Major -lt 3 -or $best.Minor -lt 10) {
-                Write-AnniLog -Level DEBUG -Message "python $($best.Major).$($best.Minor) is below required 3.10"
+            if ($best.Major -lt 3 -or $best.Minor -lt 11) {
+                Write-AnniLog -Level DEBUG -Message "python $($best.Major).$($best.Minor) is below required 3.11"
                 return $false
             }
             $script:PythonExe = $best.Exe
@@ -188,8 +193,9 @@ $script:Components = @(
         }
     }
     @{
-        Name     = '.NET 8 SDK'
-        WingetId = 'Microsoft.DotNet.SDK.8'
+        # The Logi Plugin Service runs on .NET 10, so the Loupedeck plugin must too.
+        Name     = '.NET 10 SDK'
+        WingetId = 'Microsoft.DotNet.SDK.10'
         Test     = {
             $dotnet = Find-DevExe 'dotnet' @(
                 "$env:ProgramFiles\dotnet\dotnet.exe",
@@ -198,7 +204,7 @@ $script:Components = @(
             if (-not $dotnet) { return $false }
             $sdks = & $dotnet --list-sdks 2>&1
             Write-AnniLog -Level DEBUG -Message "dotnet --list-sdks returned:`n$($sdks -join "`n")"
-            return [bool]($sdks | Select-String -Pattern '^8\.')
+            return [bool]($sdks | Select-String -Pattern '^10\.')
         }
     }
     @{
@@ -268,7 +274,7 @@ $script:Components = @(
 )
 
 # Optional: pip packages required by the project, installed into the newest
-# Python interpreter (>=3.10) after it is present. Each entry maps the pip
+# Python interpreter (>=3.11) after it is present. Each entry maps the pip
 # package name to the module name used for the presence check:
 #   @{ Pip = 'windows-curses'; Import = 'curses' }
 # The anniaudio Python package (src/anniaudio) and its dev tools; the same set
@@ -381,10 +387,10 @@ function Install-PythonPackages {
     # shell's PATH predates it.
     if (-not $script:PythonExe) {
         $best = Resolve-DevPython
-        if ($best -and $best.Major -ge 3 -and $best.Minor -ge 10) { $script:PythonExe = $best.Exe }
+        if ($best -and $best.Major -ge 3 -and $best.Minor -ge 11) { $script:PythonExe = $best.Exe }
     }
     if (-not $script:PythonExe) {
-        Write-AnniLog -Level WARNING -Message 'No Python >= 3.10 found; skipping Python packages.'
+        Write-AnniLog -Level WARNING -Message 'No Python >= 3.11 found; skipping Python packages.'
         return
     }
     Write-AnniLog -Level INFO -Message "Using Python at $script:PythonExe for pip packages."
@@ -437,10 +443,10 @@ $exitCode = 0
 
 try {
     # Banner
-    $artPath = Join-Path $PSScriptRoot '.assets' 'AnniArt.ps1'
+    $artPath = Join-Path $anniRoot 'powershell' 'AnniArt' 'AnniArt.psd1'
     Write-AnniLog -Level DEBUG -Message "Looking for AnniArt at: $artPath"
     if (Test-Path $artPath) {
-        . $artPath
+        Import-Module $artPath -Force
         Show-AnniArt
     } else {
         Write-AnniLog -Level WARNING -Message 'AnniArt not found; skipping banner.'
