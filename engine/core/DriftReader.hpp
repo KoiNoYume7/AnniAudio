@@ -89,6 +89,9 @@ public:
     // Current target including any boost from late packets, in ms.
     double targetMs() const { return targetMs_; }
     bool priming() const { return priming_; }
+    // The source position (ring frame index, fractional) played at the first
+    // frame of the last block read, including the filter's delay.
+    double blockStartFrame() const { return blockStart_; }
     uint64_t underruns() const { return underruns_; }
     uint64_t resyncs() const { return resyncs_; }
 
@@ -101,6 +104,7 @@ private:
     double ratio_ = 1.0;
     double fill_ = 0.0; // smoothed, frames
     double integralPpm_ = 0.0;
+    double blockStart_ = 0.0;
     bool fillValid_ = false;
     bool priming_ = true;
     bool started_ = false;      // has played since the last reset

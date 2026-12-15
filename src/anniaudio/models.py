@@ -63,6 +63,7 @@ class Input:
     status: str = "idle"  # active | idle | offline | error
     error: str = ""
     pid: int = 0  # process an application input is capturing right now; 0 = none
+    capture_ms: float = 0.0  # measured: age of captured audio on arrival; 0 = unknown
 
     @property
     def follows_app(self) -> bool:
@@ -87,6 +88,7 @@ class Input:
             status=device_status(j),
             error=j.get("error", ""),
             pid=int(j.get("pid", 0)),
+            capture_ms=float(j.get("captureMs", 0.0)),
         )
 
 
@@ -143,6 +145,9 @@ class Output:
     buffer_ms: float = 0.0  # measured: audio queued at the device
     source_ms: float = 0.0  # measured: audio waiting at the sources feeding it
     drift_ppm: float = 0.0  # measured: largest clock correction among them
+    # measured: a source's recording to Windows' playback (slowest source); 0 = unknown
+    path_ms: float = 0.0
+    sound_test: SoundTest | None = None  # the last good sound test
 
     @property
     def effective_latency_ms(self) -> int:
@@ -165,6 +170,46 @@ class Output:
             buffer_ms=float(j.get("bufferMs", 0.0)),
             source_ms=float(j.get("sourceMs", 0.0)),
             drift_ppm=float(j.get("driftPpm", 0.0)),
+            path_ms=float(j.get("pathMs", 0.0)),
+            sound_test=SoundTest.from_json(j["soundTest"]) if j.get("soundTest") else None,
+        )
+
+
+@dataclass(frozen=True)
+class SoundTest:
+    """A sound test: a sweep played on an output and heard by a mic."""
+
+    ok: bool
+    error: str = ""
+    output: str = ""
+    input: str = ""
+    after_windows_ms: float = 0.0  # Windows' playback to the mic's recording
+    queue_ms: float = 0.0  # the mixer's part: queued at the device
+    path_ms: float = 0.0  # a source's recording to Windows' playback; 0 = none playing
+    spread_ms: float = 0.0
+    heard: int = 0
+    repeats: int = 3
+    at: int = 0  # Unix time
+
+    @property
+    def total_ms(self) -> float:
+        """A source's sound to the mic (the path when something played, else the queue)."""
+        return (self.path_ms or self.queue_ms) + self.after_windows_ms
+
+    @classmethod
+    def from_json(cls, j: dict[str, Any]) -> SoundTest:
+        return cls(
+            ok=bool(j.get("ok")),
+            error=j.get("error", ""),
+            output=j.get("output", ""),
+            input=j.get("input", ""),
+            after_windows_ms=float(j.get("afterWindowsMs", 0.0)),
+            queue_ms=float(j.get("queueMs", 0.0)),
+            path_ms=float(j.get("pathMs", 0.0)),
+            spread_ms=float(j.get("spreadMs", 0.0)),
+            heard=int(j.get("heard", 0)),
+            repeats=int(j.get("repeats", 3)),
+            at=int(j.get("at", 0)),
         )
 
 

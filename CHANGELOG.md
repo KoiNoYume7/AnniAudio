@@ -16,6 +16,25 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.10.1] - unreleased
+
+### Added
+- **Latency is measured, not estimated.** Each output reports `pathMs`: the
+  time from the moment a source's audio was recorded to the moment the device
+  plays it, from Windows' own timestamps (capture packet timestamps and the
+  device's play position). It covers everything inside Windows, including its
+  audio engine and the driver, which `bufferMs` + `sourceMs` left out. Inputs
+  report `captureMs`, how old captured audio is when it reaches the mixer. The
+  TUI's output detail line shows the measured path.
+- **Sound test** (`POST /api/outputs/sound-test`, TUI `T` on an output):
+  plays a short chirp three times and times it with a mic, which measures what
+  Windows cannot see: a Bluetooth link, the speaker, a TV's processing and the
+  mic's own delay. The chirp is found by cross-correlation, earliest strong
+  peak first (the direct sound, not a louder echo), to a fraction of a
+  millisecond; the repeats must agree within 2 ms. It makes a sound, so it only
+  runs when asked and never on a muted output; the result stays on the output
+  (`soundTest`) until the mixer restarts.
+
 ## [0.10.0] - unreleased
 
 ### Changed

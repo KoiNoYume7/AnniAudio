@@ -156,6 +156,8 @@ uint32_t DriftReader::read(MultiReaderRingBuffer& ring, float* dst, uint32_t fra
     if (window_.size() < need * kChannels) window_.resize(need * kChannels);
     ring.peek(window_.data(), need * kChannels, cursor_);
     const auto& table = kernels();
+    // Output k sits at tap kTaps/2 - 1 + fraction of its window.
+    blockStart_ = static_cast<double>(cursor_ / kChannels) + frac_ + (kTaps / 2 - 1);
     double pos = frac_;
     for (uint32_t k = 0; k < frames; ++k) {
         const auto i = static_cast<size_t>(pos);

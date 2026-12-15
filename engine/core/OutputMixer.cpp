@@ -138,6 +138,7 @@ public:
     uint32_t latencyMs() const { return latencyMs_.load(); }
     float bufferedMs() const { return bufferedMs_.load(); }
     float sourceMs() const { return sourceMs_.load(); }
+    float pathMs() const { return pathMs_.load(); }
     float driftPpm() const { return driftPpm_.load(); }
     float heldPeak() const { return heldPeak_.get(); }
     void removeGroupBus(const GroupBus* bus)
@@ -189,6 +190,34 @@ private:
     ComPtr<IMMDevice> renderDev_;
     ComPtr<IAudioClient> renderAC_;
     ComPtr<IAudioRenderClient> renderSvc_;
+    ComPtr<IAudioClock> clock_;
+    UINT64 clockFreq_ = 0;
+    uint64_t framesWritten_ = 0; // since the stream's position last reset
+    std::atomic<float> pathMs_{ 0.0f };
+    int64_t playTimeOfNextFrame();
+
+public:
+    // Sound test signal: the control thread fills testSignal_ and sets the
+    // state to kTestPending; the render thread plays it and ends in kTestDone.
+    enum { kTestIdle, kTestPending, kTestPlaying, kTestDone };
+    std::vector<float> testSignal_;
+    size_t testPos_ = 0;
+    std::atomic<int> testState_{ kTestIdle };
+    std::atomic<int64_t> testWrittenAt_{ 0 };
+    std::atomic<int64_t> testPlayAt_{ 0 };
+    bool playTestSignal(std::vector<float> signal)
+    {
+        int s = testState_.load();
+        if (s == kTestPending || s == kTestPlaying) return false;
+        testSignal_ = std::move(signal);
+        testPos_ = 0;
+        testWrittenAt_.store(0);
+        testPlayAt_.store(0);
+        testState_.store(kTestPending, std::memory_order_release);
+        return true;
+    }
+
+private:
     WfxPtr renderFmt_;
 
     // The device's Windows volume control; null if it has none.
@@ -278,6 +307,25 @@ float OutputMixer::bufferedMs() const
 uint32_t OutputMixer::effectiveLatencyMs() const
 {
     return p->effectiveLatencyMs();
+}
+
+bool OutputMixer::playTestSignal(std::vector<float> signal)
+{
+    return p->playTestSignal(std::move(signal));
+}
+
+OutputMixer::TestSignalTiming OutputMixer::testSignalTiming() const
+{
+    TestSignalTiming t;
+    t.done = p->testState_.load() == Impl::kTestDone;
+    t.writtenAt = p->testWrittenAt_.load();
+    t.playAt = p->testPlayAt_.load();
+    return t;
+}
+
+float OutputMixer::pathMs() const
+{
+    return p->pathMs();
 }
 
 float OutputMixer::sourceMs() const
@@ -432,6 +480,12 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
         renderAC_.Reset();
         return false;
     }
+    // The device's play position, for measuring latency; optional.
+    clockFreq_ = 0;
+    framesWritten_ = 0;
+    if (SUCCEEDED(renderAC_->GetService(IID_PPV_ARGS(&clock_))) && clock_) {
+        if (FAILED(clock_->GetFrequency(&clockFreq_))) clockFreq_ = 0;
+    }
 
     outputName_ = friendlyName(renderDev_.Get());
     if (outputName_.empty()) outputName_ = outputHint;
@@ -477,6 +531,7 @@ void OutputMixer::Impl::stop()
     if (started_.load() && renderAC_) {
         renderAC_->Stop();
         renderAC_->Reset(); // drop queued audio so a later start() begins clean
+        framesWritten_ = 0; // Reset() also rewinds the play position
         started_.store(false);
     }
 
@@ -570,6 +625,7 @@ void OutputMixer::Impl::release()
         renderEvent_ = nullptr;
     }
     renderSvc_.Reset();
+    clock_.Reset();
     renderAC_.Reset();
     renderDev_.Reset();
     enumerator_.Reset();
@@ -619,6 +675,7 @@ void OutputMixer::Impl::processRender()
     }
     if (toWrite == 0) return;
 
+    const int64_t playAt = playTimeOfNextFrame();
     BYTE* buf = nullptr;
     if (FAILED(renderSvc_->GetBuffer(toWrite, &buf))) return;
 
@@ -634,13 +691,15 @@ void OutputMixer::Impl::processRender()
     }
 
     float fillSum = 0.0f;
+    float worstPath = 0.0f;
     int filled = 0;
     float worstPpm = 0.0f;
     for (auto& bus : localBuses) {
         if (!bus) continue;
         std::fill_n(groupBuf_.data(), outSamples, 0.0f);
-        bus->mix(groupBuf_.data(), toWrite, renderRate_, renderCh_);
+        bus->mix(groupBuf_.data(), toWrite, renderRate_, renderCh_, playAt);
         for (size_t i = 0; i < outSamples; ++i) mixBuf_[i] += groupBuf_[i];
+        worstPath = std::max(worstPath, bus->pathMs());
         if (const float f = bus->sourceFillMs(); f > 0.0f) {
             fillSum += f;
             ++filled;
@@ -648,6 +707,12 @@ void OutputMixer::Impl::processRender()
         }
     }
     sourceMs_.store(filled ? fillSum / static_cast<float>(filled) : 0.0f);
+    if (worstPath > 0.0f) {
+        const float prev = pathMs_.load();
+        pathMs_.store(prev == 0.0f ? worstPath : prev + 0.05f * (worstPath - prev));
+    } else if (filled == 0) {
+        pathMs_.store(0.0f);
+    }
     driftPpm_.store(worstPpm);
 
     // OutputMixer always initializes a 48 kHz stereo float format with
@@ -660,9 +725,27 @@ void OutputMixer::Impl::processRender()
     float vol = linked ? 1.0f : masterVolume_.load();
     float ceiling = kLimiterCeiling;
 
+    // The sound test's signal, from its first frame in this block.
+    const float* test = nullptr;
+    size_t testFrames = 0;
+    int ts = testState_.load(std::memory_order_acquire);
+    if (ts == kTestPending) {
+        testWrittenAt_.store(qpcNow100ns());
+        testPlayAt_.store(playAt);
+        testState_.store(kTestPlaying);
+        ts = kTestPlaying;
+    }
+    if (ts == kTestPlaying) {
+        test = testSignal_.data() + testPos_;
+        testFrames = std::min<size_t>(toWrite, testSignal_.size() - testPos_);
+        testPos_ += testFrames;
+        if (testPos_ >= testSignal_.size()) testState_.store(kTestDone);
+    }
+
     float maxAbs = 0.0f;
     for (size_t i = 0; i < outSamples; ++i) {
         float v = muted ? 0.0f : mixBuf_[i] * vol;
+        if (test && !muted && i / renderCh_ < testFrames) v += test[i / renderCh_];
         fbuf[i] = v;
         float a = std::fabs(v);
         if (a > maxAbs) maxAbs = a;
@@ -700,6 +783,22 @@ void OutputMixer::Impl::processRender()
     masterRms_.store(outSamples > 0 ? std::sqrt(sumSq / static_cast<float>(outSamples)) : 0.0f);
 
     renderSvc_->ReleaseBuffer(toWrite, 0);
+    framesWritten_ += toWrite;
+}
+
+int64_t OutputMixer::Impl::playTimeOfNextFrame()
+{
+    // GetPosition: how far the device has played (in clockFreq_ units) and
+    // when (QPC, 100 ns). The next frame written plays once everything written
+    // before it has played. 0 = unknown.
+    if (!clock_ || clockFreq_ == 0) return 0;
+    UINT64 pos = 0;
+    UINT64 qpc = 0;
+    if (FAILED(clock_->GetPosition(&pos, &qpc)) || qpc == 0) return 0;
+    const double played = static_cast<double>(pos) * renderRate_ / static_cast<double>(clockFreq_);
+    const double ahead = static_cast<double>(framesWritten_) - played;
+    if (ahead < 0.0) return 0;
+    return static_cast<int64_t>(qpc) + static_cast<int64_t>(ahead * 1e7 / renderRate_);
 }
 
 } // namespace anniaudio::core

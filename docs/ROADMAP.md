@@ -221,11 +221,16 @@ ones (VB-Cable, VAC) and recommend one; never bundle them.
 ### 0.10 — Speed
 - [x] Low latency (~30 ms) by default on all outputs — 0.10.0
 - [x] Drift correction (adaptive resampling) instead of skipping ahead — 0.10.0
-- [ ] Measure end-to-end latency; target at most 20–30 ms more than plain Windows
-      (Bluetooth adds ~150–200 ms by itself, unavoidably). 0.10.0 reports the
-      mixer's own part per output (`bufferMs` + `sourceMs`, about 40 ms plus the
-      capture period); a real measurement needs a free cable line. Getting under
-      the target needs shorter device periods (`IAudioClient3`)
+- [x] Measure end-to-end latency — 0.10.1: every output reports the measured
+      path inside Windows (`pathMs`, from Windows' timestamps), and the sound
+      test (TUI `T`) times a chirp with a mic for what comes after (Bluetooth,
+      the speaker, the mic)
+- [ ] Target at most 20–30 ms more than plain Windows (Bluetooth adds
+      ~150–200 ms by itself, unavoidably). Measured in 0.10.1: a mic to the
+      speakers or a cable takes about 67 ms inside Windows with the mixer (2 ms
+      capture, 10 at the source, 30 queued, the rest Windows' engine and the
+      driver). Getting under the target needs shorter device periods
+      (`IAudioClient3`) and less queued
 - [ ] TUI responsiveness: a key press is visible within 50 ms on a weak laptop.
       0.10.0 measured first: the cost was repainting, not the state messages
       (2 ms each), so no deltas or separate meter stream; instead only changed

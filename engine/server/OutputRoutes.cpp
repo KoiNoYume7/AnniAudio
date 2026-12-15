@@ -90,6 +90,51 @@ void MixerControlServer::Impl::registerOutputRoutes()
         res.status = 204;
     });
 
+    // Sound test: plays a short sweep on the output and listens with a mic
+    // (blocks for about 4 s). A measurement that fails (not heard) is a 200
+    // with ok = false and the reason; a bad request is an error status.
+    svr.Post("/api/outputs/sound-test", [this](const httplib::Request& req, httplib::Response& res) {
+        nlohmann::json body;
+        try {
+            body = nlohmann::json::parse(req.body);
+        } catch (const std::exception&) {
+            sendError(res, 400, "invalid JSON body");
+            return;
+        }
+        if (!body.is_object() || !body.contains("name")) {
+            sendError(res, 400, "missing required field 'name'");
+            return;
+        }
+        if (!checkString(body, "name", res) || !checkString(body, "input", res) ||
+            !checkPercent(body, "level", 100.0f, res))
+            return;
+        const std::string name = body["name"].get<std::string>();
+        const std::string input = body.value("input", std::string());
+        const float level = body.contains("level") ? body["level"].get<float>() / 100.0f : 0.3f;
+        if (level <= 0.0f) {
+            sendError(res, 400, "'level' must be above 0");
+            return;
+        }
+        const auto snap = matrix.snapshot();
+        const auto it = std::find_if(snap.outputs.begin(), snap.outputs.end(),
+                                     [&](const OutputSnapshot& o) { return o.name == name; });
+        if (it == snap.outputs.end()) {
+            sendError(res, 404, "output not found");
+            return;
+        }
+        if (it->status == "offline" || it->status == "error") {
+            sendError(res, 409, "the output is " + it->status);
+            return;
+        }
+        if (it->muted) {
+            sendError(res, 409, "the output is muted");
+            return;
+        }
+        const SoundTestResult r = matrix.runSoundTest(name, input, level);
+        if (r.ok) markDirty();
+        sendJson(res, toJson(r));
+    });
+
     svr.Post("/api/outputs/master", [this](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body;
         try {

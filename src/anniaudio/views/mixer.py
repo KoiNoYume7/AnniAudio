@@ -98,11 +98,21 @@ def latency_line(o: Output) -> str:
     setting = f"{o.latency_ms} ms" if o.latency_ms else f"{DEFAULT_LATENCY_MS} ms (default)"
     out = f"latency {setting}"
     if o.buffer_ms:
-        out += f" · {o.buffer_ms:.0f} ms queued"
-        if o.source_ms:
-            out += f" + {o.source_ms:.0f} ms at the sources"
+        if o.path_ms:
+            out += f" · measured {o.path_ms:.0f} ms source → device"
+            out += f" ({o.buffer_ms:.0f} queued, {o.source_ms:.0f} at the sources)"
+        else:
+            out += f" · {o.buffer_ms:.0f} ms queued"
+            if o.source_ms:
+                out += f" + {o.source_ms:.0f} ms at the sources"
         if abs(o.drift_ppm) >= 1:
             out += f" · clock {o.drift_ppm:+.0f} ppm"
+    st = o.sound_test
+    if st:
+        total = (o.path_ms or st.path_ms or st.queue_ms) + st.after_windows_ms
+        out += (
+            f"\nsound test (T): +{st.after_windows_ms:.0f} ms after Windows, ~{total:.0f} ms in all"
+        )
     return out
 
 
@@ -271,6 +281,7 @@ class MixerView(View):
         Binding("W", "windows_volume", "Win volume", show=False),
         Binding("P", "mic_path", "Mic path", show=False),
         Binding("L", "latency", "Latency", show=False),
+        Binding("T", "sound_test", "Sound test", show=False),
         Binding("s", "save_preset", "Save", show=False),
         Binding("R", "refresh", "Refresh", show=False),
         Binding("question_mark", "help", "Keys"),
@@ -1367,6 +1378,56 @@ class MixerView(View):
         )
 
     @work(exclusive=True, group="mx-dialog")
+    async def action_sound_test(self) -> None:
+        o = self.selected()
+        if not isinstance(o, Output):
+            self.app.notify("Select an output (Tab) first.", severity="warning")
+            return
+        if o.muted or o.status in ("offline", "error"):
+            self.app.notify(f"{o.name} is {'muted' if o.muted else o.status}.", severity="warning")
+            return
+        mics = [e for e in self.endpoints if not e.is_render]
+        # Real mics first, the Windows default on top; cables cannot hear anything.
+        mics.sort(key=lambda e: (looks_like_cable(e.name), not e.is_default, e.name.lower()))
+        if not mics:
+            self.app.notify("No recording device to listen with.", severity="error")
+            return
+        mic = await self.app.push_screen_wait(
+            PickScreen(
+                "Listen with which mic?",
+                [(f"{e.name}{'  (default)' if e.is_default else ''}", e.name) for e in mics],
+            )
+        )
+        if mic is None:
+            return
+        ok = await self.app.push_screen_wait(
+            ConfirmScreen(
+                f"Sound test on {o.name}\n\n"
+                f"Plays three short chirps at 30 % (the Windows volume of {o.name} applies) "
+                f"and times them with {mic}. Headphones: hold an ear cup to the mic. "
+                "Measures what Windows cannot see: Bluetooth, the speaker, the mic.",
+                yes="Play the test",
+            )
+        )
+        if not ok:
+            return
+        self.app.notify(f"Sound test on {o.name}: listening…", timeout=4)
+        try:
+            r = await self.anni.client.sound_test(o.name, mic)
+        except MixerError as e:
+            self.anni.report_error(e)
+            return
+        if not r.ok:
+            self.app.notify(f"Sound test on {o.name}: {r.error}", severity="warning", timeout=10)
+            return
+        self.app.notify(
+            f"{o.name}: {r.after_windows_ms:.0f} ms after Windows (Bluetooth, speaker, mic), "
+            f"~{r.total_ms:.0f} ms in all · {r.heard}/{r.repeats} heard, "
+            f"repeats within {r.spread_ms:.1f} ms",
+            timeout=15,
+        )
+
+    @work(exclusive=True, group="mx-dialog")
     async def action_mic_path(self) -> None:
         st = self.state
         if st is None:
@@ -1874,6 +1935,7 @@ class MixerHelp(ModalScreen[None]):
 [b]O[/b] one-cable mode: every app plays into one cable; new apps join a group by themselves
 [b]W[/b] output follows its Windows volume (default) or keeps its own
 [b]L[/b] output latency (default 30 ms; up to 200 ms, the most robust)
+[b]T[/b] sound test: plays three chirps and times them with a mic (Bluetooth, speaker, mic)
 [b]P[/b] mic path: your processed mic into a cable that apps use as their microphone
 
 [dim]Per-app routing only takes effect when the app restarts its audio stream.[/dim]"""

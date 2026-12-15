@@ -62,7 +62,12 @@ public:
     // Fill `dst` (interleaved `channels` x `frames`) with the mixed group signal.
     // `rate` is the destination sample rate. The first call sizes internal scratch
     // buffers; after that it is allocation-free.
-    void mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels);
+    // `playAt` is when dst's first frame will play (QPC, 100 ns; 0 = unknown),
+    // for measuring pathMs().
+    void mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels, int64_t playAt = 0);
+    // From the last mix(): recording to playback of the slowest source (ms;
+    // 0 = unknown). See OutputMixer::pathMs.
+    float pathMs() const { return pathMs_.load(); }
 
     // Current inputs feeding this bus.
     std::vector<InputProcessor*> inputProcessors() const;
@@ -106,6 +111,7 @@ private:
     std::atomic<uint64_t> underruns_{ 0 };
     std::atomic<float> fillMs_{ 0.0f };
     std::atomic<float> driftPpm_{ 0.0f };
+    std::atomic<float> pathMs_{ 0.0f };
     std::atomic<uint32_t> maxLagMs_{ kMaxLagMs };
     std::atomic<uint32_t> keepLagMs_{ kKeepLagMs };
 };

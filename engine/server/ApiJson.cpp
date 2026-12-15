@@ -40,6 +40,7 @@ nlohmann::json toJson(const InputSnapshot& in)
     j["hrtfPath"] = in.hrtfPath;
     j["peak"] = in.peak;
     j["rms"] = in.rms;
+    j["captureMs"] = in.captureMs;
     j["status"] = in.status;
     j["error"] = in.error;
     j["pid"] = in.pid;
@@ -64,6 +65,24 @@ nlohmann::json toJson(const GroupSnapshot& g)
     return j;
 }
 
+nlohmann::json toJson(const SoundTestResult& r)
+{
+    nlohmann::json j;
+    j["ok"] = r.ok;
+    if (!r.ok) j["error"] = r.error;
+    j["output"] = r.output;
+    j["input"] = r.input;
+    j["afterWindowsMs"] = r.afterWindowsMs;
+    j["queueMs"] = r.queueMs;
+    j["pathMs"] = r.pathMs;
+    j["spreadMs"] = r.spreadMs;
+    j["heard"] = r.heard;
+    j["repeats"] = AudioMixerMatrix::kSoundTestRepeats;
+    j["snr"] = r.snr;
+    j["at"] = r.at;
+    return j;
+}
+
 nlohmann::json toJson(const OutputSnapshot& o)
 {
     nlohmann::json j;
@@ -76,6 +95,8 @@ nlohmann::json toJson(const OutputSnapshot& o)
     j["bufferMs"] = o.bufferMs;
     j["sourceMs"] = o.sourceMs;
     j["driftPpm"] = o.driftPpm;
+    j["pathMs"] = o.pathMs;
+    j["soundTest"] = o.hasSoundTest ? toJson(o.soundTest) : nlohmann::json(nullptr);
     j["groupIds"] = o.groupIds;
     j["masterPeak"] = o.masterPeak;
     j["masterRms"] = o.masterRms;

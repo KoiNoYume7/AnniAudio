@@ -108,7 +108,8 @@ endif()
 add_library(audio_dsp STATIC
     dsp/eq.cpp
     dsp/noise_suppressor.cpp
-    dsp/spatializer.cpp)
+    dsp/spatializer.cpp
+    dsp/sweep_finder.cpp)
 target_include_directories(audio_dsp PUBLIC dsp third_party/rnnoise/include)
 target_link_libraries(audio_dsp PUBLIC rnnoise kissfft mysofa)
 

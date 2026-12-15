@@ -171,6 +171,15 @@ Each element is an `OutputSnapshot`:
   source that stops (an app goes quiet) is waited for, and when a packet comes
   late the source keeps a few ms more in hand from then on. Only after a long
   stall, such as sleep and resume, does the mixer skip ahead.
+
+  `pathMs` (runtime) is the whole delay inside Windows, measured rather than
+  added up: from the moment a source's audio was recorded (the capture
+  device's packet timestamps) to the moment this device plays it (its play
+  position), for the slowest source. It includes Windows' audio engine and the
+  driver, so it is more than `bufferMs` + `sourceMs`. What happens after the
+  driver (a Bluetooth link, the speaker, a TV's picture processing) is not in
+  it: the sound test (`POST /api/outputs/sound-test`, TUI `T`) measures that
+  with a mic and keeps the result as `soundTest`.
 - `groupIds` (array of uint32, runtime) — groups currently feeding this output.
 - `masterPeak` / `masterRms` (float, runtime) — output post-master levels.
 

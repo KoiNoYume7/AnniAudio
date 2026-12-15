@@ -38,6 +38,7 @@ namespace anniaudio::core::api {
 nlohmann::json toJson(const InputSnapshot& in);
 nlohmann::json toJson(const GroupSnapshot& g);
 nlohmann::json toJson(const OutputSnapshot& o);
+nlohmann::json toJson(const SoundTestResult& r);
 nlohmann::json toJson(const EndpointInfo& e);
 nlohmann::json toJson(const ApplicationInfo& a);
 nlohmann::json toJson(const anniaudio::log::Entry& e);

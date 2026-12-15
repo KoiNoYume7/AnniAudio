@@ -80,6 +80,13 @@ public:
     float peak() const;
     float rms() const;
 
+    // How old the newest captured audio is when it reaches the mixer, from
+    // WASAPI's packet timestamps (ms, smoothed; 0 before the first packet or
+    // when the device gives no timestamps). The capture side of the latency.
+    float captureMs() const;
+    // When each sample of outputRing() was recorded.
+    const SampleClock& sampleClock() const;
+
     // True once the capture endpoint disappeared (unplugged, disabled, process
     // exited). The capture thread has stopped; re-create the processor to retry.
     bool deviceLost() const;

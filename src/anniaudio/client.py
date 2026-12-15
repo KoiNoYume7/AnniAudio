@@ -47,6 +47,7 @@ from .models import (
     MicPathStatus,
     MixerState,
     SingleCableStatus,
+    SoundTest,
 )
 from .paths import DEFAULT_PORT
 
@@ -105,17 +106,28 @@ class MixerClient:
 
     # -- plumbing ---------------------------------------------------------
     async def call(
-        self, method: str, path: str, body: Any = None, params: dict[str, Any] | None = None
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        params: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         """Like :meth:`request`, for endpoints that answer with a JSON object."""
-        data = await self.request(method, path, body, params)
+        data = await self.request(method, path, body, params, timeout)
         return data if isinstance(data, dict) else {}
 
     async def request(
-        self, method: str, path: str, body: Any = None, params: dict[str, Any] | None = None
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        params: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> Any:
+        extra: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
         try:
-            r = await self._http.request(method, path, json=body, params=params)
+            r = await self._http.request(method, path, json=body, params=params, **extra)
         except httpx.TransportError as e:
             raise MixerUnavailable(
                 f"mixer not reachable on {self.base_url} ({type(e).__name__})"
@@ -241,6 +253,16 @@ class MixerClient:
         if latency_ms is not None:
             body["latencyMs"] = latency_ms
         return await self.call("POST", "/api/outputs/master", body)
+
+    async def sound_test(self, name: str, input: str = "", level: float = 30.0) -> SoundTest:
+        """Play a short sweep on an output and time it with a mic (about 4 s).
+        Makes a sound. A failed measurement comes back with ok False."""
+        body: dict[str, Any] = {"name": name, "level": level}
+        if input:
+            body["input"] = input
+        return SoundTest.from_json(
+            await self.call("POST", "/api/outputs/sound-test", body, timeout=20.0)
+        )
 
     # -- scenes / presets / lifecycle --------------------------------------
     async def save_scene(self, name: str) -> None:

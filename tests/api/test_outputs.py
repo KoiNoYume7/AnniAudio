@@ -101,3 +101,30 @@ def test_delete_output_disconnects_groups(api, out):
     assert api.request("DELETE", "/api/outputs", json={"name": out}).status_code == 204
     assert find(state(api)["groups"], id=gid)["outputIds"] == []
     assert api.request("DELETE", "/api/outputs", json={"name": out}).status_code == 404
+
+
+def test_sound_test_refuses_bad_requests(api, out):
+    # Every case is refused before anything plays (the output stays muted).
+    r = api.post("/api/outputs/sound-test", json={})
+    assert r.status_code == 400
+    r = api.post("/api/outputs/sound-test", json={"name": "No Such Output 123"})
+    assert r.status_code == 404
+    r = api.post("/api/outputs/sound-test", json={"name": out, "level": 0})
+    assert r.status_code == 400
+    r = api.post("/api/outputs/sound-test", json={"name": out, "level": 150})
+    assert r.status_code == 400
+    r = api.post("/api/outputs/sound-test", json={"name": out, "input": 5})
+    assert r.status_code == 400
+    r = api.post("/api/outputs/sound-test", content=b"not json")
+    assert r.status_code == 400
+    r = api.post("/api/outputs/sound-test", json={"name": out})
+    assert r.status_code == 409 and "muted" in r.json()["error"]
+    o = output(api, out)
+    assert o["soundTest"] is None
+    assert o["status"] == "idle", "a refused test does not start the output"
+
+
+def test_measured_latency_fields(api, out):
+    o = output(api, out)
+    assert o["pathMs"] == 0, "nothing plays here"
+    assert "soundTest" in o

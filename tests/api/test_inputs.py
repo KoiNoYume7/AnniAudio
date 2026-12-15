@@ -41,6 +41,8 @@ def test_routed_input_becomes_active(api, out, capture_device):
     inp = wait_for(lambda: find(state(api)["inputs"], id=iid, status="active"))
     assert inp, find(state(api)["inputs"], id=iid)
     assert inp["error"] == ""
+    # The age of the captured audio when it arrives (0 until the first packet).
+    assert 0 <= inp["captureMs"] < 1000
 
 
 def test_missing_device_is_offline(api, out):

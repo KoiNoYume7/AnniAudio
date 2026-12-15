@@ -91,8 +91,9 @@ void GroupBus::setLagBounds(uint32_t maxLagMs, uint32_t keepLagMs)
     keepLagMs_.store(keepLagMs);
 }
 
-void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels)
+void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels, int64_t playAt)
 {
+    pathMs_.store(0.0f);
     const size_t totalSamples = static_cast<size_t>(frames) * channels;
     if (totalSamples == 0) return;
 
@@ -115,6 +116,7 @@ void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels
 
     double fillSum = 0.0;
     double worstPpm = 0.0;
+    double worstPath = 0.0;
     uint32_t playing = 0;
     for (auto& s : local) {
         if (!s || !s->input) continue;
@@ -131,6 +133,11 @@ void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels
             s->underrunsSeen = n;
         }
         if (gotFrames == 0) continue;
+        int64_t recordedAt = 0;
+        if (playAt != 0 && s->input->sampleClock().timeOf(
+                               static_cast<uint64_t>(s->reader.blockStartFrame() * srcCh), recordedAt)) {
+            worstPath = std::max(worstPath, static_cast<double>(playAt - recordedAt) / 10000.0);
+        }
         fillSum += s->reader.fillMs();
         if (std::fabs(s->reader.correctionPpm()) > std::fabs(worstPpm)) worstPpm = s->reader.correctionPpm();
         ++playing;
@@ -170,6 +177,7 @@ void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels
     }
     fillMs_.store(playing ? static_cast<float>(fillSum / playing) : 0.0f);
     driftPpm_.store(static_cast<float>(worstPpm));
+    pathMs_.store(static_cast<float>(worstPath));
     peak_.store(maxAbs);
     rms_.store(totalSamples > 0 ? std::sqrt(sumSq / static_cast<float>(totalSamples)) : 0.0f);
 

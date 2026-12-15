@@ -86,6 +86,8 @@ public:
     bool running() const { return running_.load(); }
 
     MultiReaderRingBuffer& outputRing() { return ring_; }
+    const SampleClock& sampleClock() const { return clock_; }
+    float captureMs() const { return captureMs_.load(); }
 
     void setDirection(float az, float el)
     {
@@ -154,6 +156,9 @@ private:
     std::vector<float> mixTmp_;
 
     MultiReaderRingBuffer ring_;
+    SampleClock clock_{ kProcessingRate * kProcessingChannels };
+    std::atomic<float> captureMs_{ 0.0f };
+    void stampPacket(UINT64 qpcFirstFrame, UINT32 frames, DWORD flags);
 
     std::atomic<bool> running_{ false };
     std::atomic<bool> started_{ false };
@@ -209,6 +214,14 @@ float InputProcessor::peak() const
 float InputProcessor::rms() const
 {
     return p->rms();
+}
+float InputProcessor::captureMs() const
+{
+    return p->captureMs();
+}
+const SampleClock& InputProcessor::sampleClock() const
+{
+    return p->sampleClock();
 }
 bool InputProcessor::deviceLost() const
 {
@@ -599,8 +612,8 @@ void InputProcessor::Impl::processPacket()
     BYTE* data = nullptr;
     UINT32 frames = 0;
     DWORD flags = 0;
-    UINT64 dummy1 = 0, dummy2 = 0;
-    HRESULT hr = captureSvc_->GetBuffer(&data, &frames, &flags, &dummy1, &dummy2);
+    UINT64 devicePosition = 0, qpcPosition = 0;
+    HRESULT hr = captureSvc_->GetBuffer(&data, &frames, &flags, &devicePosition, &qpcPosition);
     if (FAILED(hr) || frames == 0) return;
 
     const size_t sampleCount = static_cast<size_t>(frames) * captureCh_;
@@ -671,7 +684,23 @@ void InputProcessor::Impl::processPacket()
         ring_.write(mixTmp_.data(), static_cast<size_t>(outFrames) * kProcessingChannels);
     }
 
+    stampPacket(qpcPosition, frames, flags);
     captureSvc_->ReleaseBuffer(frames);
+}
+
+void InputProcessor::Impl::stampPacket(UINT64 qpcFirstFrame, UINT32 frames, DWORD flags)
+{
+    // qpcFirstFrame: when the device recorded the packet's first frame (QPC,
+    // 100 ns). The ring now ends with the packet's last frame, recorded one
+    // packet later.
+    if (qpcFirstFrame == 0 || (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR)) return;
+    const int64_t end = static_cast<int64_t>(qpcFirstFrame) +
+                        static_cast<int64_t>(frames) * 10000000LL / static_cast<int64_t>(captureRate_);
+    clock_.publish(ring_.head(), end);
+    const float age = static_cast<float>(qpcNow100ns() - end) / 10000.0f;
+    if (age < 0.0f || age > 5000.0f) return; // a clock glitch, not a delay
+    const float prev = captureMs_.load();
+    captureMs_.store(prev == 0.0f ? age : prev + 0.05f * (age - prev));
 }
 
 void InputProcessor::Impl::updateLevels(const float* data, size_t n)

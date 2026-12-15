@@ -54,7 +54,11 @@ Audio flows one way: **inputs → groups → outputs**.
 - `engine/core/OutputMixer.cpp` — one instance **per output**. WASAPI render endpoint;
   sums the `GroupBus` signals feeding it, applies master volume/mute, and writes to
   the device. It renders at a fixed 48 kHz float format and relies on
-  `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM` for device format conversion.
+  `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM` for device format conversion. Latency is
+  measured from Windows' timestamps: each input's `SampleClock` (in `audio_utils.hpp`)
+  maps ring positions to recording times, and the output's play position gives
+  `pathMs`. The sound test (`runSoundTest`, `dsp/sweep_finder.cpp`) plays a chirp and
+  times it with a mic: it **makes a sound**, so tests never run it (only its refusals).
 - `engine/core/AudioMixerMatrix.cpp` — orchestrates the above. Holds `inputs`,
   `groups`, `outputs`, and the `groupBuses` map. A group's effective volume into an
   output = `group.volume × outputGains[output]`. Structural changes are guarded by

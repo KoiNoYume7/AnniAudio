@@ -27,6 +27,7 @@ add_executable(anniaudio-unit-tests
     test_single_cable.cpp
     test_mic_signal.cpp
     test_drift_reader.cpp
+    test_sweep_finder.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../app/AppPaths.cpp)
 target_include_directories(anniaudio-unit-tests PRIVATE . ../../app)
 target_link_libraries(anniaudio-unit-tests PRIVATE audio_server audio_core audio_dsp)

@@ -38,6 +38,7 @@ from anniaudio.models import (
     MixerState,
     Output,
     SingleCableStatus,
+    SoundTest,
 )
 from anniaudio.sandbox import free_port
 from anniaudio.views.events import diff_states
@@ -209,6 +210,29 @@ async def test_output_master_and_cancelled_delete(sandbox, clean, muted_output):
         await pilot.press("escape")  # cancel
         await pilot.pause(0.5)
         assert app.mixer_state.output(muted_output) is not None
+
+
+async def test_sound_test_refuses_a_muted_output(sandbox, clean, muted_output, monkeypatch):
+    from anniaudio.client import MixerClient
+
+    calls: list[str] = []
+
+    async def never(self, name, input="", level=30.0):  # the test must not play anything
+        calls.append(name)
+        raise AssertionError("sound_test called")
+
+    monkeypatch.setattr(MixerClient, "sound_test", never)
+    app = AnniAudioApp(port=sandbox.port, label="sandbox")
+    async with app.run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: app.mixer_state and app.mixer_state.output(muted_output))
+        from textual.widgets import DataTable
+
+        out = app.query_one("#mx-outputs", DataTable)
+        await until(pilot, lambda: out.row_count == 1)
+        out.focus()
+        await pilot.press("T")
+        await until(pilot, lambda: any("muted" in n.message for n in app._notifications))
+        assert not calls
 
 
 async def test_input_dsp_toggles(sandbox, clean, muted_output, capture_device):
@@ -686,3 +710,13 @@ def test_latency_line():
     assert latency_line(playing) == (
         "latency 30 ms (default) · 31 ms queued + 10 ms at the sources · clock -121 ppm"
     )
+    measured = Output(name="A", buffer_ms=30.0, source_ms=9.6, path_ms=67.2)
+    assert latency_line(measured) == (
+        "latency 30 ms (default) · measured 67 ms source → device (30 queued, 10 at the sources)"
+    )
+    st = SoundTest(ok=True, after_windows_ms=212.4, queue_ms=30.0, path_ms=0.0)
+    assert latency_line(Output(name="A", sound_test=st)).endswith(
+        "\nsound test (T): +212 ms after Windows, ~242 ms in all"
+    )
+    tested = Output(name="A", buffer_ms=30.0, source_ms=9.6, path_ms=67.2, sound_test=st)
+    assert latency_line(tested).endswith("+212 ms after Windows, ~280 ms in all")

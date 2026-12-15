@@ -176,6 +176,63 @@ private:
     std::atomic<int64_t> last_{ 0 };
 };
 
+// The QueryPerformanceCounter clock in 100 ns units: the clock WASAPI uses for
+// its timestamps (u64QPCPosition, IAudioClock::GetPosition).
+inline int64_t qpcNow100ns()
+{
+    static const int64_t freq = [] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return f.QuadPart;
+    }();
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    return static_cast<int64_t>((static_cast<long double>(c.QuadPart) * 10000000.0L) / freq);
+}
+
+// When the samples of a ring were recorded. The capture thread publishes an
+// anchor after every packet: the ring's write index and the moment (QPC,
+// 100 ns) the sample at that index was recorded, from WASAPI's own packet
+// timestamp. Any thread can then turn a ring index into a recording time.
+// Lock-free (a sequence lock), one writer.
+class SampleClock {
+public:
+    explicit SampleClock(uint32_t samplesPerSecond = 96000) : samplesPerSec_(samplesPerSecond) {}
+
+    void publish(uint64_t index, int64_t time100ns)
+    {
+        seq_.fetch_add(1, std::memory_order_acq_rel);
+        index_.store(index, std::memory_order_relaxed);
+        time_.store(time100ns, std::memory_order_relaxed);
+        seq_.fetch_add(1, std::memory_order_release);
+    }
+
+    // The recording time of ring sample `index`; false before the first anchor.
+    bool timeOf(uint64_t index, int64_t& time100ns) const
+    {
+        uint64_t anchor = 0;
+        int64_t at = 0;
+        for (;;) {
+            const uint64_t s1 = seq_.load(std::memory_order_acquire);
+            if (s1 & 1) continue;
+            anchor = index_.load(std::memory_order_relaxed);
+            at = time_.load(std::memory_order_relaxed);
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (seq_.load(std::memory_order_relaxed) == s1) break;
+        }
+        if (at == 0) return false;
+        const auto delta = static_cast<long double>(static_cast<int64_t>(index - anchor));
+        time100ns = at + static_cast<int64_t>(delta * 10000000.0L / samplesPerSec_);
+        return true;
+    }
+
+private:
+    const uint32_t samplesPerSec_; // interleaved samples per second
+    std::atomic<uint64_t> seq_{ 0 };
+    std::atomic<uint64_t> index_{ 0 };
+    std::atomic<int64_t> time_{ 0 };
+};
+
 class MultiReaderRingBuffer {
 public:
     void init(size_t capacity)

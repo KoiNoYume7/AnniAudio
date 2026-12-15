@@ -94,6 +94,9 @@ struct InputSnapshot {
     std::string hrtfPath;
     float peak = 0.0f;
     float rms = 0.0f;
+    // How old the newest captured audio is when it reaches the mixer (ms,
+    // from WASAPI packet timestamps; 0 = unknown).
+    float captureMs = 0.0f;
     // "active" (capturing), "idle" (not routed to any open output),
     // "offline" (device not connected, or the application not running; used
     // again when it is back) or "error" (could not be opened for another
@@ -118,6 +121,29 @@ struct GroupSnapshot {
     float rms = 0.0f;
 };
 
+// The result of a sound test (runSoundTest): a sweep played on an output and
+// recorded by a mic. Windows' timestamps on both sides split the delay into
+// the part Windows sees and the part after it.
+struct SoundTestResult {
+    bool ok = false;
+    std::string error; // why it failed (ok = false)
+    std::string output;
+    std::string input; // the mic that listened
+    // From the moment Windows plays the sound to the moment the mic records
+    // it: what Windows cannot see (a Bluetooth link, the speaker, the air, the
+    // mic's own processing), ms.
+    float afterWindowsMs = 0.0f;
+    // At the time of the test: the audio queued at the device (the mixer's
+    // part, as Windows reports it) and the output's measured path from a
+    // source to Windows' playback (0 = nothing was playing), ms.
+    float queueMs = 0.0f;
+    float pathMs = 0.0f;
+    float spreadMs = 0.0f; // how far the repeats disagreed
+    int heard = 0;         // repeats heard, of kSoundTestRepeats
+    float snr = 0.0f;      // of the weakest repeat heard
+    int64_t at = 0;        // when (Unix time, s)
+};
+
 struct OutputSnapshot {
     std::string name;
     float master = 100.0f;
@@ -135,6 +161,12 @@ struct OutputSnapshot {
     float bufferMs = 0.0f;
     float sourceMs = 0.0f;
     float driftPpm = 0.0f;
+    // Measured recording-to-playback time of the slowest source (ms; 0 =
+    // unknown). See OutputMixer::pathMs.
+    float pathMs = 0.0f;
+    // The last successful sound test on this output (hasSoundTest).
+    bool hasSoundTest = false;
+    SoundTestResult soundTest;
     std::vector<GroupId> groupIds;
     float masterPeak = 0.0f;
     float masterRms = 0.0f;
@@ -218,6 +250,14 @@ public:
     // See OutputMixer::setLatencyMs.
     bool setOutputLatency(const std::string& outputName, uint32_t ms);
     uint32_t outputLatency(const std::string& outputName) const;
+
+    // Sound test: plays a short sweep kSoundTestRepeats times on an output and
+    // records it with a capture device (`input`, empty = the Windows default
+    // recording device) to measure the delay after Windows. Makes a sound at
+    // `level` (0..1 of full scale) whatever the master volume; refuses a muted
+    // output. Blocks for about 4 s; one test at a time.
+    static constexpr int kSoundTestRepeats = 3;
+    SoundTestResult runSoundTest(const std::string& outputName, const std::string& input, float level);
 
     // -----------------------------------------------------------------------
     // Inputs

@@ -106,6 +106,23 @@ public:
     // among them (ppm). See DriftReader.
     float sourceMs() const;
     float driftPpm() const;
+    // Measured: from the moment a source's audio was recorded to the moment
+    // this device plays it, as far as Windows can tell (capture packet
+    // timestamps and the device's play position), the slowest source, ms;
+    // 0 = unknown. Anything after the device driver (a Bluetooth link, the
+    // speaker itself) and before the capture timestamp is not included.
+    float pathMs() const;
+
+    // Sound test: plays `signal` (mono, 48 kHz) once on every channel, on top
+    // of the mix and regardless of the master volume (the device's Windows
+    // volume still applies). False while another one is playing.
+    bool playTestSignal(std::vector<float> signal);
+    struct TestSignalTiming {
+        bool done = false;     // the whole signal is written
+        int64_t writtenAt = 0; // when its first frame was written (QPC, 100 ns)
+        int64_t playAt = 0;    // when Windows plays that frame (QPC, 100 ns; 0 = unknown)
+    };
+    TestSignalTiming testSignalTiming() const;
 
     float masterPeak() const;
     float masterRms() const;
