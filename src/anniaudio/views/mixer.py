@@ -43,7 +43,16 @@ from textual.widgets import DataTable, Static
 
 from .. import routing
 from ..client import LatestWins, MixerError
-from ..models import Application, Endpoint, Group, Input, MixerState, Output, SingleCableStatus
+from ..models import (
+    Application,
+    Endpoint,
+    Group,
+    Input,
+    MicPathStatus,
+    MixerState,
+    Output,
+    SingleCableStatus,
+)
 from ..widgets.cards import MetricCard
 from ..widgets.confirm import ConfirmScreen, PickScreen, PromptScreen
 from ..widgets.style import Tones, fader, gradient, key_hint, level_to_pct, meter
@@ -58,6 +67,35 @@ APPS_REFRESH_SECONDS = 2.5
 
 
 # -- pure helpers ----------------------------------------------------------------
+
+
+CABLE_HINTS = ("virtual audio cable", "vb-audio", "cable input", "cable output", "voicemeeter")
+
+
+def looks_like_cable(name: str) -> bool:
+    return any(h in name.lower() for h in CABLE_HINTS)
+
+
+def cable_capture_side(render: str, captures: list[str]) -> str | None:
+    """The recording side of a virtual cable, when it can be told by name: the
+    same name (Virtual Audio Cable's "Line 1"), or VB-Cable's Input/Output pair."""
+    for c in captures:
+        if c.lower() == render.lower():
+            return c
+    if "cable input" in render.lower():
+        want = render.lower().replace("cable input", "cable output")
+        for c in captures:
+            if c.lower() == want:
+                return c
+    return None
+
+
+def mic_caption(ms: MicPathStatus) -> str:
+    """INPUTS card line for a working mic path: where it goes and whether the
+    signal really comes out of the cable (checked on its recording side)."""
+    short = ms.path.capture.split(" (")[0]
+    verdict = {"ok": "signal ok", "quiet": "quiet", "unknown": "not checked"}.get(ms.signal, "")
+    return f"mic → {short}" + (f" · {verdict}" if verdict else "")
 
 
 def clamp_vol(v: float, top: float = 200.0) -> float:
@@ -215,6 +253,8 @@ class MixerView(View):
         Binding("S", "scenes", "Scenes", show=False),
         Binding("O", "single_cable", "One cable", show=False),
         Binding("W", "windows_volume", "Win volume", show=False),
+        Binding("P", "mic_path", "Mic path", show=False),
+        Binding("L", "latency", "Latency", show=False),
         Binding("s", "save_preset", "Save", show=False),
         Binding("R", "refresh", "Refresh", show=False),
         Binding("question_mark", "help", "Keys"),
@@ -232,6 +272,7 @@ class MixerView(View):
         self.handled: set[int] = set()
         self.pending_new: list[Application] = []
         self.cable_status: SingleCableStatus | None = None
+        self.mic_status: MicPathStatus | None = None
         self.mismatch_since: dict[int, float] = {}
         self.rows: list[Row] = []
         self.state: MixerState | None = None
@@ -344,6 +385,11 @@ class MixerView(View):
                 self.cable_status = await self.anni.client.single_cable()
         else:
             self.cable_status = None
+        if self.state.mic_path.enabled:
+            with contextlib.suppress(MixerError):
+                self.mic_status = await self.anni.client.mic_path()
+        else:
+            self.mic_status = None
         pids = [a.pid for a in apps if a.pid and not a.is_input and not a.is_system]
         self.configured = await asyncio.to_thread(routing.configured_routes, pids)
         await self.scan_new_apps()
@@ -425,8 +471,13 @@ class MixerView(View):
         active = sum(1 for i in st.inputs if i.status == "active")
         failing = sum(1 for i in st.inputs if i.status == "error")
         offline = sum(1 for i in st.inputs if i.status == "offline")
+        ms = self.mic_status if st.mic_path.enabled else None
         if failing:
             cap = Text(f"{failing} failing", style=t.error)
+        elif ms and ms.problems:
+            cap = Text(f"mic: {ms.problems[0]}"[:30], style=t.warning)
+        elif ms:
+            cap = Text(mic_caption(ms)[:30], style=t.success if ms.signal == "ok" else t.faint)
         elif offline:
             cap = Text(f"{offline} offline", style=t.muted)
         else:
@@ -654,6 +705,13 @@ class MixerView(View):
             t.append(target.name, style=f"bold {tn.foreground}")
             t.append(f"\nmaster {target.master:.0f}%", style=tn.foreground)
             t.append("   muted" if target.muted else "", style=tn.error)
+            if target.latency_ms or target.buffer_ms:
+                t.append(
+                    f"\nlatency {f'{target.latency_ms} ms' if target.latency_ms else 'standard'}"
+                    + (f" · {target.buffer_ms:.0f} ms queued" if target.buffer_ms else ""),
+                    style=tn.muted,
+                )
+                t.append("   L: change", style=tn.faint)
             if target.windows_volume_active:
                 t.append("   = Windows volume", style=tn.muted)
             elif target.windows_volume and target.status == "offline":
@@ -1245,6 +1303,187 @@ class MixerView(View):
             return
         self.app.notify(f"{device} is now the Windows default output")
 
+    @work(exclusive=True, group="mx-dialog")
+    async def action_latency(self) -> None:
+        o = self.selected()
+        if not isinstance(o, Output):
+            self.app.notify("Select an output (Tab) first.", severity="warning")
+            return
+        val = await self.app.push_screen_wait(
+            PromptScreen(
+                "Latency in ms (0 = standard)",
+                str(o.latency_ms),
+                hint="standard queues 200 ms: robust, but late · 30 suits a mic or games · 10–200",
+            )
+        )
+        if val is None or not val.strip():
+            return
+        try:
+            ms = int(val)
+        except ValueError:
+            self.app.notify(f"Not a whole number: {val}", severity="error")
+            return
+        if ms != 0 and not 10 <= ms <= 200:
+            self.app.notify("Use 0 (standard) or 10–200 ms.", severity="error")
+            return
+        try:
+            await self.anni.client.set_master(o.name, latency_ms=ms)
+        except MixerError as e:
+            self.anni.report_error(e)
+            return
+        self.app.notify(f"{o.name}: latency {f'{ms} ms' if ms else 'standard'}")
+
+    @work(exclusive=True, group="mx-dialog")
+    async def action_mic_path(self) -> None:
+        st = self.state
+        if st is None:
+            return
+        try:
+            ms = await self.anni.client.mic_path()
+        except MixerError as e:
+            self.anni.report_error(e)
+            return
+        off = "\0off"
+        single = st.single_cable.device if st.single_cable.enabled else ""
+        outputs = {o.name for o in st.outputs}
+        renders = [e for e in self.endpoints if e.is_render and e.name != single]
+        # Virtual cables first: that is what a mic path goes through.
+        renders.sort(key=lambda e: not looks_like_cable(e.name))
+        opts: list[tuple[str, str]] = [
+            (
+                e.name
+                + ("   (mixer output)" if e.name in outputs else "")
+                + ("   (Windows default output)" if e.is_default else ""),
+                e.name,
+            )
+            for e in renders
+        ]
+        if ms.path.enabled:
+            opts.insert(0, (f"Turn the mic path off (now: {ms.path.output})", off))
+        cable = await self.app.push_screen_wait(
+            PickScreen("Mic path: the cable your processed mic plays into", opts)
+        )
+        if cable is None:
+            return
+        if cable == off:
+            await self.mic_path_off(ms)
+            return
+
+        captures = [e.name for e in self.endpoints if not e.is_render]
+        capture = cable_capture_side(cable, captures)
+        if capture is None:
+            capture = await self.app.push_screen_wait(
+                PickScreen(
+                    f"Which recording device is the other end of {cable}?",
+                    [(n, n) for n in captures],
+                )
+            )
+            if capture is None:
+                return
+
+        new = "\0new"
+        groups = sorted(st.groups, key=lambda g: g.name.lower() != "mic")
+        gopts = [(g.name, g.name) for g in groups]
+        if not any(g.name.lower() == "mic" for g in st.groups):
+            gopts.insert(0, ("New group 'Mic'", new))
+        group_name = await self.app.push_screen_wait(
+            PickScreen("Group that carries your mic", gopts)
+        )
+        if group_name is None:
+            return
+        try:
+            if group_name == new:
+                group_name = "Mic"
+                await self.anni.client.add_group("Mic")
+                st = await self.anni.client.state()
+        except MixerError as e:
+            self.anni.report_error(e)
+            return
+        g = next((x for x in st.groups if x.name == group_name), None)
+        if g is None:
+            return
+        if not g.input_ids:
+            mics = [n for n in captures if n != capture and not looks_like_cable(n)]
+            skip = "\0skip"
+            mic = await self.app.push_screen_wait(
+                PickScreen(
+                    f"Microphone for {g.name} (noise removal and voice EQ on)",
+                    [(n, n) for n in mics] + [("Skip: add it later with i", skip)],
+                )
+            )
+            if mic is None:
+                return
+            if mic != skip:
+                iid = await self.add_input_to_group(g, mic, "device", mic)
+                if iid is None:
+                    return
+                try:
+                    await self.anni.client.update_input(iid, denoise=True, eqPreset="voice")
+                except MixerError as e:
+                    self.anni.report_error(e)
+        try:
+            ms = await self.anni.client.set_mic_path(group=g.name, output=cable, capture=capture)
+        except MixerError as e:
+            self.anni.report_error(e)
+            return
+        self.mic_status = ms
+        self.app.notify(f"Mic path on: in Discord, Teams or OBS pick '{capture}' as the mic")
+        if ms.problems:
+            self.app.notify(ms.problems[0], severity="warning")
+        if ms.also_to:
+            self.app.notify(
+                f"{g.name} also plays on {', '.join(ms.also_to)}: you may hear yourself",
+                severity="warning",
+            )
+        if ms.is_default or not self.system_changes_allowed:
+            return
+        ok = await self.app.push_screen_wait(
+            ConfirmScreen(
+                f"Make {capture} the Windows default recording device?\n\n"
+                "Apps set to the default microphone then get your processed mic. "
+                f"{ms.current_default or 'The current default'} is remembered, so turning "
+                "the mic path off can switch back. Apps with a mic chosen by name keep it.",
+                yes="Make it the default",
+                danger=False,
+            )
+        )
+        if not ok:
+            return
+        try:
+            previous = await self.anni.client.set_default_recording(capture)
+            self.mic_status = await self.anni.client.set_mic_path(restoreDefault=previous)
+        except MixerError as e:
+            self.anni.report_error(e)
+            return
+        self.app.notify(f"{capture} is now the Windows default recording device")
+
+    async def mic_path_off(self, ms: MicPathStatus) -> None:
+        try:
+            await self.anni.client.set_mic_path(group="")
+        except MixerError as e:
+            self.anni.report_error(e)
+            return
+        self.mic_status = None
+        back = ms.restore_default
+        captures = {e.name for e in self.endpoints if not e.is_render}
+        if back and ms.is_default and back in captures and self.system_changes_allowed:
+            ok = await self.app.push_screen_wait(
+                ConfirmScreen(
+                    f"Make {back} the Windows default recording device again?",
+                    yes="Switch back",
+                    danger=False,
+                )
+            )
+            if ok:
+                try:
+                    await self.anni.client.set_default_recording(back)
+                    await self.anni.client.set_mic_path(restoreDefault="")
+                except MixerError as e:
+                    self.anni.report_error(e)
+                    return
+                self.app.notify(f"{back} is the default recording device again")
+        self.app.notify(f"Mic path off ({ms.path.output} stays a mixer output; d removes it)")
+
     async def single_cable_off(self, cs: SingleCableStatus) -> None:
         try:
             await self.anni.client.set_single_cable(device="")
@@ -1601,6 +1840,8 @@ class MixerHelp(ModalScreen[None]):
 [b]S[/b] scenes   [b]s[/b] save preset   [b]R[/b] refresh devices/apps
 [b]O[/b] one-cable mode: every app plays into one cable; new apps join a group by themselves
 [b]W[/b] output follows its Windows volume (default) or keeps its own
+[b]L[/b] output latency: standard (200 ms, robust) or low (e.g. 30 ms)
+[b]P[/b] mic path: your processed mic into a cable that apps use as their microphone
 
 [dim]Per-app routing only takes effect when the app restarts its audio stream.[/dim]"""
 

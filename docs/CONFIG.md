@@ -11,7 +11,7 @@ repository's `config/` folder only holds examples and starter files.
 
 | Location | What |
 |---|---|
-| `%APPDATA%\AnniAudio\mixers\main.json` | **Your mixer**: inputs, groups, outputs, levels. Autosaved on every change |
+| `%APPDATA%\AnniAudio\mixers\main.json` | **Your mixer**: inputs, groups, outputs, levels. Autosaved on every change (if another program holds the file open, the save is retried every 2 s until it works) |
 | `%APPDATA%\AnniAudio\scenes\*.json` | Saved scenes |
 | `%APPDATA%\AnniAudio\hotkeys.json` | Global hotkeys (optional) |
 | `%APPDATA%\AnniAudio\app-rules.json` | Automatic app assignment rules (TUI, and the engine in single-cable mode) |
@@ -57,6 +57,10 @@ A mixer JSON file has these top-level fields:
   name of the cable every app plays into; empty = off), `defaultGroup` (group for
   apps no app rule names) and `restoreDefault` (the Windows default output from
   before, for switching back). See [single-cable mode](#single-cable-mode).
+- `micPath` (object, optional) — the mic path: `group` (the mic group; empty =
+  off), `output` (the cable's playback side, a mixer output), `capture` (its
+  recording side, which apps select as their microphone) and `restoreDefault`
+  (the default recording device from before). See [mic path](#mic-path).
 
 ### `inputs` schema
 
@@ -134,6 +138,7 @@ Each element is an `OutputSnapshot`:
   "master": 100.0,
   "muted": false,
   "windowsVolume": true,
+  "latencyMs": 0,
   "groupIds": [1, 2],
   "masterPeak": 0.0,
   "masterRms": 0.0
@@ -151,6 +156,11 @@ Each element is an `OutputSnapshot`:
   with `--no-windows-volume` (sandboxes, tests) treats every output as `false`
   but keeps the setting. The API also reports `windowsVolumeActive`: whether
   the output follows Windows right now.
+- `latencyMs` (int, default `0`) — how much audio the output keeps queued at the
+  device. `0` (standard) fills the whole 200 ms buffer: robust, but the audio
+  comes out that late. 10–200 keeps only that much (never less than two device
+  periods) and lets each source trail less before the mixer skips ahead. A mic
+  cable gets 30. The API reports the measured `bufferMs`.
 - `groupIds` (array of uint32, runtime) — groups currently feeding this output.
 - `masterPeak` / `masterRms` (float, runtime) — output post-master levels.
 
@@ -206,7 +216,31 @@ deleted one is added again the next time it plays).
 
 Limits: an app set to a fixed output device (not "Default") does not play into
 the cable; exclusive-mode streams cannot be captured; and the cable must not be
-a mixer output.
+a mixer output. AnniAudio's own programs (`anniaudio-*.exe`) are never added.
+
+## Mic path
+
+The mixer cleans up your mic (an input with `denoise` and the `voice` EQ) and
+plays it, through a group, into a virtual cable. The cable's recording side is
+then a microphone that Discord, Teams, OBS or any other app can select. Set it
+up in the TUI with `P`, or with `PUT /api/mic-path`:
+
+- **Cable:** a second cable line (e.g. "Line 2"), not the single cable. With
+  Virtual Audio Cable both sides have the same name; with VB-Cable they are
+  "CABLE Input" (playback) and "CABLE Output" (recording).
+- **Latency:** the cable output gets a 30 ms latency target unless it has one,
+  instead of the standard 200 ms. Clock drift between the mic and the cable is
+  absorbed by skipping ahead when a source trails by more than 40 ms, which can
+  be heard as a rare tiny skip.
+- **Default recording device:** on the live mixer, `P` offers to make the
+  cable's recording side the Windows default (every role) and remembers the old
+  one for switching back. Apps with a mic chosen by name keep it.
+- The mic group should not also play on your headphones, unless you want to
+  hear yourself (`alsoTo` in the status lists such outputs).
+- **Check:** while the mic path is on, the engine also reads the cable's
+  recording side (in shared mode: apps keep using it) and compares its level with
+  what it sends. The status reports `signal: ok` when your voice comes out where
+  apps read it, and a problem when it goes in but does not come out.
 
 ---
 

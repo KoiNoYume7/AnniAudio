@@ -115,6 +115,9 @@ AssignmentPlan planAssignments(const std::vector<ApplicationInfo>& sessions, con
         if (!s.isActive || !equalsNoCase(s.endpoint, cable)) continue;
         const std::string exe = lowerAscii(s.name);
         if (!isExecutableName(exe) || followed.count(exe) || !seen.insert(exe).second) continue;
+        // AnniAudio's own programs: another mixer (a mic path or a test mixer
+        // writing to this cable) or a test helper. Never an app to mix.
+        if (exe.rfind("anniaudio-", 0) == 0) continue;
         CableApp app{ s.name, {}, {} };
         if (rules.ignored(exe)) {
             app.reason = "ignored by the app rules";

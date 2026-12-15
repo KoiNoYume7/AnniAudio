@@ -16,7 +16,8 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Control API: /api/single-cable, and setting the Windows default output.
+// Control API: /api/single-cable, and setting the Windows default output or
+// recording device.
 
 #include "ServerImpl.hpp"
 #include "log.hpp"
@@ -29,20 +30,6 @@
 namespace anniaudio::core {
 
 using namespace anniaudio::core::api;
-
-namespace {
-
-bool sameName(const std::string& a, const std::string& b)
-{
-    if (a.size() != b.size()) return false;
-    for (size_t i = 0; i < a.size(); ++i) {
-        if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
-            return false;
-    }
-    return true;
-}
-
-} // namespace
 
 nlohmann::json MixerControlServer::Impl::singleCableJson()
 {
@@ -137,7 +124,8 @@ void MixerControlServer::Impl::registerSingleCableRoutes()
         sendJson(res, singleCableJson());
     });
 
-    // Switches the Windows default output (every role). A system-wide change:
+    // Switches the Windows default output, or with capture: true the default
+    // recording device (every role). A system-wide change:
     // clients must only call it on the user's explicit request.
     svr.Post("/api/endpoints/default", [this](const httplib::Request& req, httplib::Response& res) {
         EnsureComInitializedOnThisThread();
@@ -152,15 +140,19 @@ void MixerControlServer::Impl::registerSingleCableRoutes()
             sendError(res, 400, "missing required field 'name'");
             return;
         }
+        if (!checkBool(body, "capture", res)) return;
         const std::string name = body["name"].get<std::string>();
+        const bool capture = body.value("capture", false); // a recording device
         std::string id, previous;
         for (const auto& e : matrix.listEndpoints()) {
-            if (!e.isRender) continue;
+            if (e.isRender == capture) continue;
             if (e.isDefault) previous = e.name;
             if (sameName(e.name, name)) id = e.id;
         }
         if (id.empty()) {
-            sendError(res, 404, "no output device named '" + name + "'");
+            sendError(res, 404,
+                      std::string("no ") + (capture ? "recording" : "output") + " device named '" + name +
+                          "'");
             return;
         }
         std::string why;
@@ -168,7 +160,8 @@ void MixerControlServer::Impl::registerSingleCableRoutes()
             sendError(res, 500, why);
             return;
         }
-        ANNI_LOGI("http", "Windows default output set to '%s' (was '%s')", name.c_str(), previous.c_str());
+        ANNI_LOGI("http", "Windows default %s set to '%s' (was '%s')",
+                  capture ? "recording device" : "output", name.c_str(), previous.c_str());
         markDirty();
         sendJson(res, nlohmann::json{ { "name", name }, { "previous", previous } });
     });

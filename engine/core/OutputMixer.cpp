@@ -113,8 +113,26 @@ public:
     void addGroupBus(std::shared_ptr<GroupBus> bus)
     {
         std::lock_guard<std::mutex> lk(busesMutex_);
+        applyLagBounds(*bus);
         if (std::find(buses_.begin(), buses_.end(), bus) == buses_.end()) buses_.push_back(bus);
     }
+    void applyLagBounds(GroupBus& bus) const
+    {
+        if (latencyMs_.load() > 0) {
+            bus.setLagBounds(GroupBus::kLowLatencyMaxLagMs, GroupBus::kLowLatencyKeepLagMs);
+        } else {
+            bus.setLagBounds(GroupBus::kMaxLagMs, GroupBus::kKeepLagMs);
+        }
+    }
+    void setLatencyMs(uint32_t ms)
+    {
+        latencyMs_.store(ms);
+        std::lock_guard<std::mutex> lk(busesMutex_);
+        for (auto& b : buses_) applyLagBounds(*b);
+    }
+    uint32_t latencyMs() const { return latencyMs_.load(); }
+    float bufferedMs() const { return bufferedMs_.load(); }
+    float heldPeak() const { return heldPeak_.get(); }
     void removeGroupBus(const GroupBus* bus)
     {
         std::lock_guard<std::mutex> lk(busesMutex_);
@@ -174,6 +192,10 @@ private:
     uint32_t renderCh_ = 0;
     uint32_t renderRate_ = 0;
     uint32_t renderBufFrames_ = 0;
+    uint32_t periodFrames_ = 0; // the device's default period
+    std::atomic<uint32_t> latencyMs_{ 0 };
+    std::atomic<float> bufferedMs_{ 0.0f };
+    PeakHold heldPeak_;
 
     std::vector<float> mixBuf_;
     std::vector<float> groupBuf_;
@@ -230,6 +252,22 @@ void OutputMixer::setMasterVolume(float v)
 void OutputMixer::setMasterMuted(bool muted)
 {
     p->setMasterMuted(muted);
+}
+void OutputMixer::setLatencyMs(uint32_t ms)
+{
+    p->setLatencyMs(ms);
+}
+uint32_t OutputMixer::latencyMs() const
+{
+    return p->latencyMs();
+}
+float OutputMixer::bufferedMs() const
+{
+    return p->bufferedMs();
+}
+float OutputMixer::heldPeak() const
+{
+    return p->heldPeak();
 }
 void OutputMixer::setSoftwareLevels(float v, bool muted)
 {
@@ -343,6 +381,12 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
 
     hr = renderAC_->GetBufferSize(&renderBufFrames_);
     if (FAILED(hr) || renderBufFrames_ == 0) renderBufFrames_ = renderRate_ / 100;
+    REFERENCE_TIME defaultPeriod = 0, minPeriod = 0;
+    if (SUCCEEDED(renderAC_->GetDevicePeriod(&defaultPeriod, &minPeriod)) && defaultPeriod > 0) {
+        periodFrames_ = static_cast<uint32_t>(defaultPeriod * renderRate_ / 10000000);
+    } else {
+        periodFrames_ = renderRate_ / 100; // 10 ms
+    }
 
     renderEvent_ = CreateEvent(nullptr, FALSE, FALSE, nullptr);
     if (!renderEvent_) {
@@ -419,6 +463,7 @@ void OutputMixer::Impl::stop()
     thread_ = std::thread();
     masterPeak_.store(0.0f);
     masterRms_.store(0.0f);
+    bufferedMs_.store(0.0f);
     // The audio client stays open: the matrix stops an output when no group
     // feeds it and start()s the same object again when one is routed back.
 }
@@ -537,7 +582,20 @@ void OutputMixer::Impl::processRender()
 {
     UINT32 padding = 0;
     renderAC_->GetCurrentPadding(&padding);
-    UINT32 toWrite = renderBufFrames_ - padding;
+    // Fill up to the latency target, not the whole buffer: whatever is queued
+    // here is how late the audio comes out.
+    UINT32 fillTo = renderBufFrames_;
+    if (const uint32_t ms = latencyMs_.load(); ms > 0) {
+        const UINT32 target = std::max<UINT32>(ms * renderRate_ / 1000, 2 * periodFrames_);
+        fillTo = std::min(fillTo, target);
+    }
+    UINT32 toWrite = fillTo > padding ? fillTo - padding : 0;
+    {
+        const float queued =
+            1000.0f * static_cast<float>(padding + toWrite) / static_cast<float>(renderRate_);
+        const float prev = bufferedMs_.load();
+        bufferedMs_.store(prev == 0.0f ? queued : prev + 0.05f * (queued - prev));
+    }
     if (toWrite == 0) return;
 
     BYTE* buf = nullptr;
@@ -607,6 +665,7 @@ void OutputMixer::Impl::processRender()
     }
 
     masterPeak_.store(maxAbs);
+    heldPeak_.update(maxAbs);
     masterRms_.store(outSamples > 0 ? std::sqrt(sumSq / static_cast<float>(outSamples)) : 0.0f);
 
     renderSvc_->ReleaseBuffer(toWrite, 0);

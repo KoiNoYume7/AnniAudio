@@ -16,7 +16,57 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
-## [0.8.1] - unreleased
+## [0.9.1] - unreleased
+
+### Added
+- **Mic path check.** While the mic path is on, the engine reads the cable's
+  recording side (the signal Discord and other apps get) and compares it with
+  what it sends. `GET /api/mic-path` reports `signal` (`ok`, `quiet`, `missing`
+  or `unknown`) with `sentPeak` and `receivedPeak`, and a problem when the mic
+  goes into the cable but does not come out. The TUI's INPUTS card shows
+  "mic → Line 2 · signal ok".
+
+### Fixed
+- **Autosave could lose the last change.** When another program had the
+  config file open at the moment of saving (a virus scanner, a backup or sync
+  tool, an editor, a test), Windows refused to replace it and the engine gave
+  up: the change stayed unsaved until the next one, and was lost if the mixer
+  stopped first. It now retries the swap a few times, and if that still fails it
+  keeps the change pending and tries again every 2 s, logging one warning and
+  an info line when saving works again. Autosave also writes the file outside
+  the mixer's lock, so retries never hold up the controls. This was the
+  occasional failure of `test_autosave_is_debounced_and_atomic`.
+
+## [0.9.0] - unreleased
+
+The mic path: your processed mic as a microphone for other apps.
+
+### Added
+- **Mic path** (`micPath` in the config, `GET`/`PUT /api/mic-path`, `P` in the
+  TUI). A group (your mic, with noise removal and voice EQ) plays into a
+  virtual cable, and Discord, Teams, OBS or any app selects the cable's
+  recording side as its microphone. Turning it on adds the cable as an output,
+  routes the group to it and gives it a 30 ms latency target. The status lists
+  problems (no microphone in the group, the group or the cable muted, the cable
+  not connected) and other outputs the mic group also plays on. On the live
+  mixer the TUI offers to make the cable the Windows default recording device,
+  and back when the mic path is turned off. The mic cable and the single cable
+  cannot be the same device.
+- **Output latency** (`latencyMs` on an output, `L` in the TUI). Outputs used
+  to keep their whole 200 ms device buffer full, so everything came out about
+  200 ms late. An output can now keep only 10–200 ms queued (never less than two
+  device periods), with each source allowed to trail less. The state reports
+  what is actually queued (`bufferMs`). `0`, the default, is unchanged.
+- `POST /api/endpoints/default` takes `capture: true` to set the default
+  recording device.
+
+### Changed
+- Single-cable mode never adds AnniAudio's own programs (`anniaudio-*.exe`,
+  such as another mixer playing on the cable).
+- The API tests use only a virtual cable that the live mixer does not use as
+  its single cable or mic cable.
+
+## [0.8.1] - 2026-12-15
 
 ### Changed
 - **Output sliders are the Windows volume.** An output follows its device's

@@ -22,20 +22,7 @@ import json
 import time
 
 import pytest
-from helpers import find, state, wait_for
-
-
-def read_config(sandbox):
-    # The engine autosaves by atomically replacing the file; on Windows a read
-    # that lands in that instant fails with a sharing violation. Retry briefly.
-    deadline = time.monotonic() + 1.0
-    while True:
-        try:
-            return json.loads(sandbox.config_path.read_text(encoding="utf-8"))
-        except PermissionError:
-            if time.monotonic() > deadline:
-                raise
-            time.sleep(0.02)
+from helpers import find, read_config, state, wait_for
 
 
 def test_autosave_writes_change(api, sandbox):
@@ -58,6 +45,20 @@ def test_autosave_is_debounced_and_atomic(api, sandbox):
     )
     assert len(mtimes) < 30, f"expected coalesced writes, saw {len(mtimes)} distinct mtimes"
     assert not list(sandbox.config_path.parent.glob("*.tmp"))
+
+
+def test_autosave_retries_when_the_file_is_held_open(api, sandbox):
+    """Another program holding the config open (a virus scanner, a backup
+    tool) makes Windows refuse the save. The change must not be lost: the
+    engine keeps it pending and saves it once the file is free."""
+    api.post("/api/groups", json={"name": "Before"})
+    assert wait_for(lambda: find(read_config(sandbox)["groups"], name="Before"))
+    with sandbox.config_path.open("rb"):  # no delete sharing: replacing it fails
+        api.post("/api/groups", json={"name": "Held"})
+        time.sleep(1.0)  # the save and its quick retries fail meanwhile
+        assert not find(json.loads(sandbox.config_path.read_bytes())["groups"], name="Held")
+    assert wait_for(lambda: find(read_config(sandbox)["groups"], name="Held"), timeout=5)
+    assert "autosave works again" in sandbox.log_path.read_text(encoding="utf-8")
 
 
 def test_scene_roundtrip(api, sandbox, out):

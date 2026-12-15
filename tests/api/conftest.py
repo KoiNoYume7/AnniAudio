@@ -25,12 +25,35 @@ added muted at 0% master, so nothing is audible.
 
 from __future__ import annotations
 
+import os
+
 import httpx
 import pytest
+
+CABLE_HINTS = ("virtual audio cable", "vb-audio", "cable input")
+LIVE = "http://127.0.0.1:8850"
+
+
+def live_cable_use() -> set[str]:
+    """The cables the live mixer relies on: its single cable and its mic cable.
+    Tests leave them alone: a test player on the live single cable would be
+    added to the live mixer, and test audio on the mic cable would reach apps
+    as the user's mic. Read-only GET; empty when no mixer runs."""
+    try:
+        s = httpx.get(LIVE + "/api/state", timeout=2).json()
+    except (httpx.HTTPError, ValueError):
+        return set()
+    used: set[str] = set()
+    for key, field in (("singleCable", "device"), ("micPath", "output")):
+        name = (s.get(key) or {}).get(field, "")
+        if name:
+            used.add(name.lower())
+    return used
 
 
 def reset(client: httpx.Client) -> None:
     client.put("/api/single-cable", json={"device": "", "defaultGroup": "", "restoreDefault": ""})
+    client.put("/api/mic-path", json={"group": "", "restoreDefault": ""})
     s = client.get("/api/state").json()
     for g in s["groups"]:
         client.delete(f"/api/groups/{g['id']}")
@@ -57,3 +80,21 @@ def out(api, render_device):
     r = api.post("/api/outputs/master", json={"name": render_device, "volume": 0, "muted": True})
     assert r.status_code == 200, r.text
     return render_device
+
+
+@pytest.fixture(scope="session")
+def cable_device(endpoints):
+    """A virtual cable's playback side that the live mixer does not use."""
+    renders = [e for e in endpoints if e["isRender"]]
+    wanted = os.environ.get("ANNI_TEST_CABLE")
+    if wanted:
+        names = [e["name"] for e in renders if e["name"] == wanted]
+    else:
+        names = [e["name"] for e in renders if any(h in e["name"].lower() for h in CABLE_HINTS)]
+    if not names:
+        pytest.skip("no virtual cable installed (set ANNI_TEST_CABLE to use another output)")
+    used = live_cable_use()
+    free = [n for n in names if n.lower() not in used]
+    if not free:
+        pytest.skip(f"every virtual cable is in use by the live mixer: {', '.join(names)}")
+    return free[0]

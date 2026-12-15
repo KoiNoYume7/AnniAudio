@@ -72,6 +72,11 @@ public:
     // Latency bounds for each source, in milliseconds of audio.
     static constexpr uint32_t kMaxLagMs = 100; // resync when more is waiting
     static constexpr uint32_t kKeepLagMs = 20; // ...down to this much
+    // Tighter bounds for a low-latency output (a mic cable): a source may
+    // trail by less before the cursor skips ahead.
+    static constexpr uint32_t kLowLatencyMaxLagMs = 40;
+    static constexpr uint32_t kLowLatencyKeepLagMs = 10;
+    void setLagBounds(uint32_t maxLagMs, uint32_t keepLagMs);
 
 private:
     struct Source {
@@ -88,6 +93,8 @@ private:
     std::atomic<float> peak_{ 0.0f };
     std::atomic<float> rms_{ 0.0f };
     std::atomic<uint64_t> resyncs_{ 0 };
+    std::atomic<uint32_t> maxLagMs_{ kMaxLagMs };
+    std::atomic<uint32_t> keepLagMs_{ kKeepLagMs };
 };
 
 } // namespace anniaudio::core

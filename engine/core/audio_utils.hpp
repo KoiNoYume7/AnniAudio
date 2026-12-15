@@ -26,7 +26,10 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <filesystem>
 #include <string>
@@ -133,6 +136,46 @@ void pcm16ToFloat(const BYTE* src, size_t sampleCount, float* dst);
 // Slow consumers skip ahead when the producer laps the buffer, so fast
 // consumers are not held back. All operations are lock-free but not wait-free;
 // consumers read from a snapshot of m_head and may see a slightly stale head.
+// The highest level seen over roughly the last second, for meters and checks
+// that sample now and then. One writer (an audio thread), any readers.
+class PeakHold {
+public:
+    void update(float peak)
+    {
+        const int64_t now = nowMs();
+        const int64_t since = since_.load(std::memory_order_relaxed);
+        if (now - since >= kWindowMs || peak >= held_.load(std::memory_order_relaxed)) {
+            held_.store(peak, std::memory_order_relaxed);
+            since_.store(now, std::memory_order_relaxed);
+        }
+        last_.store(now, std::memory_order_relaxed);
+    }
+    // 0 once nothing has been written for a while (a stopped stream).
+    float get() const
+    {
+        if (nowMs() - last_.load(std::memory_order_relaxed) > 2 * kWindowMs) return 0.0f;
+        return held_.load(std::memory_order_relaxed);
+    }
+    void reset()
+    {
+        held_.store(0.0f);
+        since_.store(0);
+        last_.store(0);
+    }
+
+private:
+    static constexpr int64_t kWindowMs = 1000;
+    static int64_t nowMs()
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    }
+    std::atomic<float> held_{ 0.0f };
+    std::atomic<int64_t> since_{ 0 };
+    std::atomic<int64_t> last_{ 0 };
+};
+
 class MultiReaderRingBuffer {
 public:
     void init(size_t capacity)

@@ -72,6 +72,7 @@ def test_master_volume_and_mute(api, out):
         "muted": True,
         "windowsVolume": True,
         "windowsVolumeActive": False,
+        "latencyMs": 0,
     }
     o = output(api, out)
     assert o["master"] == pytest.approx(25) and o["muted"] is True

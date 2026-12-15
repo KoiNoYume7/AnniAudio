@@ -85,6 +85,12 @@ float GroupBus::rms() const
     return rms_.load();
 }
 
+void GroupBus::setLagBounds(uint32_t maxLagMs, uint32_t keepLagMs)
+{
+    maxLagMs_.store(maxLagMs);
+    keepLagMs_.store(keepLagMs);
+}
+
 void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels)
 {
     const size_t totalSamples = static_cast<size_t>(frames) * channels;
@@ -106,8 +112,8 @@ void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels
     // Sources are produced at the fixed processing rate; bound how far each
     // cursor may trail the producer (see MultiReaderRingBuffer::readBounded).
     const size_t samplesPerMs = static_cast<size_t>(InputProcessor::kProcessingRate) * srcCh / 1000;
-    const size_t maxLag = needSamples + samplesPerMs * kMaxLagMs;
-    const size_t keepLag = needSamples + samplesPerMs * kKeepLagMs;
+    const size_t maxLag = needSamples + samplesPerMs * maxLagMs_.load();
+    const size_t keepLag = needSamples + samplesPerMs * keepLagMs_.load();
 
     for (auto& s : local) {
         if (!s || !s->input) continue;

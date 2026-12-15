@@ -165,6 +165,8 @@ struct MixerControlServer::Impl {
     void registerSceneAndPresetRoutes();
     void registerSingleCableRoutes();
     nlohmann::json singleCableJson();
+    void registerMicPathRoutes();
+    nlohmann::json micPathJson();
 };
 
 } // namespace anniaudio::core

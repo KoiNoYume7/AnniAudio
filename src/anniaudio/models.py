@@ -135,6 +135,8 @@ class Output:
     # Follows the device's Windows volume (the setting / in effect right now).
     windows_volume: bool = True
     windows_volume_active: bool = False
+    latency_ms: int = 0  # target; 0 = standard (full device buffer)
+    buffer_ms: float = 0.0  # measured: audio queued at the device
 
     @classmethod
     def from_json(cls, j: dict[str, Any]) -> Output:
@@ -149,6 +151,8 @@ class Output:
             error=j.get("error", ""),
             windows_volume=bool(j.get("windowsVolume", True)),
             windows_volume_active=bool(j.get("windowsVolumeActive", False)),
+            latency_ms=int(j.get("latencyMs", 0)),
+            buffer_ms=float(j.get("bufferMs", 0.0)),
         )
 
 
@@ -198,6 +202,65 @@ class SingleCableStatus:
 
 
 @dataclass(frozen=True)
+class MicPath:
+    """Mic path: a group (the processed mic) sends into a cable whose recording
+    side apps use as their microphone."""
+
+    group: str = ""
+    output: str = ""  # the cable's playback side (a mixer output)
+    capture: str = ""  # its recording side: what apps select
+    enabled: bool = False
+
+    @classmethod
+    def from_json(cls, j: dict[str, Any] | None) -> MicPath:
+        j = j or {}
+        return cls(
+            group=j.get("group", ""),
+            output=j.get("output", ""),
+            capture=j.get("capture", ""),
+            enabled=bool(j.get("enabled", False)),
+        )
+
+
+@dataclass(frozen=True)
+class MicPathStatus:
+    """GET /api/mic-path: the setting plus how it is working right now."""
+
+    path: MicPath = MicPath()
+    restore_default: str = ""
+    capture_present: bool = False
+    is_default: bool = False  # the Windows default recording device
+    current_default: str = ""
+    inputs: tuple[str, ...] = ()
+    also_to: tuple[str, ...] = ()  # other outputs the mic group feeds
+    latency_ms: int = 0
+    buffer_ms: float = 0.0
+    problems: tuple[str, ...] = ()
+    # End to end, from the last second: "" (off), unknown, quiet, ok, missing.
+    signal: str = ""
+    sent_peak: float = 0.0
+    received_peak: float = 0.0
+
+    @classmethod
+    def from_json(cls, j: dict[str, Any]) -> MicPathStatus:
+        return cls(
+            path=MicPath.from_json(j),
+            restore_default=j.get("restoreDefault", ""),
+            capture_present=bool(j.get("capturePresent", False)),
+            is_default=bool(j.get("isDefault", False)),
+            current_default=j.get("currentDefault", ""),
+            inputs=tuple(j.get("inputs", [])),
+            also_to=tuple(j.get("alsoTo", [])),
+            latency_ms=int(j.get("latencyMs", 0)),
+            buffer_ms=float(j.get("bufferMs", 0.0)),
+            problems=tuple(j.get("problems", [])),
+            signal=j.get("signal", ""),
+            sent_peak=float(j.get("sentPeak", 0.0)),
+            received_peak=float(j.get("receivedPeak", 0.0)),
+        )
+
+
+@dataclass(frozen=True)
 class MixerState:
     running: bool = False
     control_port: int = 0
@@ -205,6 +268,7 @@ class MixerState:
     groups: tuple[Group, ...] = ()
     outputs: tuple[Output, ...] = ()
     single_cable: SingleCable = SingleCable()
+    mic_path: MicPath = MicPath()
 
     @classmethod
     def from_json(cls, j: dict[str, Any]) -> MixerState:
@@ -215,6 +279,7 @@ class MixerState:
             groups=tuple(Group.from_json(x) for x in j.get("groups", [])),
             outputs=tuple(Output.from_json(x) for x in j.get("outputs", [])),
             single_cable=SingleCable.from_json(j.get("singleCable")),
+            mic_path=MicPath.from_json(j.get("micPath")),
         )
 
     def input(self, input_id: int) -> Input | None:

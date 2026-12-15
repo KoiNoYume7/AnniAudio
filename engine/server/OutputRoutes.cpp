@@ -99,10 +99,23 @@ void MixerControlServer::Impl::registerOutputRoutes()
             return;
         }
         if (!body.is_object() || !body.contains("name") ||
-            (!body.contains("volume") && !body.contains("muted") && !body.contains("windowsVolume"))) {
-            sendError(res, 400,
-                      "missing required field 'name' plus 'volume', 'muted' and/or 'windowsVolume'");
+            (!body.contains("volume") && !body.contains("muted") && !body.contains("windowsVolume") &&
+             !body.contains("latencyMs"))) {
+            sendError(
+                res, 400,
+                "missing required field 'name' plus 'volume', 'muted', 'windowsVolume' and/or 'latencyMs'");
             return;
+        }
+        if (body.contains("latencyMs")) {
+            const auto& l = body["latencyMs"];
+            const double v = l.is_number() ? l.get<double>() : -1.0;
+            const bool ok = std::isfinite(v) && (v == 0 || (v >= kMinLatencyMs && v <= kMaxLatencyMs));
+            if (!ok) {
+                sendError(res, 400,
+                          "'latencyMs' must be 0 (standard) or " + std::to_string(kMinLatencyMs) + ".." +
+                              std::to_string(kMaxLatencyMs));
+                return;
+            }
         }
         if (!checkString(body, "name", res) || !checkBool(body, "muted", res) ||
             !checkBool(body, "windowsVolume", res) || !checkPercent(body, "volume", kMaxMasterPct, res))
@@ -113,6 +126,8 @@ void MixerControlServer::Impl::registerOutputRoutes()
             sendError(res, 404, "output not found");
             return;
         }
+        if (body.contains("latencyMs"))
+            matrix.setOutputLatency(name, static_cast<uint32_t>(body["latencyMs"].get<double>()));
         // The link first: a volume in the same request then goes where it now points.
         if (body.contains("windowsVolume"))
             matrix.setOutputWindowsVolume(name, body["windowsVolume"].get<bool>());
@@ -127,6 +142,7 @@ void MixerControlServer::Impl::registerOutputRoutes()
             if (o.name != name) continue;
             j["windowsVolume"] = o.windowsVolume;
             j["windowsVolumeActive"] = o.windowsVolumeActive;
+            j["latencyMs"] = o.latencyMs;
         }
         sendJson(res, j);
     });

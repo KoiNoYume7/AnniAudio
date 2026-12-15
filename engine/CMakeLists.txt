@@ -135,7 +135,8 @@ add_library(audio_server STATIC
     server/GroupRoutes.cpp
     server/OutputRoutes.cpp
     server/SceneRoutes.cpp
-    server/SingleCableRoutes.cpp)
+    server/SingleCableRoutes.cpp
+    server/MicPathRoutes.cpp)
 target_include_directories(audio_server PUBLIC server)
 target_link_libraries(audio_server PUBLIC audio_core ws2_32)
 anni_strict_warnings(audio_server)

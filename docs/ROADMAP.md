@@ -193,8 +193,10 @@ through its group. No per-app routing and no app restarts are needed.
 - [x] Application inputs that follow an executable name, not a process ID (re-attach when the app restarts) — 0.7.0
 - [x] Automatic assignment of new apps to a default group (otherwise an unassigned app is silent) — 0.8.0, in the engine
 - [x] Detect the single virtual output and guide the user through making it the default — 0.8.0 (TUI `O`)
-- [ ] Graphical setup in the future GUI; a mic path for other apps (virtual capture device)
-- Known limits: apps set to a fixed device (not "Default") bypass it; exclusive-mode streams cannot be captured; a mic for other apps needs a virtual capture device as well
+- [x] A mic path for other apps: the processed mic into a second cable line, whose recording side apps select; low-latency outputs (30 ms instead of 200) — 0.9.0 (TUI `P`, `L`)
+- [ ] Graphical setup in the future GUI
+- [ ] Drift compensation (resampling) instead of skipping ahead, for long-running low-latency paths
+- Known limits: apps set to a fixed device (not "Default") bypass it; exclusive-mode streams cannot be captured
 
 **Which virtual device:** our own driver (`driver/`, Phase 1), attestation-signed so it
 installs without test mode. A single silent output is the simplest form of that driver.

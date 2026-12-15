@@ -51,6 +51,7 @@ SIZE = (160, 45)
 async def clean(sandbox):
     async with MixerClient(port=sandbox.port) as m:
         await m.set_single_cable(device="", defaultGroup="", restoreDefault="")
+        await m.set_mic_path(group="", restoreDefault="")
         s = await m.state()
         for g in s.groups:
             await m.delete_group(g.id)
@@ -562,6 +563,97 @@ def test_output_windows_volume_parses():
     assert not o.windows_volume
     assert Output.from_json({"name": "X"}).windows_volume  # the default
     assert Output.from_json({"name": "X", "windowsVolumeActive": True}).windows_volume_active
+
+
+async def test_mic_path_from_the_mixer(sandbox, clean, muted_output, capture_device):
+    """P sets up the mic path: cable, its recording side, a new Mic group. A
+    sandbox never offers to change the Windows default recording device."""
+    from anniaudio.views.mixer import MixerView
+    from anniaudio.widgets.confirm import ConfirmScreen, PickScreen
+
+    app = AnniAudioApp(port=sandbox.port, label="sandbox")
+    async with app.run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: app.connected and app.mixer_state is not None)
+        view = app.query_one(MixerView)
+        await until(pilot, lambda: any(not e.is_render for e in view.endpoints))
+
+        def picking(word):
+            return isinstance(app.screen, PickScreen) and word in app.screen.title_text
+
+        await pilot.press("P")
+        await until(pilot, lambda: picking("cable"))
+        app.screen.dismiss(muted_output)  # the muted output stands in for a cable
+        if muted_output not in {e.name for e in view.endpoints if not e.is_render}:
+            await until(pilot, lambda: picking("other end"))
+            app.screen.dismiss(capture_device)
+        await until(pilot, lambda: picking("carries your mic"))
+        app.screen.dismiss("\0new")
+        await until(pilot, lambda: picking("Microphone"))
+        app.screen.dismiss("\0skip")
+        await until(pilot, lambda: app.mixer_state.mic_path.enabled)
+        mp = app.mixer_state.mic_path
+        assert mp.group == "Mic" and mp.output == muted_output
+        assert app.mixer_state.output(muted_output).latency_ms == 30
+        await pilot.pause(0.3)
+        assert not isinstance(app.screen, ConfirmScreen)
+
+        await pilot.press("P")
+        await until(pilot, lambda: picking("cable"))
+        app.screen.dismiss("\0off")
+        await until(pilot, lambda: not app.mixer_state.mic_path.enabled)
+
+
+async def test_l_sets_an_output_latency(sandbox, clean, muted_output):
+    from textual.widgets import DataTable
+
+    from anniaudio.widgets.confirm import PromptScreen
+
+    app = AnniAudioApp(port=sandbox.port, label="sandbox")
+    async with app.run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: app.mixer_state and app.mixer_state.output(muted_output))
+        out = app.query_one("#mx-outputs", DataTable)
+        await until(pilot, lambda: out.row_count == 1)
+        out.focus()
+        await pilot.press("L")
+        await until(pilot, lambda: isinstance(app.screen, PromptScreen))
+        app.screen.dismiss("30")
+        await until(pilot, lambda: app.mixer_state.output(muted_output).latency_ms == 30)
+        await pilot.press("L")
+        await until(pilot, lambda: isinstance(app.screen, PromptScreen))
+        app.screen.dismiss("0")
+        await until(pilot, lambda: app.mixer_state.output(muted_output).latency_ms == 0)
+
+
+def test_cable_names():
+    from anniaudio.views.mixer import cable_capture_side, looks_like_cable
+
+    caps = ["Line 1 (Virtual Audio Cable)", "CABLE Output (VB-Audio Virtual Cable)", "Mic"]
+    assert cable_capture_side("line 1 (virtual audio cable)", caps) == caps[0]
+    assert cable_capture_side("CABLE Input (VB-Audio Virtual Cable)", caps) == caps[1]
+    assert cable_capture_side("Speakers", caps) is None
+    assert looks_like_cable("Line 2 (Virtual Audio Cable)") and not looks_like_cable("Mic")
+
+
+def test_mic_caption():
+    from anniaudio.models import MicPath, MicPathStatus
+    from anniaudio.views.mixer import mic_caption
+
+    line2 = "Line 2 (Virtual Audio Cable)"
+    path = MicPath(group="Mic", output=line2, capture=line2, enabled=True)
+    assert mic_caption(MicPathStatus(path=path, signal="ok")) == "mic → Line 2 · signal ok"
+    assert mic_caption(MicPathStatus(path=path, signal="quiet")) == "mic → Line 2 · quiet"
+    st = MicPathStatus.from_json({"signal": "missing", "sentPeak": 0.3, "receivedPeak": 0})
+    assert st.signal == "missing" and st.sent_peak == 0.3
+
+
+def test_mic_path_parses():
+    st = MixerState.from_json(
+        {"micPath": {"group": "Mic", "output": "L2", "capture": "L2", "enabled": True}}
+    )
+    assert st.mic_path.enabled and st.mic_path.capture == "L2"
+    assert not MixerState.from_json({}).mic_path.enabled
+    o = Output.from_json({"name": "X", "latencyMs": 30, "bufferMs": 29.5})
+    assert o.latency_ms == 30 and o.buffer_ms == 29.5
 
 
 async def test_adding_a_followed_app_moves_it(sandbox, clean):

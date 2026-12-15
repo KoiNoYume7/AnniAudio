@@ -37,7 +37,15 @@ from typing import Any
 
 import httpx
 
-from .models import Application, Endpoint, Health, LogEntry, MixerState, SingleCableStatus
+from .models import (
+    Application,
+    Endpoint,
+    Health,
+    LogEntry,
+    MicPathStatus,
+    MixerState,
+    SingleCableStatus,
+)
 from .paths import DEFAULT_PORT
 
 
@@ -140,6 +148,19 @@ class MixerClient:
         j = await self.call("POST", "/api/endpoints/default", {"name": name})
         return str(j.get("previous", ""))
 
+    async def set_default_recording(self, name: str) -> str:
+        """Make `name` the Windows default recording device (system-wide!).
+        Returns the previous one."""
+        j = await self.call("POST", "/api/endpoints/default", {"name": name, "capture": True})
+        return str(j.get("previous", ""))
+
+    async def mic_path(self) -> MicPathStatus:
+        return MicPathStatus.from_json(await self.call("GET", "/api/mic-path"))
+
+    async def set_mic_path(self, **fields: str) -> MicPathStatus:
+        """Partial update: group, output, capture, restoreDefault (group "" = off)."""
+        return MicPathStatus.from_json(await self.call("PUT", "/api/mic-path", fields))
+
     async def scenes(self) -> list[str]:
         j = await self.request("GET", "/api/scenes")
         return sorted(s["name"] for s in j.get("scenes", []))
@@ -196,6 +217,7 @@ class MixerClient:
         volume: float | None = None,
         muted: bool | None = None,
         windows_volume: bool | None = None,
+        latency_ms: int | None = None,
     ) -> dict[str, Any]:
         """Set an output's level/mute; `windows_volume` links it to the device's
         Windows volume (on by default) or gives it its own."""
@@ -206,6 +228,8 @@ class MixerClient:
             body["muted"] = muted
         if windows_volume is not None:
             body["windowsVolume"] = windows_volume
+        if latency_ms is not None:
+            body["latencyMs"] = latency_ms
         return await self.call("POST", "/api/outputs/master", body)
 
     # -- scenes / presets / lifecycle --------------------------------------

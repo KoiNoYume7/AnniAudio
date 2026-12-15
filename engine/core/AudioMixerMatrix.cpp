@@ -23,6 +23,7 @@
 
 #include "InputProcessor.hpp"
 #include "GroupBus.hpp"
+#include "LevelProbe.hpp"
 #include "OutputMixer.hpp"
 #include "audio_utils.hpp"
 
@@ -67,6 +68,8 @@ float clampPct(float pct, float maxPct)
 
 // Debounce window for autosave: a knob sweep produces one write, not fifty.
 constexpr auto kAutosaveDelay = std::chrono::milliseconds(250);
+// After a failed autosave (the file held open by another program), try again.
+constexpr auto kAutosaveRetry = std::chrono::seconds(2);
 float linToPct(float lin)
 {
     return lin * 100.0f;
@@ -122,6 +125,7 @@ nlohmann::json toJson(const MixerStateSnapshot& s)
         oj["master"] = o.master;
         oj["muted"] = o.muted;
         oj["windowsVolume"] = o.windowsVolume;
+        oj["latencyMs"] = o.latencyMs;
         oj["groupIds"] = o.groupIds;
         oj["masterPeak"] = o.masterPeak;
         oj["masterRms"] = o.masterRms;
@@ -132,6 +136,10 @@ nlohmann::json toJson(const MixerStateSnapshot& s)
     j["singleCable"] = { { "device", s.singleCable.device },
                          { "defaultGroup", s.singleCable.defaultGroup },
                          { "restoreDefault", s.singleCable.restoreDefault } };
+    j["micPath"] = { { "group", s.micPath.group },
+                     { "output", s.micPath.output },
+                     { "capture", s.micPath.capture },
+                     { "restoreDefault", s.micPath.restoreDefault } };
     return j;
 }
 
@@ -244,6 +252,19 @@ struct AudioMixerMatrix::Impl {
     // out (by name, so the setting survives the device going offline).
     bool windowsVolume = true;
     std::set<std::string> ownVolumeOutputs;
+    // Output latency targets by name (absent = standard).
+    std::map<std::string, uint32_t> outputLatency;
+    uint32_t latencyFor(const std::string& name) const
+    {
+        auto it = outputLatency.find(name);
+        return it == outputLatency.end() ? 0 : it->second;
+    }
+    // Per-output settings for a newly opened OutputMixer.
+    void applyOutputSettings(const std::string& name, OutputMixer& out) const
+    {
+        out.setLatencyMs(latencyFor(name));
+        applyVolumeLink(name, out);
+    }
     bool followsWindows(const std::string& name) const
     {
         return windowsVolume && ownVolumeOutputs.count(name) == 0;
@@ -271,6 +292,7 @@ struct AudioMixerMatrix::Impl {
     std::condition_variable saveCv;
     bool saveDirty = false;
     bool saveQuit = false;
+    bool saveFailing = false; // the last autosave failed; logged once
     std::thread saveThread;
 
     // Device recovery (see AudioMixerMatrix::maintainDevices).
@@ -283,6 +305,28 @@ struct AudioMixerMatrix::Impl {
     // Single-cable mode. The scan runs on the maintenance thread, mostly
     // outside `mtx` (listing audio sessions is slow-ish); scanMtx serialises it.
     SingleCableConfig singleCable;
+    MicPathConfig micPath;
+    // Reads the mic cable's recording side while the mic path is on.
+    std::unique_ptr<LevelProbe> micProbe;
+    std::string micProbeError;
+    // Start, restart or stop the probe to match the mic path. Caller holds mtx.
+    void syncMicProbe()
+    {
+        if (!micPath.enabled()) {
+            micProbe.reset();
+            micProbeError.clear();
+            return;
+        }
+        if (micProbe && micProbe->running() && micProbe->device() == micPath.capture) return;
+        if (!micProbe) micProbe = std::make_unique<LevelProbe>();
+        std::string why;
+        if (micProbe->start(micPath.capture, &why)) {
+            micProbeError.clear();
+        } else if (why != micProbeError) {
+            ANNI_LOGD("mixer", "mic path check: %s", why.c_str());
+            micProbeError = why;
+        }
+    }
     std::mutex scanMtx;
     ComPtr<IMMDeviceEnumerator> scanEnumerator;
     std::string rulesUser, rulesFallback;
@@ -453,7 +497,7 @@ bool AudioMixerMatrix::addOutput(const std::string& outputHint, std::string* err
     {
         std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
         m_impl->pendingOutputs.erase(out->outputName());
-        m_impl->applyVolumeLink(out->outputName(), *out);
+        m_impl->applyOutputSettings(out->outputName(), *out);
         m_impl->outputs[out->outputName()] = std::move(out);
         m_impl->rebuildLocked();
     }
@@ -473,6 +517,7 @@ bool AudioMixerMatrix::removeOutput(const std::string& outputName)
             return false;
         }
         m_impl->ownVolumeOutputs.erase(outputName);
+        m_impl->outputLatency.erase(outputName);
 
         // Remove from all group output lists and drop any buses for this output.
         for (auto& gkv : m_impl->groups) {
@@ -537,6 +582,7 @@ bool AudioMixerMatrix::setOutputWindowsVolume(const std::string& outputName, boo
         if (!m && m_impl->pendingOutputs.count(outputName) == 0) return false;
         if (follow) {
             m_impl->ownVolumeOutputs.erase(outputName);
+            m_impl->outputLatency.erase(outputName);
         } else {
             m_impl->ownVolumeOutputs.insert(outputName);
         }
@@ -550,6 +596,33 @@ bool AudioMixerMatrix::setOutputWindowsVolume(const std::string& outputName, boo
     }
     maybeAutosave();
     return true;
+}
+
+bool AudioMixerMatrix::setOutputLatency(const std::string& outputName, uint32_t ms)
+{
+    if (ms != 0) ms = std::clamp(ms, kMinLatencyMs, kMaxLatencyMs);
+    {
+        std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+        auto* m = m_impl->findOutputMixer(outputName);
+        if (!m && m_impl->pendingOutputs.count(outputName) == 0) return false;
+        if (m_impl->latencyFor(outputName) == ms) return true;
+        if (ms == 0) {
+            m_impl->outputLatency.erase(outputName);
+        } else {
+            m_impl->outputLatency[outputName] = ms;
+        }
+        if (m) m->setLatencyMs(ms);
+        ANNI_LOGI("mixer", "output '%s': latency %s", outputName.c_str(),
+                  ms ? (std::to_string(ms) + " ms").c_str() : "standard");
+    }
+    maybeAutosave();
+    return true;
+}
+
+uint32_t AudioMixerMatrix::outputLatency(const std::string& outputName) const
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return m_impl->latencyFor(outputName);
 }
 
 void AudioMixerMatrix::setWindowsVolumeEnabled(bool enabled)
@@ -664,6 +737,8 @@ bool AudioMixerMatrix::setGroupName(GroupId id, const std::string& name)
     if (!m_impl->singleCable.defaultGroup.empty() &&
         lowerAscii(m_impl->singleCable.defaultGroup) == lowerAscii(it->second.name))
         m_impl->singleCable.defaultGroup = name;
+    if (!m_impl->micPath.group.empty() && lowerAscii(m_impl->micPath.group) == lowerAscii(it->second.name))
+        m_impl->micPath.group = name;
     it->second.name = name;
     maybeAutosave();
     return true;
@@ -880,6 +955,7 @@ void AudioMixerMatrix::stop()
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     for (auto& kv : m_impl->outputs) kv.second->stop();
     for (auto& kv : m_impl->inputs) m_impl->destroyProcessorLocked(kv.second);
+    m_impl->micProbe.reset();
 }
 
 bool AudioMixerMatrix::running() const
@@ -898,6 +974,7 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
     s.bindAddress = m_bindAddress;
     s.apiKey = m_apiKey;
     s.singleCable = m_impl->singleCable;
+    s.micPath = m_impl->micPath;
 
     for (const auto& kv : m_impl->inputs) {
         InputSnapshot in;
@@ -961,6 +1038,8 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
         o.muted = kv.second->masterMuted();
         o.windowsVolume = m_impl->ownVolumeOutputs.count(kv.first) == 0;
         o.windowsVolumeActive = kv.second->windowsVolumeLinked();
+        o.latencyMs = m_impl->latencyFor(kv.first);
+        o.bufferMs = kv.second->running() ? kv.second->bufferedMs() : 0.0f;
         o.masterPeak = kv.second->masterPeak();
         o.masterRms = kv.second->masterRms();
         if (kv.second->deviceLost()) {
@@ -977,6 +1056,7 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
         o.master = linToPct(kv.second.master);
         o.muted = kv.second.muted;
         o.windowsVolume = m_impl->ownVolumeOutputs.count(kv.first) == 0;
+        o.latencyMs = m_impl->latencyFor(kv.first);
         o.status = kv.second.offline ? "offline" : "error";
         o.error = kv.second.error.empty() ? "device not available" : kv.second.error;
         s.outputs.push_back(o);
@@ -1022,9 +1102,15 @@ std::vector<ApplicationInfo> AudioMixerMatrix::listApplications() const
     return enumAudioSessions(m_impl->enumerator.Get());
 }
 
-bool AudioMixerMatrix::saveSnapshot(const std::string& path, const MixerStateSnapshot& s) const
+bool AudioMixerMatrix::saveSnapshot(const std::string& path, const MixerStateSnapshot& s, bool quiet,
+                                    std::string* error) const
 {
     if (path.empty()) return false;
+    auto fail = [&](const std::string& why) {
+        if (error) *error = why;
+        if (!quiet) ANNI_LOGE("matrix", "save to '%s' failed: %s", path.c_str(), why.c_str());
+        return false;
+    };
     // Write to a temp file and rename over the target, so a crash or kill
     // mid-write can never leave a truncated config behind.
     namespace fs = std::filesystem;
@@ -1034,22 +1120,24 @@ bool AudioMixerMatrix::saveSnapshot(const std::string& path, const MixerStateSna
         tmp += ".tmp";
         {
             std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-            if (!f) return false;
+            if (!f) return fail("cannot write '" + tmp.string() + "'");
             f << toJson(s).dump(2);
             f.flush();
-            if (!f) return false;
+            if (!f) return fail("cannot write '" + tmp.string() + "'");
         }
+        // Windows refuses to replace a file another program has open (a test or
+        // a virus scanner reading it): that lasts milliseconds, so try again.
         std::error_code ec;
-        fs::rename(tmp, target, ec);
-        if (ec) {
-            ANNI_LOGE("matrix", "save to '%s' failed: %s", path.c_str(), ec.message().c_str());
-            fs::remove(tmp, ec);
-            return false;
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            if (attempt > 0) std::this_thread::sleep_for(std::chrono::milliseconds(20 << attempt));
+            fs::rename(tmp, target, ec);
+            if (!ec) return true;
         }
-        return true;
+        const std::string why = ec.message();
+        fs::remove(tmp, ec);
+        return fail(why);
     } catch (const std::exception& e) {
-        ANNI_LOGE("matrix", "save failed: %s", e.what());
-        return false;
+        return fail(e.what());
     }
 }
 
@@ -1083,7 +1171,16 @@ bool AudioMixerMatrix::load(const std::string& path)
     m_impl->outputs.clear();
     m_impl->pendingOutputs.clear();
     m_impl->ownVolumeOutputs.clear();
+    m_impl->outputLatency.clear();
     m_impl->singleCable = {};
+    m_impl->micPath = {};
+    if (j.contains("micPath") && j["micPath"].is_object()) {
+        const auto& mp = j["micPath"];
+        m_impl->micPath.group = mp.value("group", std::string{});
+        m_impl->micPath.output = mp.value("output", std::string{});
+        m_impl->micPath.capture = mp.value("capture", std::string{});
+        m_impl->micPath.restoreDefault = mp.value("restoreDefault", std::string{});
+    }
     if (j.contains("singleCable") && j["singleCable"].is_object()) {
         const auto& sc = j["singleCable"];
         m_impl->singleCable.device = sc.value("device", std::string{});
@@ -1100,6 +1197,13 @@ bool AudioMixerMatrix::load(const std::string& path)
             bool muted = o.is_object() && o.value("muted", false);
             if (name.empty()) continue;
             if (o.is_object() && !o.value("windowsVolume", true)) m_impl->ownVolumeOutputs.insert(name);
+            if (o.is_object()) {
+                const auto v = o.value("latencyMs", 0.0);
+                if (std::isfinite(v) && v > 0) {
+                    m_impl->outputLatency[name] =
+                        std::clamp(static_cast<uint32_t>(v), kMinLatencyMs, kMaxLatencyMs);
+                }
+            }
             std::string error;
             bool missing = false;
             if (addOutputLocked(name, &error, &missing)) {
@@ -1109,7 +1213,7 @@ bool AudioMixerMatrix::load(const std::string& path)
                     // follows Windows takes Windows' level instead: loading a
                     // config never changes the Windows volume.
                     m->setSoftwareLevels(master, muted);
-                    m_impl->applyVolumeLink(name, *m);
+                    m_impl->applyOutputSettings(name, *m);
                 }
             } else {
                 // Keep it: it may be unplugged right now. Dropping it here
@@ -1276,11 +1380,36 @@ void AudioMixerMatrix::autosaveLoop()
         bool quit = m_impl->saveQuit;
         m_impl->saveDirty = false;
         lk.unlock();
+        // Snapshot under the lock, write without it: retries never hold up the mixer.
+        std::string path;
+        MixerStateSnapshot snap;
         {
             std::lock_guard<std::recursive_mutex> mlk(m_impl->mtx);
-            if (!m_autosavePath.empty()) saveSnapshot(m_autosavePath, snapshotNoLock());
+            path = m_autosavePath;
+            if (!path.empty()) snap = snapshotNoLock();
         }
+        std::string why;
+        const bool ok = path.empty() || saveSnapshot(path, snap, true, &why);
         lk.lock();
+        if (ok) {
+            if (m_impl->saveFailing) ANNI_LOGI("matrix", "autosave works again ('%s')", path.c_str());
+            m_impl->saveFailing = false;
+        } else {
+            // Never drop a change: keep it pending and try again shortly.
+            if (!m_impl->saveFailing) {
+                ANNI_LOGW("matrix", "autosave to '%s' failed (%s); retrying every 2 s", path.c_str(),
+                          why.c_str());
+            } else {
+                ANNI_LOGD("matrix", "autosave still failing: %s", why.c_str());
+            }
+            m_impl->saveFailing = true;
+            if (quit) m_impl->saveDirty = true; // still pending for flushAutosave()
+            if (!quit) {
+                m_impl->saveCv.wait_for(lk, kAutosaveRetry, [this] { return m_impl->saveQuit; });
+                m_impl->saveDirty = true;
+                continue;
+            }
+        }
         if (quit) return;
     }
 }
@@ -1400,6 +1529,90 @@ void AudioMixerMatrix::maintenanceLoop()
     }
 }
 
+MicPathConfig AudioMixerMatrix::micPath() const
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return m_impl->micPath;
+}
+
+bool AudioMixerMatrix::setMicPath(const MicPathConfig& cfg, std::string* error)
+{
+    {
+        std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+        MicPathConfig next = cfg;
+        if (next.enabled()) {
+            auto fail = [error](const std::string& why) {
+                if (error) *error = why;
+                return false;
+            };
+            std::optional<GroupId> gid;
+            for (const auto& kv : m_impl->groups) {
+                if (lowerAscii(kv.second.name) == lowerAscii(next.group)) {
+                    next.group = kv.second.name;
+                    gid = kv.first;
+                }
+            }
+            if (!gid) return fail("group '" + next.group + "' does not exist");
+            if (next.output.empty()) return fail("the mic path needs a cable (output)");
+            if (next.capture.empty()) return fail("the mic path needs the cable's recording side (capture)");
+            if (m_impl->singleCable.enabled() &&
+                lowerAscii(m_impl->singleCable.device) == lowerAscii(next.output))
+                return fail("'" + next.output + "' is the single cable every app plays into");
+
+            // The output: an existing one (any case), else open it now.
+            auto findName = [this](const std::string& want) -> std::string {
+                for (const auto& kv : m_impl->outputs)
+                    if (lowerAscii(kv.first) == lowerAscii(want)) return kv.first;
+                for (const auto& kv : m_impl->pendingOutputs)
+                    if (lowerAscii(kv.first) == lowerAscii(want)) return kv.first;
+                return {};
+            };
+            std::string name = findName(next.output);
+            if (name.empty()) {
+                std::string why;
+                if (!addOutputLocked(next.output, &why))
+                    return fail(why.empty() ? "could not open the cable" : why);
+                name = findName(next.output);
+                if (auto* m = m_impl->findOutputMixer(name)) m_impl->applyOutputSettings(name, *m);
+            }
+            next.output = name;
+            if (m_impl->latencyFor(name) == 0) {
+                m_impl->outputLatency[name] = kMicLatencyMs;
+                if (auto* m = m_impl->findOutputMixer(name)) m->setLatencyMs(kMicLatencyMs);
+            }
+            auto& ids = m_impl->groups[*gid].outputIds;
+            if (std::find(ids.begin(), ids.end(), name) == ids.end()) ids.push_back(name);
+            m_impl->rebuildLocked();
+        }
+        const MicPathConfig prev = m_impl->micPath;
+        m_impl->micPath = next;
+        m_impl->syncMicProbe();
+        if (prev.group != next.group || prev.output != next.output || prev.capture != next.capture) {
+            if (next.enabled())
+                ANNI_LOGI("mixer", "mic path on: '%s' -> '%s'; apps use '%s' as their microphone",
+                          next.group.c_str(), next.output.c_str(), next.capture.c_str());
+            else
+                ANNI_LOGI("mixer", "mic path off");
+        }
+    }
+    maybeAutosave();
+    return true;
+}
+
+AudioMixerMatrix::MicPathSignal AudioMixerMatrix::micPathSignal() const
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    MicPathSignal s;
+    if (!m_impl->micPath.enabled()) return s;
+    if (auto* m = m_impl->findOutputMixer(m_impl->micPath.output)) s.sent = m->heldPeak();
+    if (m_impl->micProbe && m_impl->micProbe->running()) {
+        s.probing = true;
+        s.received = m_impl->micProbe->peak();
+    }
+    s.error = m_impl->micProbeError;
+    return s;
+}
+
 SingleCableConfig AudioMixerMatrix::singleCable() const
 {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
@@ -1431,6 +1644,10 @@ bool AudioMixerMatrix::setSingleCable(const SingleCableConfig& cfg, std::string*
                 if (error) *error = "'" + next.device + "' is a mixer output; the cable must not be one";
                 return false;
             }
+        }
+        if (m_impl->micPath.enabled() && lowerAscii(m_impl->micPath.output) == lowerAscii(next.device)) {
+            if (error) *error = "'" + next.device + "' is the mic cable";
+            return false;
         }
     }
     const SingleCableConfig prev = m_impl->singleCable;
@@ -1529,6 +1746,7 @@ void AudioMixerMatrix::maintainDevices()
 
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     bool changed = false;
+    m_impl->syncMicProbe();
 
     // Applications followed by name: one process snapshot per tick tells which
     // captured apps have exited and which offline ones have started.
@@ -1621,7 +1839,7 @@ void AudioMixerMatrix::maintainDevices()
         }
         out->setSoftwareLevels(p.master, p.muted);
         ANNI_LOGI("mixer", "output '%s' is available again", it->first.c_str());
-        m_impl->applyVolumeLink(it->first, *out);
+        m_impl->applyOutputSettings(it->first, *out);
         m_impl->outputs[it->first] = std::move(out);
         it = m_impl->pendingOutputs.erase(it);
         changed = true;

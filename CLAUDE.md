@@ -74,6 +74,11 @@ Audio flows one way: **inputs → groups → outputs**.
 - `engine/core/single_cable.cpp` — single-cable mode: which apps playing on the
   one cable go to which group (app rules, else the default group). The matrix runs
   it from `maintainDevices()` and adds application inputs by exe name.
+- Mic path (`micPath`, `/api/mic-path`, TUI `P`): a group plays into a second cable
+  whose recording side apps use as their mic. Outputs have a `latencyMs` target
+  (`OutputMixer`: 0 = standard 200 ms buffer; the mic cable gets 30). API tests
+  only use a cable the live mixer does not rely on (`cable_device` in
+  `tests/api/conftest.py`).
 - `engine/core/global_hotkeys.cpp` — Windows `RegisterHotKey` integration loaded by
   `anniaudio-engine mixer` from `%APPDATA%\AnniAudio\hotkeys.json`.
 - `driver/tools/anniaudio.ps1` — PowerShell driver/signing control panel (`install`, `uninstall`,

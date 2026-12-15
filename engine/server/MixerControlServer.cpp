@@ -174,6 +174,7 @@ void MixerControlServer::Impl::registerRoutes()
     // Single-cable mode, Windows default output
     // -----------------------------------------------------------------------
     registerSingleCableRoutes();
+    registerMicPathRoutes();
 }
 
 } // namespace anniaudio::core

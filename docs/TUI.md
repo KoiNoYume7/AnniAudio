@@ -98,6 +98,8 @@ The keys match the original curses TUI, so muscle memory carries over.
 | `H` / `Y` | 3D (HRTF) on / aim it (azimuth, optional elevation) |
 | `n` | Assign newly detected apps (rules in `%APPDATA%\AnniAudio\app-rules.json`) |
 | `S` / `s` | Scenes / save preset |
+| `P` | Mic path: pick the cable your processed mic plays into (its recording side is found by name, else asked), the group that carries the mic (or a new `Mic` group) and, for an empty group, the microphone (added with noise removal and voice EQ). On the live mixer it offers to make the cable's recording side the Windows default recording device (and back when turned off) |
+| `L` | Output latency: `0` = standard (200 ms queued, robust), or 10–200 ms. The detail line shows the target and what is queued |
 | `W` | Output: follow the device's Windows volume (the default: the slider is the Windows volume, 0–100 %) or keep an own volume (0–200 %, Windows' level stays where it is). The detail line says which |
 | `O` | One-cable (single-cable) mode: pick the cable every app plays into and the default group, or turn it off. On the live mixer it offers to make the cable the Windows default output (and back when turned off); it never changes that without asking |
 | `R` | Refresh devices and applications |
@@ -112,6 +114,15 @@ under component `tui`.
 
 The panel below the tables shows details for the selected row, including why
 an input or output is offline (`'…' is not connected`) or failed.
+
+## Mic path
+
+With a mic path (`P`), the INPUTS card shows where the mic goes and whether it
+arrives ("mic → Line 2 · signal ok" while you talk, "· quiet" when silent) or
+its first problem: no microphone in the group, the cable muted or not
+connected, or the mic going into the cable but not coming out of its recording
+side. In Discord, Teams or OBS, choose the cable's recording side as
+the microphone. See [CONFIG.md](CONFIG.md#mic-path).
 
 ## One-cable mode
 

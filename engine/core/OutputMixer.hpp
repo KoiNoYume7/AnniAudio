@@ -90,8 +90,20 @@ public:
     // Windows volume control).
     bool windowsVolumeLinked() const;
 
+    // How much audio the output keeps queued at the device, in milliseconds.
+    // 0 (standard) fills the whole 200 ms shared buffer: robust, but that much
+    // delay. A low value (a mic cable: 30) keeps only that much queued, never
+    // less than two device periods, and lets each source trail less (see
+    // GroupBus::setLagBounds). Can be changed while running.
+    void setLatencyMs(uint32_t ms);
+    uint32_t latencyMs() const;
+    // Measured: audio queued at the device after each write, smoothed (ms).
+    float bufferedMs() const;
+
     float masterPeak() const;
     float masterRms() const;
+    // The highest master peak over about the last second.
+    float heldPeak() const;
 
     const std::string& outputName() const;
 

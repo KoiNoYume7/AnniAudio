@@ -72,6 +72,8 @@ nlohmann::json toJson(const OutputSnapshot& o)
     j["muted"] = o.muted;
     j["windowsVolume"] = o.windowsVolume;
     j["windowsVolumeActive"] = o.windowsVolumeActive;
+    j["latencyMs"] = o.latencyMs;
+    j["bufferMs"] = o.bufferMs;
     j["groupIds"] = o.groupIds;
     j["masterPeak"] = o.masterPeak;
     j["masterRms"] = o.masterRms;
@@ -122,6 +124,10 @@ nlohmann::json stateJson(AudioMixerMatrix& matrix)
     j["singleCable"] = { { "device", snap.singleCable.device },
                          { "defaultGroup", snap.singleCable.defaultGroup },
                          { "enabled", snap.singleCable.enabled() } };
+    j["micPath"] = { { "group", snap.micPath.group },
+                     { "output", snap.micPath.output },
+                     { "capture", snap.micPath.capture },
+                     { "enabled", snap.micPath.enabled() } };
     return j;
 }
 
@@ -205,6 +211,16 @@ bool checkString(const nlohmann::json& b, const char* k, httplib::Response& r)
 {
     return checkType(b, k, nlohmann::json::value_t::string, "a string", r);
 }
+bool sameName(const std::string& a, const std::string& b)
+{
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+            return false;
+    }
+    return true;
+}
+
 bool checkBool(const nlohmann::json& b, const char* k, httplib::Response& r)
 {
     return checkType(b, k, nlohmann::json::value_t::boolean, "true or false", r);

@@ -59,6 +59,9 @@ bool checkType(const nlohmann::json& body, const char* key, nlohmann::json::valu
                const char* wantName, httplib::Response& res);
 bool checkString(const nlohmann::json& b, const char* k, httplib::Response& r);
 bool checkBool(const nlohmann::json& b, const char* k, httplib::Response& r);
+
+// Device and group names compare case-insensitively (ASCII).
+bool sameName(const std::string& a, const std::string& b);
 bool checkNumber(const nlohmann::json& b, const char* k, httplib::Response& r);
 // Percent value in [0, maxPct].
 bool checkPercent(const nlohmann::json& body, const char* key, float maxPct, httplib::Response& res);

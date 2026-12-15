@@ -127,6 +127,10 @@ struct OutputSnapshot {
     // --no-windows-volume, while offline, or if the device has no control).
     bool windowsVolume = true;
     bool windowsVolumeActive = false;
+    // Latency target (ms; 0 = standard, the full device buffer) and the audio
+    // actually queued at the device (ms, runtime; 0 when not rendering).
+    uint32_t latencyMs = 0;
+    float bufferMs = 0.0f;
     std::vector<GroupId> groupIds;
     float masterPeak = 0.0f;
     float masterRms = 0.0f;
@@ -135,6 +139,16 @@ struct OutputSnapshot {
     // "error" (could not be opened for another reason; see error).
     std::string status = "idle";
     std::string error;
+};
+
+// Mic path: a group (the processed mic) sends into a virtual cable, and apps
+// use that cable's recording side as their microphone.
+struct MicPathConfig {
+    std::string group;          // the mic group; empty = off
+    std::string output;         // the cable's playback side, a mixer output
+    std::string capture;        // the cable's recording side, what apps select
+    std::string restoreDefault; // the default recording device before (to switch back)
+    bool enabled() const { return !group.empty(); }
 };
 
 struct MixerStateSnapshot {
@@ -146,6 +160,7 @@ struct MixerStateSnapshot {
     std::vector<GroupSnapshot> groups;
     std::vector<OutputSnapshot> outputs;
     SingleCableConfig singleCable;
+    MicPathConfig micPath;
 };
 
 // Mixer routing matrix: inputs -> groups -> outputs.
@@ -158,6 +173,10 @@ struct MixerStateSnapshot {
 constexpr float kMaxGroupVolumePct = 200.0f;
 constexpr float kMaxSendGainPct = 200.0f;
 constexpr float kMaxMasterPct = 200.0f;
+// Output latency targets (ms). Mic cables get kMicLatencyMs.
+constexpr uint32_t kMinLatencyMs = 10;
+constexpr uint32_t kMaxLatencyMs = 200;
+constexpr uint32_t kMicLatencyMs = 30;
 
 class AudioMixerMatrix {
 public:
@@ -189,6 +208,11 @@ public:
     // Mixer-wide switch, before load(): off, no output touches Windows'
     // volume (sandbox and test mixers). Per-output settings are kept.
     void setWindowsVolumeEnabled(bool enabled);
+
+    // Latency target for an output: 0 = standard (full 200 ms device buffer),
+    // else kMinLatencyMs..kMaxLatencyMs. See OutputMixer::setLatencyMs.
+    bool setOutputLatency(const std::string& outputName, uint32_t ms);
+    uint32_t outputLatency(const std::string& outputName) const;
 
     // -----------------------------------------------------------------------
     // Inputs
@@ -245,6 +269,24 @@ public:
     bool setSingleCable(const SingleCableConfig& cfg, std::string* error = nullptr);
     // Apps playing on the cable that are in no group, and why (last pass).
     std::vector<CableApp> unassignedCableApps() const;
+    MicPathConfig micPath() const;
+    // On: the group must exist, the output must not be the single cable, and a
+    // capture name is needed. Adds the output if it is not one yet, routes the
+    // group to it and gives it the mic latency (kMicLatencyMs) unless it has a
+    // latency already. Off (empty group) only clears the setting: the output
+    // and route stay. restoreDefault is kept as given.
+    bool setMicPath(const MicPathConfig& cfg, std::string* error = nullptr);
+
+    // End-to-end check of the mic path. While it is on, the engine reads the
+    // cable's recording side (LevelProbe) and compares it with what it sends.
+    struct MicPathSignal {
+        bool probing = false;  // the recording side is being read
+        float sent = 0.0f;     // peak into the cable, last second (linear)
+        float received = 0.0f; // peak out of its recording side, last second
+        std::string error;     // why the recording side cannot be read
+    };
+    MicPathSignal micPathSignal() const;
+
     // app-rules.json: the user's copy, else `fallback` (the starter template).
     void setAppRulesPaths(const std::string& user, const std::string& fallback);
 
@@ -276,7 +318,10 @@ private:
     mutable std::string m_apiKey;
 
     MixerStateSnapshot snapshotNoLock() const;
-    bool saveSnapshot(const std::string& path, const MixerStateSnapshot& s) const;
+    // Writes the config file; logs and returns false on failure (unless quiet,
+    // then *error receives the reason).
+    bool saveSnapshot(const std::string& path, const MixerStateSnapshot& s, bool quiet = false,
+                      std::string* error = nullptr) const;
     void maybeAutosave() const; // marks the config dirty; written by autosaveLoop()
     void autosaveLoop();
     void maintenanceLoop();

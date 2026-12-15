@@ -18,6 +18,7 @@
 
 """Small helpers shared by the API tests."""
 
+import json
 import time
 
 
@@ -30,6 +31,20 @@ def find(items, **kw):
         if all(it.get(k) == v for k, v in kw.items()):
             return it
     return None
+
+
+def read_config(sandbox) -> dict:
+    """The sandbox's autosaved config. The engine replaces the file atomically;
+    on Windows a read that lands in that instant fails with a sharing violation,
+    so retry briefly."""
+    deadline = time.monotonic() + 1.0
+    while True:
+        try:
+            return json.loads(sandbox.config_path.read_text(encoding="utf-8"))
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.02)
 
 
 def wait_for(pred, timeout=3.0, interval=0.05):

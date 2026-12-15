@@ -88,10 +88,12 @@ TEST_CASE("single cable: only active apps on the cable, not followed ones")
 {
     const auto plan = planAssignments(
         {
-            session(10, "spotify.exe", "Speakers"),    // another device
-            session(11, "discord.exe", kCable, false), // not playing
-            session(12, "brave.exe"),                  // already followed
-            session(1, "anniaudio-engine.exe"),        // the mixer itself
+            session(10, "spotify.exe", "Speakers"),     // another device
+            session(11, "discord.exe", kCable, false),  // not playing
+            session(12, "brave.exe"),                   // already followed
+            session(1, "anniaudio-engine.exe"),         // the mixer itself
+            session(16, "anniaudio-engine.exe"),        // another mixer (a test or mic path)
+            session(17, "AnniAudio-Silent-Player.exe"), // a test helper
             session(13, "brave.exe"),
             session(14, "foo.exe"), // foo once, though twice
             session(15, "foo.exe"),

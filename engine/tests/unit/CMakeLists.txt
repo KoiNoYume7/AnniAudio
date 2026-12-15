@@ -25,6 +25,7 @@ add_executable(anniaudio-unit-tests
     test_eq.cpp
     test_process_utils.cpp
     test_single_cable.cpp
+    test_mic_signal.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../app/AppPaths.cpp)
 target_include_directories(anniaudio-unit-tests PRIVATE . ../../app)
 target_link_libraries(anniaudio-unit-tests PRIVATE audio_server audio_core audio_dsp)

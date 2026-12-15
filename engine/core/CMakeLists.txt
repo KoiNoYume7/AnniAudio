@@ -22,6 +22,7 @@ add_library(audio_core STATIC
     global_hotkeys.cpp
     GroupBus.cpp
     InputProcessor.cpp
+    LevelProbe.cpp
     log.cpp
     OutputMixer.cpp
     midi_input.cpp

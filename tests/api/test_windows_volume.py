@@ -25,12 +25,11 @@ that changes a volume (and restores it) runs only when ANNI_TEST_WINDOWS_VOLUME
 names a device to use.
 """
 
-import json
 import os
 
 import httpx
 import pytest
-from helpers import find, state, wait_for
+from helpers import find, read_config, state, wait_for
 
 from anniaudio.sandbox import SandboxMixer
 
@@ -57,10 +56,7 @@ def test_own_volume_setting_is_saved(api, out, sandbox):
     assert output(api, out)["windowsVolume"] is False
 
     def saved():
-        try:  # the engine may be replacing the file right now
-            cfg = json.loads(sandbox.config_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return False
+        cfg = read_config(sandbox)
         o = find(cfg.get("outputs", []), name=out)
         return o is not None and o.get("windowsVolume") is False
 

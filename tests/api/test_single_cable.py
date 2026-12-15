@@ -24,30 +24,14 @@ helper writes *silence* to it, so nothing is ever heard.
 """
 
 import json
-import os
 import shutil
 import subprocess
 import uuid
 
 import pytest
-from helpers import find, state, wait_for
+from helpers import find, read_config, state, wait_for
 
 from anniaudio.paths import engine_path
-
-CABLE_HINTS = ("virtual audio cable", "vb-audio", "cable input")
-
-
-@pytest.fixture(scope="session")
-def cable_device(endpoints):
-    renders = [e for e in endpoints if e["isRender"]]
-    wanted = os.environ.get("ANNI_TEST_CABLE")
-    if wanted:
-        names = [e["name"] for e in renders if e["name"] == wanted]
-    else:
-        names = [e["name"] for e in renders if any(h in e["name"].lower() for h in CABLE_HINTS)]
-    if not names:
-        pytest.skip("no virtual cable installed (set ANNI_TEST_CABLE to use another output)")
-    return names[0]
 
 
 @pytest.fixture
@@ -136,12 +120,7 @@ def test_turn_on_and_off(api, sandbox, cable_device):
         "enabled": True,
     }
     saved = wait_for(
-        lambda: (
-            json.loads(sandbox.config_path.read_text(encoding="utf-8"))
-            .get("singleCable", {})
-            .get("device")
-            == cable_device
-        )
+        lambda: read_config(sandbox).get("singleCable", {}).get("device") == cable_device
     )
     assert saved
 
