@@ -97,6 +97,20 @@ bool isPcm16Wfx(const WAVEFORMATEX* wfx);
 WfxPtr makeFloatFormat(const WAVEFORMATEX* mix);
 WfxPtr tryForceFloat(IAudioClient* client, const WAVEFORMATEX* mix);
 
+// Short shared-mode periods (IAudioClient3): the period to ask for, in frames,
+// from what the device offers (GetSharedModeEnginePeriod). About
+// kShortPeriodFrames, a multiple of `fundamental`, within [min, max]; 0 when
+// the device has nothing shorter than its default period.
+constexpr uint32_t kShortPeriodFrames = 144; // 3 ms at 48 kHz
+uint32_t chooseShortPeriod(uint32_t defaultFrames, uint32_t fundamental, uint32_t minFrames,
+                           uint32_t maxFrames);
+
+// Initialize `client` for a shared stream with a short period on `fmt` (which
+// must be the device's mix format: Windows does no conversion in this mode).
+// Returns the period in frames, 0 when the device or format does not allow it
+// (the client is then unusable: activate a new one).
+uint32_t initShortPeriod(IAudioClient* client, const WAVEFORMATEX* fmt, DWORD flags);
+
 ComPtr<IMMDevice> findDevice(IMMDeviceEnumerator* enumerator, EDataFlow flow, const std::string& hint);
 // Makes the endpoint (by WASAPI device ID) the Windows default for every role
 // (console, multimedia, communications). A system-wide change.

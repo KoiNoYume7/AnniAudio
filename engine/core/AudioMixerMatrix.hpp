@@ -97,6 +97,9 @@ struct InputSnapshot {
     // How old the newest captured audio is when it reaches the mixer (ms,
     // from WASAPI packet timestamps; 0 = unknown).
     float captureMs = 0.0f;
+    // How often packets arrive (ms): about 3 for a recording device with
+    // short periods (InputProcessor::periodMs), else 10.
+    float periodMs = 0.0f;
     // "active" (capturing), "idle" (not routed to any open output),
     // "offline" (device not connected, or the application not running; used
     // again when it is back) or "error" (could not be opened for another
@@ -153,7 +156,7 @@ struct OutputSnapshot {
     // --no-windows-volume, while offline, or if the device has no control).
     bool windowsVolume = true;
     bool windowsVolumeActive = false;
-    // Latency target (ms; 0 = OutputMixer::kDefaultLatencyMs) and, at runtime
+    // Latency target (ms; 0 = automatic, see OutputMixer::setLatencyMs) and, at runtime
     // (0 when not rendering): the audio queued at the device, the audio
     // waiting at the sources feeding it (ms) and the largest clock correction
     // among those sources (ppm).
@@ -164,6 +167,14 @@ struct OutputSnapshot {
     // Measured recording-to-playback time of the slowest source (ms; 0 =
     // unknown). See OutputMixer::pathMs.
     float pathMs = 0.0f;
+    // The device period in use (ms) and whether it is a short one (automatic
+    // latency on a device that offers it).
+    float periodMs = 0.0f;
+    bool shortPeriod = false;
+    // Counted since the output started: the device ran dry (audible gaps) and
+    // sources feeding it ran dry (waited for).
+    uint64_t glitches = 0;
+    uint64_t underruns = 0;
     // The last successful sound test on this output (hasSoundTest).
     bool hasSoundTest = false;
     SoundTestResult soundTest;
@@ -209,10 +220,9 @@ struct MixerStateSnapshot {
 constexpr float kMaxGroupVolumePct = 200.0f;
 constexpr float kMaxSendGainPct = 200.0f;
 constexpr float kMaxMasterPct = 200.0f;
-// Output latency targets (ms). Mic cables get kMicLatencyMs.
+// Output latency targets (ms) that can be set; 0 is automatic.
 constexpr uint32_t kMinLatencyMs = 10;
 constexpr uint32_t kMaxLatencyMs = 200;
-constexpr uint32_t kMicLatencyMs = 30;
 
 class AudioMixerMatrix {
 public:
@@ -245,8 +255,8 @@ public:
     // volume (sandbox and test mixers). Per-output settings are kept.
     void setWindowsVolumeEnabled(bool enabled);
 
-    // Latency target for an output: 0 = the default
-    // (OutputMixer::kDefaultLatencyMs), else kMinLatencyMs..kMaxLatencyMs.
+    // Latency target for an output: 0 = automatic, else
+    // kMinLatencyMs..kMaxLatencyMs.
     // See OutputMixer::setLatencyMs.
     bool setOutputLatency(const std::string& outputName, uint32_t ms);
     uint32_t outputLatency(const std::string& outputName) const;
@@ -317,8 +327,8 @@ public:
     MicPathConfig micPath() const;
     // On: the group must exist, the output must not be the single cable, and a
     // capture name is needed. Adds the output if it is not one yet, routes the
-    // group to it and gives it the mic latency (kMicLatencyMs) unless it has a
-    // latency already. Off (empty group) only clears the setting: the output
+    // group to it (its latency stays as it is: automatic is already the
+    // lowest that works). Off (empty group) only clears the setting: the output
     // and route stay. restoreDefault is kept as given.
     bool setMicPath(const MicPathConfig& cfg, std::string* error = nullptr);
 

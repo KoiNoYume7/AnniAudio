@@ -91,13 +91,20 @@ public:
     bool windowsVolumeLinked() const;
 
     // How much audio the output keeps queued at the device, in milliseconds:
-    // 10..200, never less than two device periods. 0 means kDefaultLatencyMs.
+    // 10..200, never less than two device periods. 0 is automatic, the lowest
+    // that works: a device that offers short periods (and keeps time with
+    // them) runs with them, about 3 ms, and queues its whole small buffer of
+    // about two periods; any other starts at kAutoStartPeriods periods (20 ms
+    // with Windows' usual 10 ms) and adds one period after each glitch, up to
+    // kAutoMaxLatencyMs. Whether a device gets short periods is decided by
+    // init(): switching between 0 and a set value needs an init().
     // Below kLowLatencyBelowMs each source also keeps less audio waiting (see
     // GroupBus::setLagBounds). Can be changed while running.
-    static constexpr uint32_t kDefaultLatencyMs = 30;
+    static constexpr uint32_t kAutoStartPeriods = 2;
+    static constexpr uint32_t kAutoMaxLatencyMs = 50;
     static constexpr uint32_t kLowLatencyBelowMs = 100;
     void setLatencyMs(uint32_t ms);
-    uint32_t latencyMs() const; // the setting; 0 = default
+    uint32_t latencyMs() const; // the setting; 0 = automatic
     uint32_t effectiveLatencyMs() const;
     // Measured: audio queued at the device after each write, smoothed (ms).
     float bufferedMs() const;
@@ -112,6 +119,21 @@ public:
     // 0 = unknown. Anything after the device driver (a Bluetooth link, the
     // speaker itself) and before the capture timestamp is not included.
     float pathMs() const;
+    // The device period in use (ms) and whether it is a short one (see
+    // setLatencyMs).
+    float periodMs() const;
+    bool shortPeriod() const;
+    // Short periods misbehaved on this device (its clock ran off by more than
+    // kMaxShortPeriodPpm, or it kept glitching): reopen it with short periods
+    // not allowed. shortPeriodProblem() says what happened.
+    static constexpr double kMaxShortPeriodPpm = 1000.0;
+    bool shortPeriodFailed() const;
+    std::string shortPeriodProblem() const;
+    void setShortPeriodAllowed(bool allowed); // takes effect at the next init()
+    // Counted since the stream started: the device ran dry (an audible gap)
+    // and a source feeding it ran dry (waited for, a gap in that source).
+    uint64_t glitches() const;
+    uint64_t underruns() const;
 
     // Sound test: plays `signal` (mono, 48 kHz) once on every channel, on top
     // of the mix and regardless of the master volume (the device's Windows

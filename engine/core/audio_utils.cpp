@@ -129,6 +129,36 @@ WfxPtr makeFloatFormat(const WAVEFORMATEX* mix)
     return WfxPtr(reinterpret_cast<WAVEFORMATEX*>(wfex));
 }
 
+uint32_t chooseShortPeriod(uint32_t defaultFrames, uint32_t fundamental, uint32_t minFrames,
+                           uint32_t maxFrames)
+{
+    if (fundamental == 0 || minFrames == 0 || minFrames >= defaultFrames) return 0;
+    uint32_t p = std::max(minFrames, kShortPeriodFrames);
+    p = (p + fundamental - 1) / fundamental * fundamental;
+    if (p > maxFrames) p = maxFrames / fundamental * fundamental;
+    if (p < minFrames || p >= defaultFrames) return 0;
+    return p;
+}
+
+uint32_t initShortPeriod(IAudioClient* client, const WAVEFORMATEX* fmt, DWORD flags)
+{
+    ComPtr<IAudioClient3> ac3;
+    if (!client || !fmt || FAILED(client->QueryInterface(IID_PPV_ARGS(&ac3)))) return 0;
+    UINT32 def = 0, fund = 0, mn = 0, mx = 0;
+    if (FAILED(ac3->GetSharedModeEnginePeriod(fmt, &def, &fund, &mn, &mx))) return 0;
+    const uint32_t period = chooseShortPeriod(def, fund, mn, mx);
+    if (period == 0) return 0;
+    if (FAILED(ac3->InitializeSharedAudioStream(flags, period, fmt, nullptr))) return 0;
+    // Another client may have set the device's period already: report the one in use.
+    WAVEFORMATEX* cur = nullptr;
+    UINT32 now = 0;
+    if (SUCCEEDED(ac3->GetCurrentSharedModeEnginePeriod(&cur, &now)) && now > 0) {
+        CoTaskMemFree(cur);
+        return now;
+    }
+    return period;
+}
+
 WfxPtr tryForceFloat(IAudioClient* client, const WAVEFORMATEX* mix)
 {
     WfxPtr floatFmt = makeFloatFormat(mix);

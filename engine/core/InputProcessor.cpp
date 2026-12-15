@@ -88,6 +88,13 @@ public:
     MultiReaderRingBuffer& outputRing() { return ring_; }
     const SampleClock& sampleClock() const { return clock_; }
     float captureMs() const { return captureMs_.load(); }
+    float periodMs() const
+    {
+        // Application loopback: the render engine's period, 10 ms.
+        return periodFrames_ && captureRate_
+                   ? 1000.0f * static_cast<float>(periodFrames_) / static_cast<float>(captureRate_)
+                   : 10.0f;
+    }
 
     void setDirection(float az, float el)
     {
@@ -158,6 +165,7 @@ private:
     MultiReaderRingBuffer ring_;
     SampleClock clock_{ kProcessingRate * kProcessingChannels };
     std::atomic<float> captureMs_{ 0.0f };
+    uint32_t periodFrames_ = 0; // the device period in use (endpoint captures)
     void stampPacket(UINT64 qpcFirstFrame, UINT32 frames, DWORD flags);
 
     std::atomic<bool> running_{ false };
@@ -219,6 +227,10 @@ float InputProcessor::captureMs() const
 {
     return p->captureMs();
 }
+float InputProcessor::periodMs() const
+{
+    return p->periodMs();
+}
 const SampleClock& InputProcessor::sampleClock() const
 {
     return p->sampleClock();
@@ -262,6 +274,7 @@ bool InputProcessor::Impl::init(const InputProcessorConfig& cfg)
     lastError_.clear();
     deviceMissing_ = false;
     capturedPid_ = 0;
+    periodFrames_ = 0;
     deviceLost_.store(false);
 
     EnsureComInitializedOnThisThread();
@@ -331,11 +344,33 @@ bool InputProcessor::Impl::openEndpointCapture(const std::string& sourceHint)
     DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
     if (captureIsLoopback_) flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
 
-    hr = captureAC_->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, kDefaultBuffer100Ns, 0, captureFmt_.get(),
-                                nullptr);
-    if (FAILED(hr)) {
-        captureAC_.Reset();
-        return fail("capture Initialize failed 0x%08X (device busy or in exclusive mode?)", (unsigned)hr);
+    // A recording device that offers short periods delivers small packets
+    // sooner (about 3 ms instead of 10). Not with noise suppression: RNNoise
+    // works on whole 10 ms blocks.
+    periodFrames_ = 0;
+    if (!captureIsLoopback_ && !cfg_.denoise) {
+        periodFrames_ = initShortPeriod(captureAC_.Get(), captureFmt_.get(), flags);
+        if (!periodFrames_) {
+            // A failed initialization leaves the client unusable.
+            captureAC_.Reset();
+            hr = dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                               reinterpret_cast<void**>(captureAC_.GetAddressOf()));
+            if (FAILED(hr) || !captureAC_)
+                return fail("could not activate '%s' (0x%08X)", sourceHint.c_str(), (unsigned)hr);
+        }
+    }
+    if (!periodFrames_) {
+        hr = captureAC_->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, kDefaultBuffer100Ns, 0,
+                                    captureFmt_.get(), nullptr);
+        if (FAILED(hr)) {
+            captureAC_.Reset();
+            return fail("capture Initialize failed 0x%08X (device busy or in exclusive mode?)", (unsigned)hr);
+        }
+        REFERENCE_TIME defaultPeriod = 0, minPeriod = 0;
+        periodFrames_ =
+            SUCCEEDED(captureAC_->GetDevicePeriod(&defaultPeriod, &minPeriod)) && defaultPeriod > 0
+                ? static_cast<uint32_t>(defaultPeriod * captureRate_ / 10000000)
+                : captureRate_ / 100;
     }
 
     captureEvent_ = CreateEvent(nullptr, FALSE, FALSE, nullptr);

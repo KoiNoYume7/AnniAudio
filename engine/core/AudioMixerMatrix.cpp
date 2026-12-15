@@ -264,6 +264,15 @@ struct AudioMixerMatrix::Impl {
     void applyOutputSettings(const std::string& name, OutputMixer& out) const
     {
         out.setLatencyMs(latencyFor(name));
+        out.setShortPeriodAllowed(noShortPeriod.count(name) == 0);
+        // A new output opens with automatic latency; a set value (or a device
+        // whose short periods misbehaved) needs the normal buffer, so reopen
+        // it before it starts.
+        if (out.shortPeriod() && (latencyFor(name) != 0 || noShortPeriod.count(name)) && !out.running()) {
+            if (!out.init(name))
+                ANNI_LOGW("mixer", "output '%s': reopening for its latency failed: %s", name.c_str(),
+                          out.lastError().c_str());
+        }
         applyVolumeLink(name, out);
     }
     bool followsWindows(const std::string& name) const
@@ -312,6 +321,9 @@ struct AudioMixerMatrix::Impl {
     // Sound tests: the last good result per output, and the output a running
     // test keeps started (the rebuild leaves it alone).
     std::map<std::string, SoundTestResult> soundTests;
+    // Outputs whose short periods misbehaved this run: opened with the normal
+    // period from then on.
+    std::set<std::string> noShortPeriod;
     std::string soundTestOutput;
     std::atomic<bool> soundTestRunning{ false };
     std::string micProbeError;
@@ -617,9 +629,21 @@ bool AudioMixerMatrix::setOutputLatency(const std::string& outputName, uint32_t 
         } else {
             m_impl->outputLatency[outputName] = ms;
         }
+        const bool wasAuto = !m || m->latencyMs() == 0;
         if (m) m->setLatencyMs(ms);
+        // Automatic latency may open the device with short periods; a set
+        // value needs the normal buffer. Switching between them reopens it.
+        if (m && wasAuto != (ms == 0)) {
+            const bool wasRunning = m->running();
+            if (m->init(outputName)) {
+                if (wasRunning) m->start();
+            } else {
+                ANNI_LOGW("mixer", "output '%s': reopening for the new latency failed: %s",
+                          outputName.c_str(), m->lastError().c_str());
+            }
+        }
         ANNI_LOGI("mixer", "output '%s': latency %s", outputName.c_str(),
-                  ms ? (std::to_string(ms) + " ms").c_str() : "default");
+                  ms ? (std::to_string(ms) + " ms").c_str() : "automatic");
     }
     maybeAutosave();
     return true;
@@ -1228,6 +1252,7 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
                 in.peak = kv.second.processor->peak();
                 in.rms = kv.second.processor->rms();
                 in.captureMs = kv.second.processor->captureMs();
+                in.periodMs = kv.second.processor->periodMs();
             }
             in.pid = kv.second.processor->capturedPid();
         } else if (!kv.second.error.empty()) {
@@ -1275,6 +1300,10 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
         o.sourceMs = kv.second->running() ? kv.second->sourceMs() : 0.0f;
         o.driftPpm = kv.second->running() ? kv.second->driftPpm() : 0.0f;
         o.pathMs = kv.second->running() ? kv.second->pathMs() : 0.0f;
+        o.periodMs = kv.second->periodMs();
+        o.shortPeriod = kv.second->shortPeriod();
+        o.glitches = kv.second->glitches();
+        o.underruns = kv.second->underruns();
         if (auto st = m_impl->soundTests.find(kv.first); st != m_impl->soundTests.end()) {
             o.hasSoundTest = true;
             o.soundTest = st->second;
@@ -1815,10 +1844,6 @@ bool AudioMixerMatrix::setMicPath(const MicPathConfig& cfg, std::string* error)
                 if (auto* m = m_impl->findOutputMixer(name)) m_impl->applyOutputSettings(name, *m);
             }
             next.output = name;
-            if (m_impl->latencyFor(name) == 0) {
-                m_impl->outputLatency[name] = kMicLatencyMs;
-                if (auto* m = m_impl->findOutputMixer(name)) m->setLatencyMs(kMicLatencyMs);
-            }
             auto& ids = m_impl->groups[*gid].outputIds;
             if (std::find(ids.begin(), ids.end(), name) == ids.end()) ids.push_back(name);
             m_impl->rebuildLocked();
@@ -1986,6 +2011,23 @@ void AudioMixerMatrix::maintainDevices()
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     bool changed = false;
     m_impl->syncMicProbe();
+
+    // Outputs whose short periods misbehaved: reopen with the normal period.
+    for (auto& kv : m_impl->outputs) {
+        if (!kv.second->shortPeriodFailed()) continue;
+        ANNI_LOGW("mixer",
+                  "output '%s': short periods do not work on this device (%s); using its normal period",
+                  kv.first.c_str(), kv.second->shortPeriodProblem().c_str());
+        m_impl->noShortPeriod.insert(kv.first);
+        kv.second->setShortPeriodAllowed(false);
+        const bool wasRunning = kv.second->running();
+        if (kv.second->init(kv.first)) {
+            if (wasRunning) kv.second->start();
+        } else {
+            ANNI_LOGW("mixer", "output '%s': reopening failed: %s", kv.first.c_str(),
+                      kv.second->lastError().c_str());
+        }
+    }
 
     // Applications followed by name: one process snapshot per tick tells which
     // captured apps have exited and which offline ones have started.

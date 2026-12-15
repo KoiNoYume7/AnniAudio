@@ -83,7 +83,8 @@ Audio flows one way: **inputs → groups → outputs**.
   it from `maintainDevices()` and adds application inputs by exe name.
 - Mic path (`micPath`, `/api/mic-path`, TUI `P`): a group plays into a second cable
   whose recording side apps use as their mic. Outputs have a `latencyMs` target
-  (`OutputMixer`: 0 = the default, `kDefaultLatencyMs` = 30; 200 = the whole device
+  (`OutputMixer`: 0 = automatic, two device periods growing after glitches, or
+  short IAudioClient3 periods on a device that keeps time with them; 200 = the whole device
   buffer). API tests
   only use a cable the live mixer does not rely on (`cable_device` in
   `tests/api/conftest.py`).

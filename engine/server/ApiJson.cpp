@@ -41,6 +41,7 @@ nlohmann::json toJson(const InputSnapshot& in)
     j["peak"] = in.peak;
     j["rms"] = in.rms;
     j["captureMs"] = in.captureMs;
+    j["periodMs"] = in.periodMs;
     j["status"] = in.status;
     j["error"] = in.error;
     j["pid"] = in.pid;
@@ -96,6 +97,10 @@ nlohmann::json toJson(const OutputSnapshot& o)
     j["sourceMs"] = o.sourceMs;
     j["driftPpm"] = o.driftPpm;
     j["pathMs"] = o.pathMs;
+    j["periodMs"] = o.periodMs;
+    j["shortPeriod"] = o.shortPeriod;
+    j["glitches"] = o.glitches;
+    j["underruns"] = o.underruns;
     j["soundTest"] = o.hasSoundTest ? toJson(o.soundTest) : nlohmann::json(nullptr);
     j["groupIds"] = o.groupIds;
     j["masterPeak"] = o.masterPeak;

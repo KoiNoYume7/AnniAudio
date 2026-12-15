@@ -16,6 +16,30 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.10.2] - unreleased
+
+### Changed
+- **Automatic latency: the lowest that works.** An output's `latencyMs` of `0`
+  now queues two device periods (20 ms with Windows' usual 10 ms period
+  instead of 30) and adds one period after each glitch, up to 50 ms. Measured
+  mic → speakers: 61 ms instead of about 68, no glitches.
+- **Short device periods where the device keeps time.** With automatic
+  latency, a device that offers short periods (IAudioClient3, about 3 ms) runs
+  with them, and a recording device without noise suppression delivers 3 ms
+  packets that sources wait less for (about 5 ms instead of 10). The output
+  checks the device's play position against the system clock: a driver that
+  runs more than 0.1 % off with short periods (Virtual Audio Cable ran 0.4 %
+  fast at 3 ms and 4.6 % at 5 ms, faster than drift correction can follow) or
+  keeps glitching is reopened with its normal period, logged once. With a
+  device that does keep time, mic → device took 25–30 ms.
+- The mic path no longer sets 30 ms on its cable; it keeps automatic. A cable
+  set up by an earlier version keeps 30 ms until set to `0` (TUI `L`).
+
+### Added
+- Outputs report `periodMs`, `shortPeriod`, `glitches` (the device ran dry:
+  audible gaps) and `underruns` (a source ran dry); inputs report `periodMs`.
+  The TUI's output detail line shows the period and any glitches.
+
 ## [0.10.1] - unreleased
 
 ### Added

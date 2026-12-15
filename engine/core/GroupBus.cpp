@@ -85,6 +85,18 @@ float GroupBus::rms() const
     return rms_.load();
 }
 
+DriftReader::Bounds GroupBus::boundsFor(const InputProcessor& input, DriftReader::Bounds bounds)
+{
+    // A source that delivers small packets needs less waiting: about one
+    // packet plus 2 ms for scheduling. Only at low latency; never above the
+    // bus's own target.
+    if (bounds.targetMs <= kLowLatencyKeepLagMs) {
+        const auto perPacket = static_cast<uint32_t>(std::ceil(input.periodMs())) + 2;
+        bounds.targetMs = std::clamp(perPacket, std::min(kMinKeepLagMs, bounds.targetMs), bounds.targetMs);
+    }
+    return bounds;
+}
+
 void GroupBus::setLagBounds(uint32_t maxLagMs, uint32_t keepLagMs)
 {
     maxLagMs_.store(maxLagMs);
@@ -123,7 +135,8 @@ void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels
         auto& ring = s->input->outputRing();
         if (s->srcBuf.size() < needSamples) s->srcBuf.resize(needSamples);
 
-        const uint32_t gotFrames = s->reader.read(ring, s->srcBuf.data(), frames, bounds);
+        const uint32_t gotFrames =
+            s->reader.read(ring, s->srcBuf.data(), frames, boundsFor(*s->input, bounds));
         if (const uint64_t n = s->reader.resyncs(); n != s->resyncsSeen) {
             resyncs_.fetch_add(n - s->resyncsSeen, std::memory_order_relaxed);
             s->resyncsSeen = n;

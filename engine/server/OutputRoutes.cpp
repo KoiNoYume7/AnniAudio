@@ -157,7 +157,7 @@ void MixerControlServer::Impl::registerOutputRoutes()
             const bool ok = std::isfinite(v) && (v == 0 || (v >= kMinLatencyMs && v <= kMaxLatencyMs));
             if (!ok) {
                 sendError(res, 400,
-                          "'latencyMs' must be 0 (default) or " + std::to_string(kMinLatencyMs) + ".." +
+                          "'latencyMs' must be 0 (automatic) or " + std::to_string(kMinLatencyMs) + ".." +
                               std::to_string(kMaxLatencyMs));
                 return;
             }

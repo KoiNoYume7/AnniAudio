@@ -119,7 +119,13 @@ public:
     uint32_t effectiveLatencyMs() const
     {
         const uint32_t ms = latencyMs_.load();
-        return ms ? ms : OutputMixer::kDefaultLatencyMs;
+        if (ms || renderRate_ == 0) return ms ? ms : OutputMixer::kAutoMaxLatencyMs;
+        return 1000 * autoTargetFrames() / renderRate_;
+    }
+    // The automatic queue, in frames.
+    uint32_t autoTargetFrames() const
+    {
+        return shortPeriod_ ? renderBufFrames_ : autoPeriods_.load() * periodFrames_;
     }
     void applyLagBounds(GroupBus& bus) const
     {
@@ -139,6 +145,24 @@ public:
     float bufferedMs() const { return bufferedMs_.load(); }
     float sourceMs() const { return sourceMs_.load(); }
     float pathMs() const { return pathMs_.load(); }
+    float periodMs() const
+    {
+        return renderRate_ ? 1000.0f * static_cast<float>(periodFrames_) / static_cast<float>(renderRate_)
+                           : 0.0f;
+    }
+    bool shortPeriod() const { return shortPeriod_; }
+    bool shortFailed() const { return shortFailed_.load(); }
+    float shortFailedPpm() const { return shortFailedPpm_.load(); }
+    void setShortAllowed(bool allowed) { shortAllowed_ = allowed; }
+    uint64_t glitches() const { return glitches_.load(); }
+    uint64_t underruns() const
+    {
+        std::lock_guard<std::mutex> lk(busesMutex_);
+        uint64_t n = 0;
+        for (const auto& b : buses_)
+            if (b) n += b->underrunCount();
+        return n;
+    }
     float driftPpm() const { return driftPpm_.load(); }
     float heldPeak() const { return heldPeak_.get(); }
     void removeGroupBus(const GroupBus* bus)
@@ -228,7 +252,22 @@ private:
     uint32_t renderCh_ = 0;
     uint32_t renderRate_ = 0;
     uint32_t renderBufFrames_ = 0;
-    uint32_t periodFrames_ = 0; // the device's default period
+    uint32_t periodFrames_ = 0; // the device period in use
+    bool shortPeriod_ = false;  // opened with a short period (IAudioClient3)
+    bool shortAllowed_ = true;
+    std::atomic<uint32_t> autoPeriods_{ OutputMixer::kAutoStartPeriods };
+    // Short periods: checking the device keeps time (render thread), and
+    // whether it failed (read by the matrix).
+    int64_t rateStart_ = 0;
+    int64_t rateQpc0_ = 0;
+    double ratePos0_ = 0.0;
+    uint32_t shortGlitches_ = 0;
+    std::atomic<bool> shortFailed_{ false };
+    std::atomic<float> shortFailedPpm_{ 0.0f }; // 0 = it kept glitching
+    void noteGlitch();
+    void checkRate(double positionFrames, int64_t qpc);
+    bool wrote_ = false; // something written since start()
+    std::atomic<uint64_t> glitches_{ 0 };
     std::atomic<uint32_t> latencyMs_{ 0 };
     std::atomic<float> bufferedMs_{ 0.0f };
     std::atomic<float> sourceMs_{ 0.0f };
@@ -238,7 +277,7 @@ private:
     std::vector<float> mixBuf_;
     std::vector<float> groupBuf_;
 
-    std::mutex busesMutex_;
+    mutable std::mutex busesMutex_;
     std::vector<std::shared_ptr<GroupBus>> buses_;
 
     std::atomic<bool> running_{ false };
@@ -321,6 +360,41 @@ OutputMixer::TestSignalTiming OutputMixer::testSignalTiming() const
     t.writtenAt = p->testWrittenAt_.load();
     t.playAt = p->testPlayAt_.load();
     return t;
+}
+
+float OutputMixer::periodMs() const
+{
+    return p->periodMs();
+}
+bool OutputMixer::shortPeriod() const
+{
+    return p->shortPeriod();
+}
+uint64_t OutputMixer::glitches() const
+{
+    return p->glitches();
+}
+uint64_t OutputMixer::underruns() const
+{
+    return p->underruns();
+}
+
+bool OutputMixer::shortPeriodFailed() const
+{
+    return p->shortFailed();
+}
+std::string OutputMixer::shortPeriodProblem() const
+{
+    if (!p->shortFailed()) return {};
+    const float ppm = p->shortFailedPpm();
+    if (ppm == 0.0f) return "it kept glitching";
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "its clock ran %+.0f ppm off", static_cast<double>(ppm));
+    return buf;
+}
+void OutputMixer::setShortPeriodAllowed(bool allowed)
+{
+    p->setShortAllowed(allowed);
 }
 
 float OutputMixer::pathMs() const
@@ -429,36 +503,69 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
     if (FAILED(hr) || !renderAC_)
         return fail("could not activate '%s' (0x%08X)", outputHint.c_str(), (unsigned)hr);
 
-    // Render at a fixed 48 kHz stereo float format and let the WASAPI engine
-    // resample/channel-convert to the endpoint. This keeps the OutputMixer path
-    // identical regardless of the physical device format.
+    // Render at a fixed 48 kHz stereo float format. With the automatic
+    // latency, a device that offers short periods and already mixes in that
+    // format gets them (its buffer is then only about two periods: the lowest
+    // latency it can do). Otherwise the WASAPI engine resamples/channel-
+    // converts to the endpoint, with the default period and a buffer that
+    // holds any explicit latency setting.
     WAVEFORMATEXTENSIBLE wfex;
     initProcessLoopbackFormat(wfex);
-    WAVEFORMATEX* raw = reinterpret_cast<WAVEFORMATEX*>(CoTaskMemAlloc(sizeof(WAVEFORMATEXTENSIBLE)));
-    if (!raw) return fail("out of memory");
-    std::memcpy(raw, &wfex, sizeof(WAVEFORMATEXTENSIBLE));
-    renderFmt_.reset(raw);
-
     renderCh_ = wfex.Format.nChannels;
     renderRate_ = wfex.Format.nSamplesPerSec;
 
-    DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
-    hr = renderAC_->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, kDefaultBuffer100Ns, 0, renderFmt_.get(),
-                               nullptr);
-    if (FAILED(hr)) {
-        renderAC_.Reset();
-        return fail("render Initialize for '%s' failed 0x%08X (device busy or in exclusive mode?)",
-                    outputHint.c_str(), (unsigned)hr);
+    shortPeriod_ = false;
+    autoPeriods_.store(OutputMixer::kAutoStartPeriods);
+    rateStart_ = rateQpc0_ = 0;
+    shortGlitches_ = 0;
+    shortFailed_.store(false);
+    if (latencyMs_.load() == 0 && shortAllowed_) {
+        WAVEFORMATEX* mix = nullptr;
+        if (SUCCEEDED(renderAC_->GetMixFormat(&mix)) && mix) {
+            WfxPtr mixFmt(mix);
+            if (mix->nSamplesPerSec == renderRate_ && mix->nChannels == renderCh_ && isFloatWfx(mix)) {
+                const uint32_t period =
+                    initShortPeriod(renderAC_.Get(), mix, AUDCLNT_STREAMFLAGS_EVENTCALLBACK);
+                if (period) {
+                    renderFmt_ = std::move(mixFmt);
+                    periodFrames_ = period;
+                    shortPeriod_ = true;
+                } else {
+                    // A failed initialization leaves the client unusable.
+                    renderAC_.Reset();
+                    hr = renderDev_->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                                              reinterpret_cast<void**>(renderAC_.GetAddressOf()));
+                    if (FAILED(hr) || !renderAC_)
+                        return fail("could not activate '%s' (0x%08X)", outputHint.c_str(), (unsigned)hr);
+                }
+            }
+        }
+    }
+
+    if (!shortPeriod_) {
+        WAVEFORMATEX* raw = reinterpret_cast<WAVEFORMATEX*>(CoTaskMemAlloc(sizeof(WAVEFORMATEXTENSIBLE)));
+        if (!raw) return fail("out of memory");
+        std::memcpy(raw, &wfex, sizeof(WAVEFORMATEXTENSIBLE));
+        renderFmt_.reset(raw);
+
+        DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
+        hr = renderAC_->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, kDefaultBuffer100Ns, 0, renderFmt_.get(),
+                                   nullptr);
+        if (FAILED(hr)) {
+            renderAC_.Reset();
+            return fail("render Initialize for '%s' failed 0x%08X (device busy or in exclusive mode?)",
+                        outputHint.c_str(), (unsigned)hr);
+        }
+        REFERENCE_TIME defaultPeriod = 0, minPeriod = 0;
+        if (SUCCEEDED(renderAC_->GetDevicePeriod(&defaultPeriod, &minPeriod)) && defaultPeriod > 0) {
+            periodFrames_ = static_cast<uint32_t>(defaultPeriod * renderRate_ / 10000000);
+        } else {
+            periodFrames_ = renderRate_ / 100; // 10 ms
+        }
     }
 
     hr = renderAC_->GetBufferSize(&renderBufFrames_);
     if (FAILED(hr) || renderBufFrames_ == 0) renderBufFrames_ = renderRate_ / 100;
-    REFERENCE_TIME defaultPeriod = 0, minPeriod = 0;
-    if (SUCCEEDED(renderAC_->GetDevicePeriod(&defaultPeriod, &minPeriod)) && defaultPeriod > 0) {
-        periodFrames_ = static_cast<uint32_t>(defaultPeriod * renderRate_ / 10000000);
-    } else {
-        periodFrames_ = renderRate_ / 100; // 10 ms
-    }
 
     renderEvent_ = CreateEvent(nullptr, FALSE, FALSE, nullptr);
     if (!renderEvent_) {
@@ -517,6 +624,7 @@ bool OutputMixer::Impl::start()
 
     started_.store(true);
     running_.store(true);
+    wrote_ = false;
     thread_ = std::thread([this]() { run(); });
     return true;
 }
@@ -662,9 +770,13 @@ void OutputMixer::Impl::processRender()
 {
     UINT32 padding = 0;
     renderAC_->GetCurrentPadding(&padding);
+    // Nothing left queued: the device ran dry before this wake-up, an audible gap.
+    if (padding == 0 && wrote_) noteGlitch();
     // Fill up to the latency target, not the whole buffer: whatever is queued
     // here is how late the audio comes out.
-    const UINT32 target = std::max<UINT32>(effectiveLatencyMs() * renderRate_ / 1000, 2 * periodFrames_);
+    const uint32_t setMs = latencyMs_.load();
+    const UINT32 target =
+        setMs ? std::max<UINT32>(setMs * renderRate_ / 1000, 2 * periodFrames_) : autoTargetFrames();
     const UINT32 fillTo = std::min(renderBufFrames_, target);
     UINT32 toWrite = fillTo > padding ? fillTo - padding : 0;
     {
@@ -784,6 +896,47 @@ void OutputMixer::Impl::processRender()
 
     renderSvc_->ReleaseBuffer(toWrite, 0);
     framesWritten_ += toWrite;
+    wrote_ = true;
+}
+
+void OutputMixer::Impl::noteGlitch()
+{
+    glitches_.fetch_add(1, std::memory_order_relaxed);
+    if (latencyMs_.load() != 0) return; // a set latency stays as set
+    if (shortPeriod_) {
+        // Its buffer cannot grow: after a few glitches, give up short periods.
+        if (++shortGlitches_ >= 3 && !shortFailed_.exchange(true)) shortFailedPpm_.store(0.0f);
+        return;
+    }
+    const uint32_t next = autoPeriods_.load() + 1;
+    if (next * periodFrames_ * 1000 <= OutputMixer::kAutoMaxLatencyMs * renderRate_) autoPeriods_.store(next);
+}
+
+void OutputMixer::Impl::checkRate(double positionFrames, int64_t qpc)
+{
+    // Some drivers do not keep time with short periods (a virtual cable here
+    // played up to 4.6 % fast and drifted between windows): more than the
+    // sources' clock correction can follow, so they would keep running dry.
+    // Compare the device's play position with the system clock over 5 s
+    // windows, after the first 2 s.
+    if (shortFailed_.load()) return;
+    if (rateStart_ == 0) rateStart_ = qpc;
+    if (qpc - rateStart_ < 20000000) return;
+    if (rateQpc0_ == 0) {
+        rateQpc0_ = qpc;
+        ratePos0_ = positionFrames;
+        return;
+    }
+    const int64_t span = qpc - rateQpc0_;
+    if (span < 50000000) return;
+    const double rate = (positionFrames - ratePos0_) * 1e7 / static_cast<double>(span);
+    const double ppm = (rate / static_cast<double>(renderRate_) - 1.0) * 1e6;
+    if (std::fabs(ppm) > OutputMixer::kMaxShortPeriodPpm) {
+        shortFailedPpm_.store(static_cast<float>(ppm));
+        shortFailed_.store(true);
+    }
+    rateQpc0_ = qpc;
+    ratePos0_ = positionFrames;
 }
 
 int64_t OutputMixer::Impl::playTimeOfNextFrame()
@@ -796,6 +949,7 @@ int64_t OutputMixer::Impl::playTimeOfNextFrame()
     UINT64 qpc = 0;
     if (FAILED(clock_->GetPosition(&pos, &qpc)) || qpc == 0) return 0;
     const double played = static_cast<double>(pos) * renderRate_ / static_cast<double>(clockFreq_);
+    if (shortPeriod_) checkRate(played, static_cast<int64_t>(qpc));
     const double ahead = static_cast<double>(framesWritten_) - played;
     if (ahead < 0.0) return 0;
     return static_cast<int64_t>(qpc) + static_cast<int64_t>(ahead * 1e7 / renderRate_);

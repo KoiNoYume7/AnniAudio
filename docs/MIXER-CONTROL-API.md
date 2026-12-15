@@ -175,6 +175,7 @@ struct InputSnapshot {
     float peak = 0.0f;
     float rms = 0.0f;
     float captureMs = 0.0f; // measured: how old captured audio is when it arrives (0 = unknown)
+    float periodMs = 0.0f;  // how often packets arrive (about 3 with short periods, else 10)
 };
 
 struct GroupSnapshot {
@@ -198,10 +199,14 @@ struct OutputSnapshot {
     bool muted = false;      // the Windows mute while windowsVolumeActive
     bool windowsVolume = true;        // setting: follow the device's Windows volume
     bool windowsVolumeActive = false; // following it right now
-    uint32_t latencyMs = 0;           // target; 0 = the default (30 ms)
+    uint32_t latencyMs = 0;           // target; 0 = automatic (the lowest that works)
     float bufferMs = 0.0f;            // measured: audio queued at the device
     float sourceMs = 0.0f;            // measured: audio waiting at the sources feeding it
     float driftPpm = 0.0f;            // measured: largest clock correction among them
+    float periodMs = 0.0f;            // the device period in use
+    bool shortPeriod = false;         // a short one (automatic latency, a device that keeps time)
+    uint64_t glitches = 0;            // since it started: the device ran dry (audible gaps)
+    uint64_t underruns = 0;           // since it started: a source feeding it ran dry
     float pathMs = 0.0f;              // measured: a source's recording to this device's playback
                                       // (Windows timestamps, slowest source; 0 = unknown)
     SoundTestResult* soundTest;       // the last good sound test, or null (see sound-test)
@@ -318,7 +323,7 @@ and nothing is changed.
 | `POST`   | `/api/outputs`          | `{ name }`                                      | Add a render output by endpoint name |
 | `DELETE` | `/api/outputs`          | `{ name }`                                      | Remove an output and disconnect every group from it |
 | `POST`   | `/api/outputs/sound-test` | `{ name, input?, level? }` | **Makes a sound.** Plays a short sweep (400 Hz–7 kHz, 120 ms) three times, 0.8 s apart, on the output at `level` % of full scale (default 30; the master volume does not apply, the device's Windows volume does) and records it with `input` (a recording device; default: the Windows default recording device, captured raw, without noise suppression). Blocks for about 4 s, one test at a time. An output with no group is started for the test. Refused with `409` when the output is muted, offline or in error. Returns `{ ok, error?, output, input, afterWindowsMs, queueMs, pathMs, spreadMs, heard, repeats, snr, at }`: `afterWindowsMs` is from the moment Windows plays the sound (the device's play position) to the moment the mic records it (its packet timestamps), so what Windows cannot see: a Bluetooth link, the speaker, the air (about 3 ms per metre) and the mic's own processing; `queueMs` is from the mixer writing it to Windows playing it; `pathMs` is the output's measured path at the time (0 when nothing played). The median of the repeats heard counts; it needs two that agree within 2 ms (`spreadMs`), else `ok` is false with the reason (not heard, too noisy, too much echo). A good result is kept as the output's `soundTest` until the mixer restarts |
-| `POST`   | `/api/outputs/master`   | `{ name, volume?, muted?, windowsVolume?, latencyMs? }` | Set an output's master volume, mute, latency and/or whether it follows the device's Windows volume (at least one required). `latencyMs` is how much audio the output keeps queued at the device: `0` = the default (30 ms), or 10–200 (never below two device periods; 200 is the whole device buffer, the most robust); the state reports the measured `bufferMs`, `sourceMs` and `driftPpm`. While it follows Windows (`windowsVolumeActive`), `volume` and `muted` *are* the Windows volume and mute (0–100 %; higher values are clamped), and Windows' own changes show up in the state. Otherwise they are the engine's own gain (0–200 %). `windowsVolume: false` keeps Windows' level and resets the engine gain to 100 %. Returns `{ name, master, muted, windowsVolume, windowsVolumeActive }` |
+| `POST`   | `/api/outputs/master`   | `{ name, volume?, muted?, windowsVolume?, latencyMs? }` | Set an output's master volume, mute, latency and/or whether it follows the device's Windows volume (at least one required). `latencyMs` is how much audio the output keeps queued at the device: `0` = automatic (two device periods, one more after each glitch up to 50 ms; short periods on a device that offers them and keeps time), or 10–200 (never below two device periods; 200 is the whole device buffer, the most robust). Switching between automatic and a set value reopens the device (a short gap). The state reports the measured `bufferMs`, `sourceMs`, `driftPpm`, `periodMs`, `shortPeriod`, `glitches` and `underruns`. While it follows Windows (`windowsVolumeActive`), `volume` and `muted` *are* the Windows volume and mute (0–100 %; higher values are clamped), and Windows' own changes show up in the state. Otherwise they are the engine's own gain (0–200 %). `windowsVolume: false` keeps Windows' level and resets the engine gain to 100 %. Returns `{ name, master, muted, windowsVolume, windowsVolumeActive }` |
 | `GET`    | `/api/scenes`           | —                                               | List saved scenes (`%APPDATA%\AnniAudio\scenes\*.json`) |
 | `POST`   | `/api/scenes/save`      | `{ name }`                                      | Snapshot current levels (group volumes/mutes/send gains, output masters/mutes) as a named scene |
 | `POST`   | `/api/scenes/apply`     | `{ name }`                                      | Apply a scene by matching group/output NAMES; instant level overlay, never a topology change. Returns `{ applied, missing }` |

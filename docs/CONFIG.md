@@ -157,12 +157,24 @@ Each element is an `OutputSnapshot`:
   but keeps the setting. The API also reports `windowsVolumeActive`: whether
   the output follows Windows right now.
 - `latencyMs` (int, default `0`) — how much audio the output keeps queued at the
-  device. `0` is the default, 30 ms. 10–200 keeps that much (never less than two
-  device periods); 200 is the whole device buffer, the most robust and the
-  latest. Below 100 ms each source also keeps less audio waiting (10 ms instead
-  of 20). The API reports what is measured: `bufferMs` (queued at the device),
-  `sourceMs` (waiting at the sources, on average) and `driftPpm` (the clock
-  correction, see below). Until 0.9 the default was the whole 200 ms buffer.
+  device. `0` is automatic, the lowest that works: two device periods (20 ms
+  with Windows' usual 10 ms period), plus one period after each glitch (the
+  device running dry), up to 50 ms. A device that offers short periods (about
+  3 ms; many USB interfaces and laptop chips) gets them and queues its whole
+  small buffer, about two periods — but only while it keeps time: the mixer
+  compares its play position with the system clock, and one that runs more
+  than 0.1 % off (some virtual cable drivers do with short periods) or keeps
+  glitching is reopened with its normal period for the rest of the run.
+  10–200 keeps that much (never less than two device periods); 200 is the
+  whole device buffer, the most robust and the latest. Below 100 ms each source
+  also keeps less audio waiting (10 ms instead of 20; a recording device with
+  short periods, about 5). The API reports what is measured: `bufferMs`
+  (queued at the device), `sourceMs` (waiting at the sources, on average),
+  `driftPpm` (the clock correction, see below), `periodMs` / `shortPeriod`
+  (the device period in use) and, since the output started, `glitches` (the
+  device ran dry: audible gaps) and `underruns` (a source ran dry and was
+  waited for). Until 0.9 the default was the whole 200 ms buffer; 0.10 used
+  30 ms.
 
   The devices a mixer captures from and plays to run on their own clocks, which
   differ by up to a few hundred parts per million. The mixer plays each source
@@ -247,9 +259,10 @@ up in the TUI with `P`, or with `PUT /api/mic-path`:
 - **Cable:** a second cable line (e.g. "Line 2"), not the single cable. With
   Virtual Audio Cable both sides have the same name; with VB-Cable they are
   "CABLE Input" (playback) and "CABLE Output" (recording).
-- **Latency:** the cable output gets a 30 ms latency target unless it has one.
-  Clock drift between the mic and the cable is corrected without skips (see
-  `latencyMs` above).
+- **Latency:** the cable output keeps its latency setting; automatic (`0`) is
+  the lowest that works. Until 0.10.1 the mic path set 30 ms on it; set `0`
+  (TUI `L`) on such a cable to get automatic. Clock drift between the mic and
+  the cable is corrected without skips (see `latencyMs` above).
 - **Default recording device:** on the live mixer, `P` offers to make the
   cable's recording side the Windows default (every role) and remembers the old
   one for switching back. Apps with a mic chosen by name keep it.

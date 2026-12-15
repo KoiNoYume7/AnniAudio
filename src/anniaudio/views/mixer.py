@@ -44,7 +44,7 @@ from textual.widgets import DataTable, Static
 from .. import routing
 from ..client import LatestWins, MixerError
 from ..models import (
-    DEFAULT_LATENCY_MS,
+    AUTO_MAX_LATENCY_MS,
     Application,
     Endpoint,
     Group,
@@ -95,7 +95,9 @@ def cable_capture_side(render: str, captures: list[str]) -> str | None:
 
 def latency_line(o: Output) -> str:
     """The output's latency setting and, while it plays, what is measured."""
-    setting = f"{o.latency_ms} ms" if o.latency_ms else f"{DEFAULT_LATENCY_MS} ms (default)"
+    setting = f"{o.latency_ms} ms" if o.latency_ms else "auto"
+    if o.period_ms:
+        setting += f" ({o.period_ms:.0f} ms periods{', short' if o.short_period else ''})"
     out = f"latency {setting}"
     if o.buffer_ms:
         if o.path_ms:
@@ -107,6 +109,8 @@ def latency_line(o: Output) -> str:
                 out += f" + {o.source_ms:.0f} ms at the sources"
         if abs(o.drift_ppm) >= 1:
             out += f" · clock {o.drift_ppm:+.0f} ppm"
+    if o.glitches or o.underruns:
+        out += f" · {o.glitches} glitches, {o.underruns} source gaps"
     st = o.sound_test
     if st:
         total = (o.path_ms or st.path_ms or st.queue_ms) + st.after_windows_ms
@@ -1353,9 +1357,13 @@ class MixerView(View):
             return
         val = await self.app.push_screen_wait(
             PromptScreen(
-                f"Latency in ms (0 = default, {DEFAULT_LATENCY_MS})",
+                "Latency in ms (0 = automatic)",
                 str(o.latency_ms),
-                hint="10–200 · lower reacts faster · 200 is the most robust (Windows' own buffer)",
+                hint=(
+                    "automatic: the lowest that works, from two device periods up to "
+                    f"{AUTO_MAX_LATENCY_MS} ms after glitches · 10–200 sets it · "
+                    "200 is the most robust (Windows' own buffer)"
+                ),
             )
         )
         if val is None or not val.strip():
@@ -1366,16 +1374,14 @@ class MixerView(View):
             self.app.notify(f"Not a whole number: {val}", severity="error")
             return
         if ms != 0 and not 10 <= ms <= 200:
-            self.app.notify("Use 0 (default) or 10–200 ms.", severity="error")
+            self.app.notify("Use 0 (automatic) or 10–200 ms.", severity="error")
             return
         try:
             await self.anni.client.set_master(o.name, latency_ms=ms)
         except MixerError as e:
             self.anni.report_error(e)
             return
-        self.app.notify(
-            f"{o.name}: latency {f'{ms} ms' if ms else f'default ({DEFAULT_LATENCY_MS} ms)'}"
-        )
+        self.app.notify(f"{o.name}: latency {f'{ms} ms' if ms else 'automatic'}")
 
     @work(exclusive=True, group="mx-dialog")
     async def action_sound_test(self) -> None:
@@ -1934,7 +1940,7 @@ class MixerHelp(ModalScreen[None]):
 [b]S[/b] scenes   [b]s[/b] save preset   [b]R[/b] refresh devices/apps
 [b]O[/b] one-cable mode: every app plays into one cable; new apps join a group by themselves
 [b]W[/b] output follows its Windows volume (default) or keeps its own
-[b]L[/b] output latency (default 30 ms; up to 200 ms, the most robust)
+[b]L[/b] output latency (0 = automatic, the lowest that works; up to 200 ms, the most robust)
 [b]T[/b] sound test: plays three chirps and times them with a mic (Bluetooth, speaker, mic)
 [b]P[/b] mic path: your processed mic into a cable that apps use as their microphone
 

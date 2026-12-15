@@ -117,3 +117,20 @@ TEST_CASE("ring: slow drift is corrected once, then stays bounded")
     CHECK(resyncs >= 1);
     CHECK(resyncs < 10);
 }
+
+TEST_CASE("short period: about 3 ms within what the device offers")
+{
+    using anniaudio::core::chooseShortPeriod;
+    // Values real devices report (default, fundamental, min, max).
+    CHECK(chooseShortPeriod(480, 1, 48, 480) == 144);    // a virtual cable
+    CHECK(chooseShortPeriod(480, 4, 96, 480) == 144);    // a laptop mic array
+    CHECK(chooseShortPeriod(480, 480, 480, 480) == 0);   // only the default (HDMI, Bluetooth, Realtek)
+    CHECK(chooseShortPeriod(480, 128, 128, 480) == 256); // rounded up to the step
+    CHECK(chooseShortPeriod(480, 160, 160, 480) == 160);
+    CHECK(chooseShortPeriod(480, 32, 192, 480) == 192); // its minimum is above 3 ms
+    CHECK(chooseShortPeriod(441, 7, 21, 441) == 147);   // 44.1 kHz steps
+    CHECK(chooseShortPeriod(480, 0, 96, 480) == 0);     // nonsense values
+    CHECK(chooseShortPeriod(480, 4, 0, 480) == 0);
+    CHECK(chooseShortPeriod(480, 200, 200, 400) == 200);
+    CHECK(chooseShortPeriod(480, 300, 300, 400) == 300); // the step cannot fit 144: its minimum
+}

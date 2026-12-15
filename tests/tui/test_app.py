@@ -617,7 +617,7 @@ async def test_mic_path_from_the_mixer(sandbox, clean, muted_output, capture_dev
         await until(pilot, lambda: app.mixer_state.mic_path.enabled)
         mp = app.mixer_state.mic_path
         assert mp.group == "Mic" and mp.output == muted_output
-        assert app.mixer_state.output(muted_output).latency_ms == 30
+        assert app.mixer_state.output(muted_output).latency_ms == 0  # automatic
         await pilot.pause(0.3)
         assert not isinstance(app.screen, ConfirmScreen)
 
@@ -704,16 +704,27 @@ async def test_adding_a_followed_app_moves_it(sandbox, clean):
 def test_latency_line():
     from anniaudio.views.mixer import latency_line
 
-    assert latency_line(Output(name="A")) == "latency 30 ms (default)"
+    assert latency_line(Output(name="A")) == "latency auto"
     assert latency_line(Output(name="A", latency_ms=200)) == "latency 200 ms"
-    playing = Output(name="A", buffer_ms=31.4, source_ms=10.2, drift_ppm=-120.6)
+    playing = Output(name="A", buffer_ms=31.4, source_ms=10.2, drift_ppm=-120.6, period_ms=10.0)
     assert latency_line(playing) == (
-        "latency 30 ms (default) · 31 ms queued + 10 ms at the sources · clock -121 ppm"
+        "latency auto (10 ms periods) · 31 ms queued + 10 ms at the sources · clock -121 ppm"
     )
-    measured = Output(name="A", buffer_ms=30.0, source_ms=9.6, path_ms=67.2)
+    measured = Output(name="A", buffer_ms=20.0, source_ms=9.6, path_ms=61.2)
     assert latency_line(measured) == (
-        "latency 30 ms (default) · measured 67 ms source → device (30 queued, 10 at the sources)"
+        "latency auto · measured 61 ms source → device (20 queued, 10 at the sources)"
     )
+    short = Output(
+        name="A",
+        buffer_ms=6.6,
+        path_ms=24.0,
+        period_ms=3.0,
+        short_period=True,
+        glitches=2,
+        underruns=1,
+    )
+    assert latency_line(short).startswith("latency auto (3 ms periods, short)")
+    assert latency_line(short).endswith("· 2 glitches, 1 source gaps")
     st = SoundTest(ok=True, after_windows_ms=212.4, queue_ms=30.0, path_ms=0.0)
     assert latency_line(Output(name="A", sound_test=st)).endswith(
         "\nsound test (T): +212 ms after Windows, ~242 ms in all"

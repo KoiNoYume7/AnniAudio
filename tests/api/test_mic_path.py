@@ -74,13 +74,13 @@ def test_turn_on_sets_up_the_cable(api, mic_group, cable_device, cable_capture, 
     j = r.json()
     assert j["enabled"] and j["group"] == "Mic"  # the group's own spelling
     assert j["capture"] == cable_capture and j["capturePresent"]
-    assert j["latencyMs"] == 30
+    assert j["latencyMs"] == 0  # automatic: the lowest that works
     assert "'Mic' has no microphone in it" in j["problems"]
 
-    # The engine added the cable as an output, routed the group to it and gave
-    # it the mic latency; it plays (silence: no mic in the group).
+    # The engine added the cable as an output and routed the group to it; it
+    # plays (silence: no mic in the group).
     o = output(api, cable_device)
-    assert o is not None and o["latencyMs"] == 30
+    assert o is not None and o["latencyMs"] == 0
     assert cable_device in find(state(api)["groups"], name="Mic")["outputIds"]
     assert wait_for(lambda: output(api, cable_device)["status"] == "active")
     assert wait_for(lambda: 0 < output(api, cable_device)["bufferMs"] <= 45, timeout=5)
@@ -176,8 +176,9 @@ def test_latency_validation(api, out):
 
 
 def test_latency_is_what_is_queued(api, cable_device):
-    """The default (0) keeps about 30 ms queued at the device, 200 keeps the
-    whole device buffer. Measured on the cable, playing silence."""
+    """Automatic (0) keeps little queued at the device (two periods, or a
+    short-period device's small buffer), 200 keeps the whole device buffer.
+    Measured on the cable, playing silence."""
     api.post("/api/outputs", json={"name": cable_device})
     api.post("/api/groups", json={"name": "Probe", "outputIds": [cable_device]})
     assert wait_for(lambda: output(api, cable_device)["status"] == "active")
@@ -189,6 +190,8 @@ def test_latency_is_what_is_queued(api, cable_device):
     assert wait_for(lambda: 0 < output(api, cable_device)["bufferMs"] <= 45, timeout=5)
     o = output(api, cable_device)
     assert "sourceMs" in o and "driftPpm" in o
+    assert o["periodMs"] > 0 and isinstance(o["shortPeriod"], bool)
+    assert o["glitches"] >= 0 and o["underruns"] >= 0
 
 
 def test_default_recording_device_validation(api):

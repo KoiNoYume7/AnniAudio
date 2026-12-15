@@ -42,8 +42,9 @@ def device_status(j: dict[str, Any]) -> str:
     return status
 
 
-#: What an output's latencyMs of 0 means (OutputMixer::kDefaultLatencyMs).
-DEFAULT_LATENCY_MS = 30
+#: The most the automatic latency (an output's latencyMs of 0) grows to after
+#: glitches (OutputMixer::kAutoMaxLatencyMs). It starts at two device periods.
+AUTO_MAX_LATENCY_MS = 50
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,7 @@ class Input:
     error: str = ""
     pid: int = 0  # process an application input is capturing right now; 0 = none
     capture_ms: float = 0.0  # measured: age of captured audio on arrival; 0 = unknown
+    period_ms: float = 0.0  # how often packets arrive
 
     @property
     def follows_app(self) -> bool:
@@ -89,6 +91,7 @@ class Input:
             error=j.get("error", ""),
             pid=int(j.get("pid", 0)),
             capture_ms=float(j.get("captureMs", 0.0)),
+            period_ms=float(j.get("periodMs", 0.0)),
         )
 
 
@@ -141,17 +144,17 @@ class Output:
     # Follows the device's Windows volume (the setting / in effect right now).
     windows_volume: bool = True
     windows_volume_active: bool = False
-    latency_ms: int = 0  # target; 0 = the default (DEFAULT_LATENCY_MS)
+    latency_ms: int = 0  # target; 0 = automatic (two device periods, more after glitches)
     buffer_ms: float = 0.0  # measured: audio queued at the device
     source_ms: float = 0.0  # measured: audio waiting at the sources feeding it
     drift_ppm: float = 0.0  # measured: largest clock correction among them
     # measured: a source's recording to Windows' playback (slowest source); 0 = unknown
     path_ms: float = 0.0
     sound_test: SoundTest | None = None  # the last good sound test
-
-    @property
-    def effective_latency_ms(self) -> int:
-        return self.latency_ms or DEFAULT_LATENCY_MS
+    period_ms: float = 0.0  # the device period in use
+    short_period: bool = False  # a short one (automatic latency on a device that keeps time)
+    glitches: int = 0  # since it started: the device ran dry (audible gaps)
+    underruns: int = 0  # since it started: sources feeding it ran dry
 
     @classmethod
     def from_json(cls, j: dict[str, Any]) -> Output:
@@ -171,6 +174,10 @@ class Output:
             source_ms=float(j.get("sourceMs", 0.0)),
             drift_ppm=float(j.get("driftPpm", 0.0)),
             path_ms=float(j.get("pathMs", 0.0)),
+            period_ms=float(j.get("periodMs", 0.0)),
+            short_period=bool(j.get("shortPeriod", False)),
+            glitches=int(j.get("glitches", 0)),
+            underruns=int(j.get("underruns", 0)),
             sound_test=SoundTest.from_json(j["soundTest"]) if j.get("soundTest") else None,
         )
 

@@ -84,6 +84,9 @@ public:
     // WASAPI's packet timestamps (ms, smoothed; 0 before the first packet or
     // when the device gives no timestamps). The capture side of the latency.
     float captureMs() const;
+    // The capture period: how often packets arrive (ms). Short (about 3) for a
+    // recording device that offers it, unless noise suppression is on.
+    float periodMs() const;
     // When each sample of outputRing() was recorded.
     const SampleClock& sampleClock() const;
 

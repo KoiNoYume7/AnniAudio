@@ -89,6 +89,11 @@ public:
     // Low-latency outputs keep less waiting.
     static constexpr uint32_t kLowLatencyMaxLagMs = 40;
     static constexpr uint32_t kLowLatencyKeepLagMs = 10;
+    // The least a source with small packets keeps waiting at low latency.
+    static constexpr uint32_t kMinKeepLagMs = 4;
+    // The bounds for one source: at low latency the target follows the
+    // source's packet period (see InputProcessor::periodMs).
+    static DriftReader::Bounds boundsFor(const InputProcessor& input, DriftReader::Bounds bounds);
     void setLagBounds(uint32_t maxLagMs, uint32_t keepLagMs);
 
 private:

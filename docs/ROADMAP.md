@@ -229,8 +229,11 @@ ones (VB-Cable, VAC) and recommend one; never bundle them.
       ~150–200 ms by itself, unavoidably). Measured in 0.10.1: a mic to the
       speakers or a cable takes about 67 ms inside Windows with the mixer (2 ms
       capture, 10 at the source, 30 queued, the rest Windows' engine and the
-      driver). Getting under the target needs shorter device periods
-      (`IAudioClient3`) and less queued
+      driver). 0.10.2: automatic latency queues two periods (speakers 61 ms)
+      and uses short periods (`IAudioClient3`) on devices that keep time with
+      them (25–30 ms). On the desktop PC only the virtual cables offer short
+      periods and their driver runs 0.4–4.6 % fast with them, so they fall back;
+      the cable's own buffering (its driver settings) is the next lever
 - [ ] TUI responsiveness: a key press is visible within 50 ms on a weak laptop.
       0.10.0 measured first: the cost was repainting, not the state messages
       (2 ms each), so no deltas or separate meter stream; instead only changed
