@@ -16,7 +16,38 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
-## [0.7.0] - unreleased
+## [0.8.0] - unreleased
+
+Single-cable mode: every app plays into one virtual cable and the mixer puts
+each app in a group by itself.
+
+### Added
+- **Single-cable mode** in the engine (`singleCable` in the config,
+  `GET`/`PUT /api/single-cable`). With a cable set, the engine checks every
+  2 s for apps playing on it that no input follows yet, and adds each one as an
+  application input (by exe name) to its app rule's group, else to the default
+  group. Ignored apps and apps whose group does not exist are reported, and
+  logged once. The engine reads the app rules itself (`app-rules.json`, else the
+  starter file) and re-reads them when they change.
+- `POST /api/endpoints/default` makes an output the Windows default (all roles).
+  Clients call it only on the user's request.
+- TUI: `O` sets up one-cable mode (the cable, then the default group) or turns
+  it off. On the live mixer it asks before making the cable the Windows
+  default output and remembers the previous one, offering to switch back when
+  the mode is turned off; a sandbox never touches the default. The APPS
+  PLAYING card shows the mode and its problems; `n` stays quiet while the
+  engine assigns apps.
+- TUI: `a` accepts an exe name (the app need not be running). Adding an app
+  that another group already follows moves it there, instead of capturing it
+  twice.
+- `anniaudio-silent-player`, a test helper that writes silence to one output so
+  tests get an active app session without a sound.
+
+### Changed
+- The code that sets the Windows default output moved from the `default`
+  command into the core library, so the API can use it.
+
+## [0.7.0] - 2026-12-14
 
 First step of single-cable mode (see the roadmap): application inputs follow
 the app, not one process.

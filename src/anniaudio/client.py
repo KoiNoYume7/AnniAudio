@@ -37,7 +37,7 @@ from typing import Any
 
 import httpx
 
-from .models import Application, Endpoint, Health, LogEntry, MixerState
+from .models import Application, Endpoint, Health, LogEntry, MixerState, SingleCableStatus
 from .paths import DEFAULT_PORT
 
 
@@ -126,6 +126,19 @@ class MixerClient:
     async def applications(self) -> list[Application]:
         j = await self.request("GET", "/api/applications")
         return [Application.from_json(a) for a in j.get("applications", [])]
+
+    # -- single-cable mode -------------------------------------------------
+    async def single_cable(self) -> SingleCableStatus:
+        return SingleCableStatus.from_json(await self.call("GET", "/api/single-cable"))
+
+    async def set_single_cable(self, **fields: str) -> SingleCableStatus:
+        """device, defaultGroup, restoreDefault; an empty device turns the mode off."""
+        return SingleCableStatus.from_json(await self.call("PUT", "/api/single-cable", fields))
+
+    async def set_default_output(self, name: str) -> str:
+        """Make `name` the Windows default output (system-wide!). Returns the previous one."""
+        j = await self.call("POST", "/api/endpoints/default", {"name": name})
+        return str(j.get("previous", ""))
 
     async def scenes(self) -> list[str]:
         j = await self.request("GET", "/api/scenes")

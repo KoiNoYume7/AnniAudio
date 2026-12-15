@@ -134,4 +134,19 @@ fs::path legacyRepoConfigDir()
     return {};
 }
 
+fs::path appRulesTemplate()
+{
+    std::error_code ec;
+    fs::path root = envPath(L"ANNI_ROOT");
+    if (root.empty()) {
+        wchar_t exe[MAX_PATH * 2];
+        DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
+        if (n == 0 || n >= std::size(exe)) return {};
+        root = fs::path(exe).parent_path().parent_path().parent_path().parent_path();
+    }
+    fs::path rules = root / "config" / "app-rules.json";
+    if (fs::exists(rules, ec) && fs::exists(root / "VERSION", ec)) return rules;
+    return {};
+}
+
 } // namespace anniaudio::app

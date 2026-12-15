@@ -163,6 +163,8 @@ struct MixerControlServer::Impl {
     void registerGroupRoutes();
     void registerOutputRoutes();
     void registerSceneAndPresetRoutes();
+    void registerSingleCableRoutes();
+    nlohmann::json singleCableJson();
 };
 
 } // namespace anniaudio::core

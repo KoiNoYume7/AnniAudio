@@ -148,12 +148,58 @@ class Output:
 
 
 @dataclass(frozen=True)
+class SingleCable:
+    """Single-cable mode: every app plays into one cable; the mixer groups them."""
+
+    device: str = ""
+    default_group: str = ""
+    enabled: bool = False
+
+    @classmethod
+    def from_json(cls, j: dict[str, Any] | None) -> SingleCable:
+        j = j or {}
+        return cls(
+            device=j.get("device", ""),
+            default_group=j.get("defaultGroup", ""),
+            enabled=bool(j.get("enabled", False)),
+        )
+
+
+@dataclass(frozen=True)
+class SingleCableStatus:
+    """GET /api/single-cable: the setting plus how it is working right now."""
+
+    cable: SingleCable = SingleCable()
+    restore_default: str = ""
+    present: bool = False
+    is_default: bool = False
+    current_default: str = ""
+    problems: tuple[str, ...] = ()
+    unassigned: tuple[tuple[str, str], ...] = ()  # (exe, reason)
+
+    @classmethod
+    def from_json(cls, j: dict[str, Any]) -> SingleCableStatus:
+        return cls(
+            cable=SingleCable.from_json(j),
+            restore_default=j.get("restoreDefault", ""),
+            present=bool(j.get("present", False)),
+            is_default=bool(j.get("isDefault", False)),
+            current_default=j.get("currentDefault", ""),
+            problems=tuple(j.get("problems", [])),
+            unassigned=tuple(
+                (u.get("exe", ""), u.get("reason", "")) for u in j.get("unassigned", [])
+            ),
+        )
+
+
+@dataclass(frozen=True)
 class MixerState:
     running: bool = False
     control_port: int = 0
     inputs: tuple[Input, ...] = ()
     groups: tuple[Group, ...] = ()
     outputs: tuple[Output, ...] = ()
+    single_cable: SingleCable = SingleCable()
 
     @classmethod
     def from_json(cls, j: dict[str, Any]) -> MixerState:
@@ -163,6 +209,7 @@ class MixerState:
             inputs=tuple(Input.from_json(x) for x in j.get("inputs", [])),
             groups=tuple(Group.from_json(x) for x in j.get("groups", [])),
             outputs=tuple(Output.from_json(x) for x in j.get("outputs", [])),
+            single_cable=SingleCable.from_json(j.get("singleCable")),
         )
 
     def input(self, input_id: int) -> Input | None:

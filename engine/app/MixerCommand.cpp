@@ -322,6 +322,7 @@ int runMixer(const MixerOptions& opt)
         }
         // Set after load() so loading never triggers a write of the file it read.
         matrix.setAutosavePath(autosavePath);
+        matrix.setAppRulesPaths((configDir() / "app-rules.json").string(), appRulesTemplate().string());
         matrix.setControlPort(controlPort);
 
         std::string bindAddress = "127.0.0.1";

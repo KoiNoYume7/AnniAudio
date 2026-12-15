@@ -169,6 +169,11 @@ void MixerControlServer::Impl::registerRoutes()
     // Scenes & presets
     // -----------------------------------------------------------------------
     registerSceneAndPresetRoutes();
+
+    // -----------------------------------------------------------------------
+    // Single-cable mode, Windows default output
+    // -----------------------------------------------------------------------
+    registerSingleCableRoutes();
 }
 
 } // namespace anniaudio::core

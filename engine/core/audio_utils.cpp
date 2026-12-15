@@ -656,3 +656,65 @@ std::vector<ApplicationInfo> enumAudioSessions(IMMDeviceEnumerator* enumerator)
 }
 
 } // namespace anniaudio::core
+
+namespace {
+
+// Undocumented IPolicyConfig used by Windows to switch default endpoints.
+// Method order must match the COM vtable.
+struct DeviceShareMode {
+    LONG sharedMode;
+    UINT32 dummy[2];
+};
+MIDL_INTERFACE("f8679f50-850a-41cf-9c72-430f290290c8")
+IPolicyConfig : public IUnknown
+{
+public:
+    virtual HRESULT STDMETHODCALLTYPE GetMixFormat(LPCWSTR, WAVEFORMATEX**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat(LPCWSTR, INT, WAVEFORMATEX**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE ResetDeviceFormat(LPCWSTR) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDeviceFormat(LPCWSTR, WAVEFORMATEX*, WAVEFORMATEX*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod(LPCWSTR, INT, PINT64, PINT64) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod(LPCWSTR, PINT64) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetShareMode(LPCWSTR, struct DeviceShareMode*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetShareMode(LPCWSTR, struct DeviceShareMode*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPropertyValue(LPCWSTR, const PROPERTYKEY&, PROPVARIANT*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetPropertyValue(LPCWSTR, const PROPERTYKEY&, PROPVARIANT) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint(LPCWSTR, ERole) = 0;
+};
+const CLSID CLSID_PolicyConfigClient = {
+    0x870af99c, 0x171d, 0x4f9e, { 0xaf, 0x0d, 0xe6, 0x3d, 0xf4, 0x0c, 0x2b, 0xc9 }
+};
+
+} // namespace
+
+namespace anniaudio::core {
+
+namespace {
+std::string hex32(HRESULT hr)
+{
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "0x%08X", static_cast<unsigned>(hr));
+    return buf;
+}
+} // namespace
+
+bool setDefaultEndpoint(const std::string& deviceId, std::string* error)
+{
+    ComPtr<IPolicyConfig> pc;
+    HRESULT hr = CoCreateInstance(CLSID_PolicyConfigClient, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&pc));
+    if (FAILED(hr) || !pc) {
+        if (error) *error = "cannot create IPolicyConfig: " + hex32(hr);
+        return false;
+    }
+    const std::wstring id = utf8ToWide(deviceId);
+    hr = pc->SetDefaultEndpoint(id.c_str(), eConsole);
+    if (SUCCEEDED(hr)) hr = pc->SetDefaultEndpoint(id.c_str(), eMultimedia);
+    if (SUCCEEDED(hr)) hr = pc->SetDefaultEndpoint(id.c_str(), eCommunications);
+    if (FAILED(hr)) {
+        if (error) *error = "SetDefaultEndpoint failed: " + hex32(hr);
+        return false;
+    }
+    return true;
+}
+
+} // namespace anniaudio::core

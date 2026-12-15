@@ -64,4 +64,8 @@ MigrationResult migrateLegacyConfig(const fs::path& legacyConfigDir, const fs::p
 // otherwise (an installed engine has no legacy config).
 fs::path legacyRepoConfigDir();
 
+// The repository's starter app rules (config\app-rules.json) in a build tree
+// or under ANNI_ROOT; empty when there is none (an installed engine).
+fs::path appRulesTemplate();
+
 } // namespace anniaudio::app

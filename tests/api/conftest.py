@@ -30,6 +30,7 @@ import pytest
 
 
 def reset(client: httpx.Client) -> None:
+    client.put("/api/single-cable", json={"device": "", "defaultGroup": "", "restoreDefault": ""})
     s = client.get("/api/state").json()
     for g in s["groups"]:
         client.delete(f"/api/groups/{g['id']}")

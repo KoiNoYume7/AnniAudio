@@ -37,36 +37,6 @@
 using Microsoft::WRL::ComPtr;
 using namespace anniaudio::core;
 
-namespace {
-
-// Undocumented IPolicyConfig used by Windows to switch default endpoints.
-// Method order must match the COM vtable.
-struct DeviceShareMode {
-    LONG sharedMode;
-    UINT32 dummy[2];
-};
-MIDL_INTERFACE("f8679f50-850a-41cf-9c72-430f290290c8")
-IPolicyConfig : public IUnknown
-{
-public:
-    virtual HRESULT STDMETHODCALLTYPE GetMixFormat(LPCWSTR, WAVEFORMATEX**) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat(LPCWSTR, INT, WAVEFORMATEX**) = 0;
-    virtual HRESULT STDMETHODCALLTYPE ResetDeviceFormat(LPCWSTR) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetDeviceFormat(LPCWSTR, WAVEFORMATEX*, WAVEFORMATEX*) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod(LPCWSTR, INT, PINT64, PINT64) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod(LPCWSTR, PINT64) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetShareMode(LPCWSTR, struct DeviceShareMode*) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetShareMode(LPCWSTR, struct DeviceShareMode*) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetPropertyValue(LPCWSTR, const PROPERTYKEY&, PROPVARIANT*) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetPropertyValue(LPCWSTR, const PROPERTYKEY&, PROPVARIANT) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint(LPCWSTR, ERole) = 0;
-};
-const CLSID CLSID_PolicyConfigClient = {
-    0x870af99c, 0x171d, 0x4f9e, { 0xaf, 0x0d, 0xe6, 0x3d, 0xf4, 0x0c, 0x2b, 0xc9 }
-};
-
-} // namespace
-
 namespace anniaudio::app {
 
 int runList()
@@ -132,27 +102,15 @@ int runDefault(const std::string& hint)
         return 2;
     }
 
-    ComPtr<IPolicyConfig> pc;
-    hr = CoCreateInstance(CLSID_PolicyConfigClient, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&pc));
-    if (FAILED(hr) || !pc) {
-        std::fprintf(stderr, "[default] Failed to create IPolicyConfig: 0x%08X\n", (unsigned)hr);
-        CoUninitialize();
-        return 3;
-    }
-
-    std::wstring id = utf8ToWide(target->id);
-    hr = pc->SetDefaultEndpoint(id.c_str(), eConsole);
-    if (SUCCEEDED(hr)) hr = pc->SetDefaultEndpoint(id.c_str(), eMultimedia);
-    if (SUCCEEDED(hr)) hr = pc->SetDefaultEndpoint(id.c_str(), eCommunications);
-
-    if (FAILED(hr)) {
-        std::fprintf(stderr, "[default] SetDefaultEndpoint failed: 0x%08X\n", (unsigned)hr);
+    std::string error;
+    if (!setDefaultEndpoint(target->id, &error)) {
+        std::fprintf(stderr, "[default] %s\n", error.c_str());
         CoUninitialize();
         return 3;
     }
 
     std::printf("[default] Default playback set to: %s\n", target->name.c_str());
-    pc.Reset(); // release COM object before tearing down the apartment
+    enumerator.Reset(); // release COM objects before tearing down the apartment
     CoUninitialize();
     return 0;
 }

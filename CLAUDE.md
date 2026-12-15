@@ -71,6 +71,9 @@ Audio flows one way: **inputs → groups → outputs**.
 - `engine/dsp/` (`audio_dsp` lib) — `EqChain` (biquads), `NoiseSuppressor` (RNNoise),
   and `Spatializer` (HRTF FFT overlap-add convolution). Real-time-safe after
   `prepare()`.
+- `engine/core/single_cable.cpp` — single-cable mode: which apps playing on the
+  one cable go to which group (app rules, else the default group). The matrix runs
+  it from `maintainDevices()` and adds application inputs by exe name.
 - `engine/core/global_hotkeys.cpp` — Windows `RegisterHotKey` integration loaded by
   `anniaudio-engine mixer` from `%APPDATA%\AnniAudio\hotkeys.json`.
 - `driver/tools/anniaudio.ps1` — PowerShell driver/signing control panel (`install`, `uninstall`,
@@ -141,8 +144,10 @@ inspect live state read-only with `curl -s http://127.0.0.1:8850/api/state` and
 Prefer this over guessing. **Never mutate the live mixer or play audio to test
 something**: use a sandbox (`anniaudio.sandbox.SandboxMixer`, or `anniaudio-engine mixer
 <cfg> --port <free> --headless`), add outputs muted at 0 %, and stop it with
-`POST /api/shutdown`. Per-app routing (`winappaudiorouter`) changes system-wide
-Windows settings, so it is never exercised against a sandbox.
+`POST /api/shutdown`. Per-app routing (`winappaudiorouter`) and setting the Windows
+default output (`POST /api/endpoints/default`) change system-wide Windows settings,
+so they are never exercised against a sandbox. Single-cable tests only write
+*silence* (`anniaudio-silent-player`) to a virtual cable.
 
 `anniaudio-engine mixer` options: `--port`, `--headless` (no stdin console; stop via
 `/api/shutdown` or Ctrl+C), `--log-file` (default `%LOCALAPPDATA%\AnniAudio\logs\mixer.log`), `--log-level`.

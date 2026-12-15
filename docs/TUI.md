@@ -91,13 +91,14 @@ The keys match the original curses TUI, so muscle memory carries over.
 | `r` | Rename group |
 | `C` | Set the group's cable (VAC) for per-app routing |
 | `i` | Add a device source (microphone, cable, or loopback of a render device) |
-| `a` | Add a running application (or a PID) |
+| `a` | Add an application: pick a running one, or type its exe name (it need not be running) or a PID. An app already in another group is moved |
 | `o` | Add an output |
 | `d`/`Del` | Delete a group / input / output, or unroute an app row |
 | `N` / `E` | Denoise (RNNoise) / voice EQ on the selected input row |
 | `H` / `Y` | 3D (HRTF) on / aim it (azimuth, optional elevation) |
 | `n` | Assign newly detected apps (rules in `%APPDATA%\AnniAudio\app-rules.json`) |
 | `S` / `s` | Scenes / save preset |
+| `O` | One-cable (single-cable) mode: pick the cable every app plays into and the default group, or turn it off. On the live mixer it offers to make the cable the Windows default output (and back when turned off); it never changes that without asking |
 | `R` | Refresh devices and applications |
 | `?` | Key help |
 
@@ -110,6 +111,15 @@ under component `tui`.
 
 The panel below the tables shows details for the selected row, including why
 an input or output is offline (`'…' is not connected`) or failed.
+
+## One-cable mode
+
+With one-cable mode on (`O`), the engine puts every app that plays on the
+cable into a group by itself (its app rule's group, else the default group), so
+`n` has nothing to ask. The APPS PLAYING card shows the mode: the default group
+when all is well, else the first problem (the cable is not the Windows default,
+or not connected) or how many apps are in no group. See
+[CONFIG.md](CONFIG.md#single-cable-mode).
 
 ## Per-app routing
 

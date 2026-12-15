@@ -117,6 +117,9 @@ nlohmann::json stateJson(AudioMixerMatrix& matrix)
     for (const auto& in : snap.inputs) j["inputs"].push_back(toJson(in));
     for (const auto& g : snap.groups) j["groups"].push_back(toJson(g));
     for (const auto& o : snap.outputs) j["outputs"].push_back(toJson(o));
+    j["singleCable"] = { { "device", snap.singleCable.device },
+                         { "defaultGroup", snap.singleCable.defaultGroup },
+                         { "enabled", snap.singleCable.enabled() } };
     return j;
 }
 

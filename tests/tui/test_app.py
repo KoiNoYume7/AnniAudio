@@ -30,7 +30,15 @@ import pytest
 from anniaudio import routing
 from anniaudio.app import AnniAudioApp
 from anniaudio.client import MixerClient
-from anniaudio.models import Application, Endpoint, Group, Input, MixerState, Output
+from anniaudio.models import (
+    Application,
+    Endpoint,
+    Group,
+    Input,
+    MixerState,
+    Output,
+    SingleCableStatus,
+)
 from anniaudio.sandbox import free_port
 from anniaudio.views.events import diff_states
 from anniaudio.views.logs import LogFilter, parse_log_line
@@ -42,6 +50,7 @@ SIZE = (160, 45)
 @pytest.fixture
 async def clean(sandbox):
     async with MixerClient(port=sandbox.port) as m:
+        await m.set_single_cable(device="", defaultGroup="", restoreDefault="")
         s = await m.state()
         for g in s.groups:
             await m.delete_group(g.id)
@@ -470,3 +479,78 @@ def test_engine_path_follows_the_build_dir(monkeypatch, tmp_path):
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"")
     assert engine_path() == exe
+
+
+def test_single_cable_parses():
+    st = MixerState.from_json(
+        {"singleCable": {"device": "Line 1", "defaultGroup": "System", "enabled": True}}
+    )
+    assert st.single_cable.enabled and st.single_cable.default_group == "System"
+    assert not MixerState.from_json({}).single_cable.enabled  # engines before 0.8.0
+    cs = SingleCableStatus.from_json(
+        {
+            "device": "Line 1",
+            "defaultGroup": "System",
+            "enabled": True,
+            "restoreDefault": "Speakers",
+            "present": True,
+            "isDefault": False,
+            "problems": ["'Line 1' is not the Windows default output"],
+            "unassigned": [{"exe": "x.exe", "group": "", "reason": "ignored by the app rules"}],
+        }
+    )
+    assert cs.restore_default == "Speakers" and cs.present and not cs.is_default
+    assert cs.unassigned == (("x.exe", "ignored by the app rules"),)
+
+
+async def test_one_cable_mode_from_the_mixer(sandbox, clean, render_device):
+    """O turns the mode on and off. A sandbox never offers to change the
+    Windows default output: that is a system-wide setting."""
+    from textual.widgets import DataTable
+
+    from anniaudio.views.mixer import MixerView
+    from anniaudio.widgets.confirm import ConfirmScreen, PickScreen
+
+    await clean.add_group("System")
+    app = AnniAudioApp(port=sandbox.port, label="sandbox")
+    async with app.run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: app.connected and app.mixer_state and app.mixer_state.groups)
+        view = app.query_one(MixerView)
+        await until(pilot, lambda: any(e.is_render for e in view.endpoints))
+        app.query_one("#mx-groups", DataTable).focus()
+
+        await pilot.press("O")
+        await until(pilot, lambda: isinstance(app.screen, PickScreen))
+        app.screen.dismiss(render_device)
+        await until(pilot, lambda: "Group" in getattr(app.screen, "title_text", ""))
+        app.screen.dismiss("System")
+        await until(pilot, lambda: app.mixer_state.single_cable.enabled)
+        assert app.mixer_state.single_cable.device == render_device
+        await pilot.pause(0.3)
+        assert not isinstance(app.screen, ConfirmScreen)
+
+        await pilot.press("O")
+        await until(pilot, lambda: isinstance(app.screen, PickScreen))
+        app.screen.dismiss("\0off")
+        await until(pilot, lambda: not app.mixer_state.single_cable.enabled)
+
+
+async def test_adding_a_followed_app_moves_it(sandbox, clean):
+    """In one-cable mode the engine puts an app in the default group; adding it
+    to another group moves it there instead of capturing it twice."""
+    from anniaudio.views.mixer import MixerView
+
+    a = (await clean.add_group("System"))["id"]
+    b = (await clean.add_group("Music"))["id"]
+    iid = (await clean.add_input("annitest.exe", "annitest.exe", "application"))["id"]
+    await clean.update_group(a, inputIds=[iid])
+    app = AnniAudioApp(port=sandbox.port, label="sandbox")
+    async with app.run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: app.connected and app.mixer_state and app.mixer_state.group(a))
+        await until(pilot, lambda: iid in app.mixer_state.group(a).input_ids)
+        view = app.query_one(MixerView)
+        music = app.mixer_state.group(b)
+        assert await view.assign_app(music, Application(pid=0, name="AnniTest.exe"), quiet=True)
+        await until(pilot, lambda: iid in app.mixer_state.group(b).input_ids)
+        assert iid not in app.mixer_state.group(a).input_ids
+        assert len(app.mixer_state.inputs) == 1

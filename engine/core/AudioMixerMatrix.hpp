@@ -19,6 +19,7 @@
 #pragma once
 
 #include "audio_utils.hpp"
+#include "single_cable.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -139,6 +140,7 @@ struct MixerStateSnapshot {
     std::vector<InputSnapshot> inputs;
     std::vector<GroupSnapshot> groups;
     std::vector<OutputSnapshot> outputs;
+    SingleCableConfig singleCable;
 };
 
 // Mixer routing matrix: inputs -> groups -> outputs.
@@ -222,6 +224,18 @@ public:
     std::vector<ApplicationInfo> listApplications() const;
 
     // -----------------------------------------------------------------------
+    // Single-cable mode (see single_cable.hpp)
+    // -----------------------------------------------------------------------
+    SingleCableConfig singleCable() const;
+    // With a device set, defaultGroup must name an existing group. An empty
+    // device turns the mode off (restoreDefault is kept).
+    bool setSingleCable(const SingleCableConfig& cfg, std::string* error = nullptr);
+    // Apps playing on the cable that are in no group, and why (last pass).
+    std::vector<CableApp> unassignedCableApps() const;
+    // app-rules.json: the user's copy, else `fallback` (the starter template).
+    void setAppRulesPaths(const std::string& user, const std::string& fallback);
+
+    // -----------------------------------------------------------------------
     // Preset persistence & autosave
     // -----------------------------------------------------------------------
     bool save(const std::string& path) const;
@@ -253,6 +267,7 @@ private:
     void maybeAutosave() const; // marks the config dirty; written by autosaveLoop()
     void autosaveLoop();
     void maintenanceLoop();
+    void assignCableApps(); // single-cable mode: put new apps on the cable in groups
     bool rebuildGroupRoutesLocked(GroupId id);
     bool addOutputLocked(const std::string& outputHint, std::string* error = nullptr,
                          bool* missing = nullptr);

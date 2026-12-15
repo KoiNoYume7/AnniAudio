@@ -24,8 +24,15 @@ add_executable(anniaudio-unit-tests
     test_api_json.cpp
     test_eq.cpp
     test_process_utils.cpp
+    test_single_cable.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../app/AppPaths.cpp)
 target_include_directories(anniaudio-unit-tests PRIVATE . ../../app)
 target_link_libraries(anniaudio-unit-tests PRIVATE audio_server audio_core audio_dsp)
 anni_strict_warnings(anniaudio-unit-tests)
 add_test(NAME engine-unit-tests COMMAND anniaudio-unit-tests)
+
+# Plays silence on one output device, so API tests get an active app session
+# there without making a sound (single-cable mode tests).
+add_executable(anniaudio-silent-player silent_player.cpp)
+target_link_libraries(anniaudio-silent-player PRIVATE audio_core)
+anni_strict_warnings(anniaudio-silent-player)

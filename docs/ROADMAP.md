@@ -181,7 +181,7 @@ better than Windows Sonic.
 
 ---
 
-## Single-cable mode (in progress: 0.7.0, 0.8.0)
+## Single-cable mode (0.7.0, 0.8.0)
 
 **Goal:** clean per-app mixing with **one** virtual output instead of one cable per group.
 
@@ -191,8 +191,9 @@ into it unheard, the mixer captures each app separately, and each app is heard o
 through its group. No per-app routing and no app restarts are needed.
 
 - [x] Application inputs that follow an executable name, not a process ID (re-attach when the app restarts) — 0.7.0
-- [ ] Automatic assignment of new apps to a default group (otherwise an unassigned app is silent)
-- [ ] Detect the single virtual output and guide the user through making it the default
+- [x] Automatic assignment of new apps to a default group (otherwise an unassigned app is silent) — 0.8.0, in the engine
+- [x] Detect the single virtual output and guide the user through making it the default — 0.8.0 (TUI `O`)
+- [ ] Graphical setup in the future GUI; a mic path for other apps (virtual capture device)
 - Known limits: apps set to a fixed device (not "Default") bypass it; exclusive-mode streams cannot be captured; a mic for other apps needs a virtual capture device as well
 
 **Which virtual device:** our own driver (`driver/`, Phase 1), attestation-signed so it

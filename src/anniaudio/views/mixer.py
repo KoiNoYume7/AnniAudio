@@ -43,7 +43,7 @@ from textual.widgets import DataTable, Static
 
 from .. import routing
 from ..client import LatestWins, MixerError
-from ..models import Application, Endpoint, Group, Input, MixerState, Output
+from ..models import Application, Endpoint, Group, Input, MixerState, Output, SingleCableStatus
 from ..widgets.cards import MetricCard
 from ..widgets.confirm import ConfirmScreen, PickScreen, PromptScreen
 from ..widgets.style import Tones, fader, gradient, key_hint, level_to_pct, meter
@@ -208,6 +208,7 @@ class MixerView(View):
         Binding("H", "toggle_spatial", "3D", show=False),
         Binding("Y", "aim", "Aim", show=False),
         Binding("S", "scenes", "Scenes", show=False),
+        Binding("O", "single_cable", "One cable", show=False),
         Binding("s", "save_preset", "Save", show=False),
         Binding("R", "refresh", "Refresh", show=False),
         Binding("question_mark", "help", "Keys"),
@@ -224,6 +225,7 @@ class MixerView(View):
         self.tracker: routing.RouteTracker | None = None
         self.handled: set[int] = set()
         self.pending_new: list[Application] = []
+        self.cable_status: SingleCableStatus | None = None
         self.mismatch_since: dict[int, float] = {}
         self.rows: list[Row] = []
         self.state: MixerState | None = None
@@ -331,6 +333,11 @@ class MixerView(View):
         except MixerError:
             return  # keep the last good list
         self.apps = routing.routable_apps(apps)
+        if self.state.single_cable.enabled:
+            with contextlib.suppress(MixerError):
+                self.cable_status = await self.anni.client.single_cable()
+        else:
+            self.cable_status = None
         pids = [a.pid for a in apps if a.pid and not a.is_input and not a.is_system]
         self.configured = await asyncio.to_thread(routing.configured_routes, pids)
         await self.scan_new_apps()
@@ -343,6 +350,9 @@ class MixerView(View):
 
     async def scan_new_apps(self) -> None:
         if self.state is None or self.tracker is None or not self.routing_enabled:
+            return
+        if self.state.single_cable.enabled:
+            self.pending_new = []  # the engine assigns apps on the cable itself
             return
         tracked = {r.pid for r in self.tracker.snapshot().values()}
         res = routing.scan_new_apps(
@@ -431,11 +441,17 @@ class MixerView(View):
         self.query_one("#card-outputs", MetricCard).set(str(len(st.outputs)), cap)
 
         playing = [a for a in self.apps if a.is_active and not a.is_input and not a.is_system]
-        cap = (
-            Text(f"{len(self.pending_new)} new · press n", style=t.warning)
-            if self.pending_new
-            else Text(", ".join(a.name for a in playing[:3])[:30], style=t.faint)
-        )
+        cs = self.cable_status if st.single_cable.enabled else None
+        if cs and cs.problems:
+            cap = Text(f"one cable: {cs.problems[0]}"[:30], style=t.warning)
+        elif cs and cs.unassigned:
+            cap = Text(f"one cable · {len(cs.unassigned)} in no group", style=t.warning)
+        elif cs:
+            cap = Text(f"one cable · new → {cs.cable.default_group}"[:30], style=t.success)
+        elif self.pending_new:
+            cap = Text(f"{len(self.pending_new)} new · press n", style=t.warning)
+        else:
+            cap = Text(", ".join(a.name for a in playing[:3])[:30], style=t.faint)
         self.query_one("#card-apps", MetricCard).set(str(len(playing)), cap)
 
     def _fill(
@@ -1010,7 +1026,7 @@ class MixerView(View):
         apps = [a for a in self.apps if not a.is_input]
         manual = "\0manual"
         opts: list[tuple[str, Application | str]] = [(self.app_label(a), a) for a in apps]
-        opts.append(("<app not listed: enter PID>", manual))
+        opts.append(("<app not listed: enter its exe name or PID>", manual))
         choice = await self.app.push_screen_wait(
             PickScreen(f"Add application to {r.group.name}", opts)
         )
@@ -1018,14 +1034,20 @@ class MixerView(View):
             return
         if isinstance(choice, str):
             val = await self.app.push_screen_wait(
-                PromptScreen("Process ID", hint="Task Manager → Details")
+                PromptScreen(
+                    "Application",
+                    hint="exe name (spotify.exe, need not be running) or PID",
+                )
             )
             if not val:
                 return
-            try:
+            val = val.strip()
+            if val.isdigit():
                 choice = Application(pid=int(val), name=f"pid {val}")
-            except ValueError:
-                self.app.notify(f"Not a valid PID: {val}", severity="error")
+            elif routing.app_source(val, 0) == val:
+                choice = Application(pid=0, name=val)
+            else:
+                self.app.notify(f"Not an exe name or PID: {val}", severity="error")
                 return
         await self.assign_app(r.group, choice)
 
@@ -1052,6 +1074,11 @@ class MixerView(View):
                     return iid
             return None
 
+        if g.cable and not a.pid:
+            self.app.notify(
+                f"{a.name} must be running to be routed to {g.cable}", severity="warning"
+            )
+            return False
         if g.cable and not self.routing_enabled:
             self.app.notify(
                 "Per-app routing changes Windows settings, "
@@ -1084,6 +1111,12 @@ class MixerView(View):
             if existing("application", source) or existing("application", str(a.pid)):
                 self.app.notify(f"{a.name} is already captured by {g.name}")
                 return True
+            # Already followed in another group (in one-cable mode the engine
+            # put it in the default group): move it rather than capture it twice.
+            if await self.move_followed_app(source, g):
+                if not quiet:
+                    self.app.notify(f"Moved {a.name} to {g.name}")
+                return True
             iid = await self.add_input_to_group(g, a.name, "application", source)
             if iid is None:
                 return False
@@ -1096,6 +1129,135 @@ class MixerView(View):
         if self.state and self.routing_enabled:
             tracker.save(self.state)
         return True
+
+    async def move_followed_app(self, source: str, g: Group) -> bool:
+        """Move the input that follows exe `source` into `g`, out of every other group."""
+        st = self.state
+        if st is None or source.isdigit():
+            return False
+        inp = next(
+            (i for i in st.inputs if i.follows_app and i.source.lower() == source.lower()), None
+        )
+        if inp is None:
+            return False
+        try:
+            for other in st.groups:
+                if other.id != g.id and inp.id in other.input_ids:
+                    ids = [i for i in other.input_ids if i != inp.id]
+                    await self.anni.client.update_group(other.id, inputIds=ids)
+            current = st.group(g.id) or g
+            if inp.id not in current.input_ids:
+                await self.anni.client.update_group(g.id, inputIds=[*current.input_ids, inp.id])
+        except MixerError as e:
+            self.anni.report_error(e, f"Moving {inp.name}")
+            return False
+        return True
+
+    @property
+    def system_changes_allowed(self) -> bool:
+        """Windows-wide settings (the default output) only change for the live mixer."""
+        return self.anni.target.label == "live"
+
+    @work(exclusive=True, group="mx-dialog")
+    async def action_single_cable(self) -> None:
+        st = self.state
+        if st is None:
+            return
+        try:
+            cs = await self.anni.client.single_cable()
+        except MixerError as e:
+            self.anni.report_error(e)
+            return
+        outputs = {o.name for o in st.outputs}
+        off = "\0off"
+        opts: list[tuple[str, str]] = [
+            (f"{e.name}{'   (Windows default)' if e.is_default else ''}", e.name)
+            for e in self.endpoints
+            if e.is_render and e.name not in outputs
+        ]
+        if cs.cable.enabled:
+            opts.insert(0, (f"Turn one-cable mode off (now: {cs.cable.device})", off))
+        device = await self.app.push_screen_wait(
+            PickScreen("One-cable mode: the output every app plays into", opts)
+        )
+        if device is None:
+            return
+        if device == off:
+            await self.single_cable_off(cs)
+            return
+        if not st.groups:
+            self.app.notify("Create a group first (g): new apps join a default group")
+            return
+        group = await self.app.push_screen_wait(
+            PickScreen("Group for apps no app rule names", [(g.name, g.name) for g in st.groups])
+        )
+        if group is None:
+            return
+        try:
+            cs = await self.anni.client.set_single_cable(device=device, defaultGroup=group)
+        except MixerError as e:
+            self.anni.report_error(e)
+            return
+        self.cable_status = cs
+        self.app.notify(
+            f"One-cable mode on: apps on {device} join their rule's group, else {group}"
+        )
+        if cs.is_default:
+            return
+        if not self.system_changes_allowed:
+            self.app.notify(
+                f"{device} is not the Windows default output "
+                "(not changed: this is not the live mixer)",
+                severity="warning",
+            )
+            return
+        ok = await self.app.push_screen_wait(
+            ConfirmScreen(
+                f"Make {device} the Windows default output?\n\n"
+                "Apps then play into the cable, which nobody hears, and the mixer puts "
+                "each one in a group. Apps the rules ignore stay silent. "
+                f"{cs.current_default or 'The current default'} is remembered, so turning "
+                "the mode off can switch back.",
+                yes="Make it the default",
+            )
+        )
+        if not ok:
+            self.app.notify("Windows default output left alone: apps reach the cable once it is")
+            return
+        try:
+            previous = await self.anni.client.set_default_output(device)
+            self.cable_status = await self.anni.client.set_single_cable(restoreDefault=previous)
+        except MixerError as e:
+            self.anni.report_error(e)
+            return
+        self.app.notify(f"{device} is now the Windows default output")
+
+    async def single_cable_off(self, cs: SingleCableStatus) -> None:
+        try:
+            await self.anni.client.set_single_cable(device="")
+        except MixerError as e:
+            self.anni.report_error(e)
+            return
+        self.cable_status = None
+        back = cs.restore_default
+        renders = {e.name for e in self.endpoints if e.is_render}
+        if back and cs.is_default and back in renders and self.system_changes_allowed:
+            ok = await self.app.push_screen_wait(
+                ConfirmScreen(
+                    f"Make {back} the Windows default output again?",
+                    yes="Switch back",
+                    danger=False,
+                )
+            )
+            if ok:
+                try:
+                    await self.anni.client.set_default_output(back)
+                    await self.anni.client.set_single_cable(restoreDefault="")
+                except MixerError as e:
+                    self.anni.report_error(e)
+                    return
+                self.app.notify(f"{back} is the Windows default output again")
+        self.app.notify("One-cable mode off")
 
     @work(exclusive=True, group="mx-dialog")
     async def action_set_cable(self) -> None:
@@ -1402,6 +1564,7 @@ class MixerHelp(ModalScreen[None]):
 [b]N[/b] denoise   [b]E[/b] voice EQ   [b]H[/b] 3D (HRTF)   [b]Y[/b] aim 3D   (on input rows)
 [b]n[/b] assign newly detected apps (rules in %APPDATA%\\AnniAudio\\app-rules.json)
 [b]S[/b] scenes   [b]s[/b] save preset   [b]R[/b] refresh devices/apps
+[b]O[/b] one-cable mode: every app plays into one cable; new apps join a group by themselves
 
 [dim]Per-app routing only takes effect when the app restarts its audio stream.[/dim]"""
 

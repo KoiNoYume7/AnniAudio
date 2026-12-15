@@ -19,6 +19,7 @@
 #include "AudioMixerMatrix.hpp"
 #include "log.hpp"
 #include "process_utils.hpp"
+#include "single_cable.hpp"
 
 #include "InputProcessor.hpp"
 #include "GroupBus.hpp"
@@ -33,6 +34,7 @@
 #include <filesystem>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -126,6 +128,9 @@ nlohmann::json toJson(const MixerStateSnapshot& s)
         oj["error"] = o.error;
         j["outputs"].push_back(oj);
     }
+    j["singleCable"] = { { "device", s.singleCable.device },
+                         { "defaultGroup", s.singleCable.defaultGroup },
+                         { "restoreDefault", s.singleCable.restoreDefault } };
     return j;
 }
 
@@ -255,6 +260,41 @@ struct AudioMixerMatrix::Impl {
     std::condition_variable maintCv;
     bool maintQuit = false;
     std::thread maintThread;
+
+    // Single-cable mode. The scan runs on the maintenance thread, mostly
+    // outside `mtx` (listing audio sessions is slow-ish); scanMtx serialises it.
+    SingleCableConfig singleCable;
+    std::mutex scanMtx;
+    ComPtr<IMMDeviceEnumerator> scanEnumerator;
+    std::string rulesUser, rulesFallback;
+    std::string rulesLoadedFrom;
+    std::filesystem::file_time_type rulesStamp{};
+    AppRules rules;
+    std::vector<CableApp> unassigned;
+    std::set<std::string> reportedUnassigned; // "exe|reason", logged once
+
+    // Re-reads app-rules.json when it (or which file is used) changed.
+    void reloadRulesIfChanged()
+    {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        std::string path = rulesUser;
+        if (path.empty() || !fs::exists(utf8Path(path), ec)) path = rulesFallback;
+        if (path.empty() || !fs::exists(utf8Path(path), ec)) {
+            if (!rulesLoadedFrom.empty()) rules = {};
+            rulesLoadedFrom.clear();
+            return;
+        }
+        const auto stamp = fs::last_write_time(utf8Path(path), ec);
+        if (ec || (path == rulesLoadedFrom && stamp == rulesStamp)) return;
+        std::ifstream f(utf8Path(path), std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        rules = parseAppRules(text);
+        rulesLoadedFrom = path;
+        rulesStamp = stamp;
+        ANNI_LOGD("mixer", "app rules: %zu rule(s), %zu ignored, from '%s'", rules.rules.size(),
+                  rules.ignore.size(), path.c_str());
+    }
 
     OutputMixer* findOutputMixer(const std::string& name) const
     {
@@ -569,6 +609,10 @@ bool AudioMixerMatrix::setGroupName(GroupId id, const std::string& name)
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     auto it = m_impl->groups.find(id);
     if (it == m_impl->groups.end()) return false;
+    // The single-cable default group follows its renames.
+    if (!m_impl->singleCable.defaultGroup.empty() &&
+        lowerAscii(m_impl->singleCable.defaultGroup) == lowerAscii(it->second.name))
+        m_impl->singleCable.defaultGroup = name;
     it->second.name = name;
     maybeAutosave();
     return true;
@@ -802,6 +846,7 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
     s.controlPort = m_controlPort;
     s.bindAddress = m_bindAddress;
     s.apiKey = m_apiKey;
+    s.singleCable = m_impl->singleCable;
 
     for (const auto& kv : m_impl->inputs) {
         InputSnapshot in;
@@ -983,6 +1028,13 @@ bool AudioMixerMatrix::load(const std::string& path)
     m_impl->groupBuses.clear();
     m_impl->outputs.clear();
     m_impl->pendingOutputs.clear();
+    m_impl->singleCable = {};
+    if (j.contains("singleCable") && j["singleCable"].is_object()) {
+        const auto& sc = j["singleCable"];
+        m_impl->singleCable.device = sc.value("device", std::string{});
+        m_impl->singleCable.defaultGroup = sc.value("defaultGroup", std::string{});
+        m_impl->singleCable.restoreDefault = sc.value("restoreDefault", std::string{});
+    }
 
     // Load the current matrix format: inputs + groups + outputs.
     if (j.contains("outputs") && j["outputs"].is_array()) {
@@ -1289,8 +1341,133 @@ void AudioMixerMatrix::maintenanceLoop()
     }
 }
 
+SingleCableConfig AudioMixerMatrix::singleCable() const
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return m_impl->singleCable;
+}
+
+bool AudioMixerMatrix::setSingleCable(const SingleCableConfig& cfg, std::string* error)
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    SingleCableConfig next = cfg;
+    if (next.enabled()) {
+        if (next.defaultGroup.empty()) {
+            if (error) *error = "single-cable mode needs a default group";
+            return false;
+        }
+        bool found = false;
+        for (const auto& kv : m_impl->groups) {
+            if (lowerAscii(kv.second.name) == lowerAscii(next.defaultGroup)) {
+                next.defaultGroup = kv.second.name;
+                found = true;
+            }
+        }
+        if (!found) {
+            if (error) *error = "group '" + next.defaultGroup + "' does not exist";
+            return false;
+        }
+        for (const auto& kv : m_impl->outputs) {
+            if (lowerAscii(kv.first) == lowerAscii(next.device)) {
+                if (error) *error = "'" + next.device + "' is a mixer output; the cable must not be one";
+                return false;
+            }
+        }
+    }
+    const SingleCableConfig prev = m_impl->singleCable;
+    m_impl->singleCable = next;
+    m_impl->reportedUnassigned.clear();
+    if (!next.enabled()) m_impl->unassigned.clear();
+    if (prev.device != next.device || prev.defaultGroup != next.defaultGroup) {
+        if (next.enabled())
+            ANNI_LOGI("mixer", "single-cable mode on: apps on '%s' go to their rule's group, else '%s'",
+                      next.device.c_str(), next.defaultGroup.c_str());
+        else
+            ANNI_LOGI("mixer", "single-cable mode off");
+    }
+    maybeAutosave();
+    return true;
+}
+
+std::vector<CableApp> AudioMixerMatrix::unassignedCableApps() const
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return m_impl->unassigned;
+}
+
+void AudioMixerMatrix::setAppRulesPaths(const std::string& user, const std::string& fallback)
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    m_impl->rulesUser = user;
+    m_impl->rulesFallback = fallback;
+    m_impl->rulesLoadedFrom.clear();
+}
+
+void AudioMixerMatrix::assignCableApps()
+{
+    std::lock_guard<std::mutex> scan(m_impl->scanMtx);
+    SingleCableConfig sc;
+    {
+        std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+        sc = m_impl->singleCable;
+        if (!sc.enabled()) return;
+        m_impl->reloadRulesIfChanged();
+    }
+
+    // Listing sessions takes a while; do it without holding the matrix lock.
+    EnsureComInitializedOnThisThread();
+    if (!m_impl->scanEnumerator) {
+        CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                         IID_PPV_ARGS(&m_impl->scanEnumerator));
+        if (!m_impl->scanEnumerator) return;
+    }
+    const auto sessions = enumAudioSessions(m_impl->scanEnumerator.Get());
+
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    if (m_impl->singleCable.device != sc.device) return; // changed meanwhile; next pass
+    std::set<std::string> followed;
+    for (const auto& kv : m_impl->inputs) {
+        if (Impl::followsApp(kv.second.cfg)) followed.insert(lowerAscii(kv.second.cfg.source));
+    }
+    std::vector<std::string> groupNames;
+    for (const auto& kv : m_impl->groups) groupNames.push_back(kv.second.name);
+    const auto plan = planAssignments(sessions, sc.device, GetCurrentProcessId(), followed, m_impl->rules,
+                                      m_impl->singleCable.defaultGroup, groupNames);
+
+    for (const auto& app : plan.assign) {
+        GroupId gid = 0;
+        for (const auto& kv : m_impl->groups) {
+            if (kv.second.name == app.group) gid = kv.first;
+        }
+        InputConfig ic;
+        ic.name = app.exe;
+        ic.type = "application";
+        ic.source = app.exe;
+        const auto iid = gid ? addInput(ic) : std::nullopt;
+        if (!iid || !addGroupInput(gid, *iid)) {
+            ANNI_LOGW("mixer", "single-cable: could not add %s to '%s'", app.exe.c_str(), app.group.c_str());
+            continue;
+        }
+        ANNI_LOGI("mixer", "single-cable: %s plays on the cable; added it to '%s'", app.exe.c_str(),
+                  app.group.c_str());
+    }
+
+    m_impl->unassigned = plan.unassigned;
+    for (const auto& app : plan.unassigned) {
+        if (!m_impl->reportedUnassigned.insert(lowerAscii(app.exe) + "|" + app.reason).second) continue;
+        if (app.reason.rfind("ignored", 0) == 0)
+            ANNI_LOGD("mixer", "single-cable: %s plays on the cable but is %s", app.exe.c_str(),
+                      app.reason.c_str());
+        else
+            ANNI_LOGW("mixer", "single-cable: %s plays on the cable but is in no group (%s)", app.exe.c_str(),
+                      app.reason.c_str());
+    }
+}
+
 void AudioMixerMatrix::maintainDevices()
 {
+    assignCableApps();
+
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     bool changed = false;
 

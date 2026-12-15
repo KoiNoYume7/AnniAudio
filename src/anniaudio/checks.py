@@ -164,7 +164,7 @@ class PythonLint(Suite):
 class BuildMixer(Suite):
     id = "build"
     name = "Build mixer"
-    description = "cmake --build (engine, anniaudioctl, unit tests; Release)"
+    description = "cmake --build (engine, anniaudioctl, unit tests, test helper; Release)"
 
     def steps(self) -> list[Step] | str:
         b = build_dir()
@@ -185,6 +185,8 @@ class BuildMixer(Suite):
                     "anniaudioctl",
                     "--target",
                     "anniaudio-unit-tests",
+                    "--target",
+                    "anniaudio-silent-player",
                     "--parallel",
                 ],
                 repo_root(),

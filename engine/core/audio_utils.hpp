@@ -95,6 +95,9 @@ WfxPtr makeFloatFormat(const WAVEFORMATEX* mix);
 WfxPtr tryForceFloat(IAudioClient* client, const WAVEFORMATEX* mix);
 
 ComPtr<IMMDevice> findDevice(IMMDeviceEnumerator* enumerator, EDataFlow flow, const std::string& hint);
+// Makes the endpoint (by WASAPI device ID) the Windows default for every role
+// (console, multimedia, communications). A system-wide change.
+bool setDefaultEndpoint(const std::string& deviceId, std::string* error = nullptr);
 ComPtr<IMMDevice> findAnyDevice(IMMDeviceEnumerator* enumerator, const std::string& hint,
                                 EDataFlow* foundFlow);
 

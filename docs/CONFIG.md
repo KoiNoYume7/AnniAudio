@@ -14,7 +14,7 @@ repository's `config/` folder only holds examples and starter files.
 | `%APPDATA%\AnniAudio\mixers\main.json` | **Your mixer**: inputs, groups, outputs, levels. Autosaved on every change |
 | `%APPDATA%\AnniAudio\scenes\*.json` | Saved scenes |
 | `%APPDATA%\AnniAudio\hotkeys.json` | Global hotkeys (optional) |
-| `%APPDATA%\AnniAudio\app-rules.json` | Automatic app assignment rules (TUI) |
+| `%APPDATA%\AnniAudio\app-rules.json` | Automatic app assignment rules (TUI, and the engine in single-cable mode) |
 | `%LOCALAPPDATA%\AnniAudio\logs\mixer.log` | Engine log (rotated) |
 | `%LOCALAPPDATA%\AnniAudio\state\` | Machine-local runtime state (per-app route records) |
 
@@ -53,6 +53,10 @@ A mixer JSON file has these top-level fields:
 - `inputs` (array) — input sources.
 - `groups` (array) — mix buses / virtual cables.
 - `outputs` (array) — render endpoints.
+- `singleCable` (object, optional) — single-cable mode: `device` (render endpoint
+  name of the cable every app plays into; empty = off), `defaultGroup` (group for
+  apps no app rule names) and `restoreDefault` (the Windows default output from
+  before, for switching back). See [single-cable mode](#single-cable-mode).
 
 ### `inputs` schema
 
@@ -156,9 +160,10 @@ loaded from elsewhere (a sandbox) keeps its own scenes.
 
 ## App rules (`%APPDATA%\AnniAudio\app-rules.json`)
 
-Semi-automatic application assignment rules used by the TUI. Until the TUI
-first saves a rule, the starter file `config/app-rules.json` from the
-repository is used.
+Application assignment rules, used by the TUI (new apps on the default device)
+and by the engine in single-cable mode. Until the TUI first saves a rule, the
+starter file `config/app-rules.json` from the repository is used. The engine
+re-reads the file when it changes.
 
 ```json
 {
@@ -169,10 +174,30 @@ repository is used.
 }
 ```
 
-- `rules`: `match` supports `*` and `?` wildcards against the executable name;
-  matching apps are auto-routed to the named group's `cable` when they appear on
-  the default render device.
-- `ignore`: pids matching these names are excluded from new-app detection.
+- `rules`: `match` supports `*` and `?` wildcards against the executable name
+  (case-insensitive). Matching apps are auto-routed to the named group's `cable`
+  when they appear on the default render device; in single-cable mode the engine
+  puts them in the named group.
+- `ignore`: apps with these executable names are left alone (in single-cable
+  mode they stay silent).
+
+## Single-cable mode
+
+Instead of one virtual cable per group, every app plays into **one** silent
+output (a virtual cable nobody listens to) that is the Windows default. The
+mixer captures each app by process loopback and plays it through its group, so
+each app is heard once, and no per-app routing or app restarts are needed.
+
+Turn it on in the TUI with `O`, or with `PUT /api/single-cable`. The engine
+then checks every 2 s for apps playing on the cable that no application input
+follows yet, and adds each one to its rule's group, else to the default group.
+An app is added once: after that, the input follows it by exe name (it shows
+`offline` while the app is closed), and moving or deleting it is up to you (a
+deleted one is added again the next time it plays).
+
+Limits: an app set to a fixed output device (not "Default") does not play into
+the cable; exclusive-mode streams cannot be captured; and the cable must not be
+a mixer output.
 
 ---
 
