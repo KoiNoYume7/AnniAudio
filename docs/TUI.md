@@ -98,6 +98,7 @@ The keys match the original curses TUI, so muscle memory carries over.
 | `H` / `Y` | 3D (HRTF) on / aim it (azimuth, optional elevation) |
 | `n` | Assign newly detected apps (rules in `%APPDATA%\AnniAudio\app-rules.json`) |
 | `S` / `s` | Scenes / save preset |
+| `W` | Output: follow the device's Windows volume (the default: the slider is the Windows volume, 0–100 %) or keep an own volume (0–200 %, Windows' level stays where it is). The detail line says which |
 | `O` | One-cable (single-cable) mode: pick the cable every app plays into and the default group, or turn it off. On the live mixer it offers to make the cable the Windows default output (and back when turned off); it never changes that without asking |
 | `R` | Refresh devices and applications |
 | `?` | Key help |

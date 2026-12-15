@@ -193,8 +193,10 @@ struct GroupSnapshot {
 
 struct OutputSnapshot {
     std::string name;
-    float master = 100.0f;
-    bool muted = false;
+    float master = 100.0f;  // the Windows volume while windowsVolumeActive
+    bool muted = false;      // the Windows mute while windowsVolumeActive
+    bool windowsVolume = true;        // setting: follow the device's Windows volume
+    bool windowsVolumeActive = false; // following it right now
     std::vector<GroupId> groupIds;
     float masterPeak = 0.0f;
     float masterRms = 0.0f;
@@ -305,7 +307,7 @@ and nothing is changed.
 | `DELETE` | `/api/groups/{id}`      | —                                               | Remove a group |
 | `POST`   | `/api/outputs`          | `{ name }`                                      | Add a render output by endpoint name |
 | `DELETE` | `/api/outputs`          | `{ name }`                                      | Remove an output and disconnect every group from it |
-| `POST`   | `/api/outputs/master`   | `{ name, volume?, muted? }`                     | Set an output's master volume and/or mute (at least one of `volume`/`muted` required) |
+| `POST`   | `/api/outputs/master`   | `{ name, volume?, muted?, windowsVolume? }`     | Set an output's master volume, mute and/or whether it follows the device's Windows volume (at least one required). While it follows Windows (`windowsVolumeActive`), `volume` and `muted` *are* the Windows volume and mute (0–100 %; higher values are clamped), and Windows' own changes show up in the state. Otherwise they are the engine's own gain (0–200 %). `windowsVolume: false` keeps Windows' level and resets the engine gain to 100 %. Returns `{ name, master, muted, windowsVolume, windowsVolumeActive }` |
 | `GET`    | `/api/scenes`           | —                                               | List saved scenes (`%APPDATA%\AnniAudio\scenes\*.json`) |
 | `POST`   | `/api/scenes/save`      | `{ name }`                                      | Snapshot current levels (group volumes/mutes/send gains, output masters/mutes) as a named scene |
 | `POST`   | `/api/scenes/apply`     | `{ name }`                                      | Apply a scene by matching group/output NAMES; instant level overlay, never a topology change. Returns `{ applied, missing }` |

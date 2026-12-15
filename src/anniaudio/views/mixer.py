@@ -60,8 +60,13 @@ APPS_REFRESH_SECONDS = 2.5
 # -- pure helpers ----------------------------------------------------------------
 
 
-def clamp_vol(v: float) -> float:
-    return max(0.0, min(200.0, v))
+def clamp_vol(v: float, top: float = 200.0) -> float:
+    return max(0.0, min(top, v))
+
+
+def master_top(o: Output) -> float:
+    """An output that follows its Windows volume ends at Windows' 100 %."""
+    return 100.0 if o.windows_volume_active else 200.0
 
 
 class Overlay:
@@ -209,6 +214,7 @@ class MixerView(View):
         Binding("Y", "aim", "Aim", show=False),
         Binding("S", "scenes", "Scenes", show=False),
         Binding("O", "single_cable", "One cable", show=False),
+        Binding("W", "windows_volume", "Win volume", show=False),
         Binding("s", "save_preset", "Save", show=False),
         Binding("R", "refresh", "Refresh", show=False),
         Binding("question_mark", "help", "Keys"),
@@ -648,6 +654,12 @@ class MixerView(View):
             t.append(target.name, style=f"bold {tn.foreground}")
             t.append(f"\nmaster {target.master:.0f}%", style=tn.foreground)
             t.append("   muted" if target.muted else "", style=tn.error)
+            if target.windows_volume_active:
+                t.append("   = Windows volume", style=tn.muted)
+            elif target.windows_volume and target.status == "offline":
+                t.append("   Windows volume when connected", style=tn.muted)
+            else:
+                t.append("   own volume (W: follow Windows)", style=tn.muted)
             t.append(f"   {target.status or 'idle'}", style=status_style(tn, target.status))
             names = [g.name for g in (st.group(gid) for gid in target.group_ids) if g]
             t.append(
@@ -764,7 +776,7 @@ class MixerView(View):
         self.render_tables()
 
     def _set_master(self, o: Output, vol: float) -> None:
-        vol = clamp_vol(round(vol))
+        vol = clamp_vol(round(vol), master_top(o))
         self.overlay.put("output", o.name, "master", vol)
         self.writes.submit(
             ("master", o.name), lambda: self.anni.client.set_master(o.name, volume=vol)
@@ -784,7 +796,8 @@ class MixerView(View):
         if not (isinstance(t, Output) or (isinstance(t, Row) and t.kind == "group")):
             return
         cur = t.master if isinstance(t, Output) else t.group.volume
-        val = await self.app.push_screen_wait(PromptScreen("Volume 0–200 %", f"{cur:.0f}"))
+        top = master_top(t) if isinstance(t, Output) else 200.0
+        val = await self.app.push_screen_wait(PromptScreen(f"Volume 0–{top:.0f} %", f"{cur:.0f}"))
         if val is None or not val.strip():
             return
         try:
@@ -1425,6 +1438,28 @@ class MixerView(View):
         )
         self.render_tables()
 
+    @work(exclusive=True, group="mx-dialog")
+    async def action_windows_volume(self) -> None:
+        o = self.selected()
+        if not isinstance(o, Output):
+            self.app.notify("Select an output (Tab) first.", severity="warning")
+            return
+        follow = not o.windows_volume
+        try:
+            r = await self.anni.client.set_master(o.name, windows_volume=follow)
+        except Exception as e:
+            self.app.notify(f"{o.name}: {e}", severity="error")
+            return
+        if not follow:
+            self.app.notify(f"{o.name}: own volume; Windows keeps its level")
+        elif r.get("windowsVolumeActive", False):
+            self.app.notify(f"{o.name}: the slider is now its Windows volume")
+        else:
+            self.app.notify(
+                f"{o.name} follows its Windows volume once connected "
+                "(not on a mixer started with --no-windows-volume)"
+            )
+
     def action_toggle_denoise(self) -> None:
         if i := self._input_row():
             self._patch_input(i, denoise=not i.denoise)
@@ -1565,6 +1600,7 @@ class MixerHelp(ModalScreen[None]):
 [b]n[/b] assign newly detected apps (rules in %APPDATA%\\AnniAudio\\app-rules.json)
 [b]S[/b] scenes   [b]s[/b] save preset   [b]R[/b] refresh devices/apps
 [b]O[/b] one-cable mode: every app plays into one cable; new apps join a group by themselves
+[b]W[/b] output follows its Windows volume (default) or keeps its own
 
 [dim]Per-app routing only takes effect when the app restarts its audio stream.[/dim]"""
 

@@ -133,6 +133,7 @@ Each element is an `OutputSnapshot`:
   "name": "Speakers (Realtek(R) Audio)",
   "master": 100.0,
   "muted": false,
+  "windowsVolume": true,
   "groupIds": [1, 2],
   "masterPeak": 0.0,
   "masterRms": 0.0
@@ -142,6 +143,14 @@ Each element is an `OutputSnapshot`:
 - `name` (string) — endpoint name; also serves as the stable identifier.
 - `master` (float, default `100.0`) — output master volume percent.
 - `muted` (bool, default `false`).
+- `windowsVolume` (bool, default `true`) — the output follows its device's
+  Windows volume and mute: the mixer's slider *is* the Windows volume (0–100 %),
+  in both directions. `master`/`muted` then only record the last level seen;
+  loading the config never changes a Windows volume. Set `false` for the
+  engine's own gain (0–200 %, applied before Windows' volume). A mixer started
+  with `--no-windows-volume` (sandboxes, tests) treats every output as `false`
+  but keeps the setting. The API also reports `windowsVolumeActive`: whether
+  the output follows Windows right now.
 - `groupIds` (array of uint32, runtime) — groups currently feeding this output.
 - `masterPeak` / `masterRms` (float, runtime) — output post-master levels.
 

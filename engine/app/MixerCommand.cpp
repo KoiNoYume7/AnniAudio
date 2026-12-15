@@ -314,6 +314,9 @@ int runMixer(const MixerOptions& opt)
     int exitCode = 0;
     {
         AudioMixerMatrix matrix;
+        // Before load(), so a sandbox never touches a device's Windows volume.
+        matrix.setWindowsVolumeEnabled(opt.windowsVolume);
+        if (!opt.windowsVolume) ANNI_LOGI("mixer", "outputs keep their own volume (--no-windows-volume)");
 
         if (!matrix.load(configPath)) {
             ANNI_LOGE("mixer", "failed to load config '%s'", configPath.c_str());
@@ -421,7 +424,9 @@ void printMixerUsage()
                "  --log-file <path>     log file (default %LOCALAPPDATA%\\AnniAudio\\logs\\mixer.log; \"\" "
                "disables)\n"
                "  --log-level <level>   console level: debug, info, warn, error (default info)\n"
-               "  --headless            ignore stdin; stop via Ctrl+C or POST /api/shutdown\n",
+               "  --headless            ignore stdin; stop via Ctrl+C or POST /api/shutdown\n"
+               "  --no-windows-volume   outputs keep their own volume instead of following the\n"
+               "                        device's Windows volume (test and sandbox mixers)\n",
                stderr);
 }
 

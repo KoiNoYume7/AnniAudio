@@ -77,7 +77,8 @@ autosaves, so nothing is lost), build, and start it again.
 ```
 
 `mixer` options: `--port` (default 8850), `--headless` (no console; stop it with
-`POST /api/shutdown`), `--log-file`, `--log-level`. `start-mixer.bat` runs it on
+`POST /api/shutdown`), `--log-file`, `--log-level`, `--no-windows-volume` (outputs
+keep their own volume instead of following the Windows volume; sandboxes use it). `start-mixer.bat` runs it on
 `%APPDATA%\AnniAudio\mixers\main.json`.
 
 ### POCs and manual harnesses

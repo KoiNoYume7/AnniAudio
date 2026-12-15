@@ -70,6 +70,8 @@ nlohmann::json toJson(const OutputSnapshot& o)
     j["name"] = o.name;
     j["master"] = o.master;
     j["muted"] = o.muted;
+    j["windowsVolume"] = o.windowsVolume;
+    j["windowsVolumeActive"] = o.windowsVolumeActive;
     j["groupIds"] = o.groupIds;
     j["masterPeak"] = o.masterPeak;
     j["masterRms"] = o.masterRms;

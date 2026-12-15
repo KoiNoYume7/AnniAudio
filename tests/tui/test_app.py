@@ -535,6 +535,35 @@ async def test_one_cable_mode_from_the_mixer(sandbox, clean, render_device):
         await until(pilot, lambda: not app.mixer_state.single_cable.enabled)
 
 
+async def test_w_toggles_the_windows_volume_link(sandbox, clean, muted_output):
+    """W switches an output between its Windows volume and its own. The
+    sandbox runs with --no-windows-volume, so only the setting changes."""
+    from textual.widgets import DataTable, Static
+
+    app = AnniAudioApp(port=sandbox.port, label="sandbox")
+    async with app.run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: app.mixer_state and app.mixer_state.output(muted_output))
+        o = app.mixer_state.output(muted_output)
+        assert o.windows_volume and not o.windows_volume_active
+        out = app.query_one("#mx-outputs", DataTable)
+        await until(pilot, lambda: out.row_count == 1)
+        out.focus()
+        await pilot.press("W")
+        await until(pilot, lambda: not app.mixer_state.output(muted_output).windows_volume)
+        await until(
+            pilot, lambda: "own volume" in str(app.query_one("#mx-detail", Static).render())
+        )
+        await pilot.press("W")
+        await until(pilot, lambda: app.mixer_state.output(muted_output).windows_volume)
+
+
+def test_output_windows_volume_parses():
+    o = Output.from_json({"name": "X", "windowsVolume": False, "windowsVolumeActive": False})
+    assert not o.windows_volume
+    assert Output.from_json({"name": "X"}).windows_volume  # the default
+    assert Output.from_json({"name": "X", "windowsVolumeActive": True}).windows_volume_active
+
+
 async def test_adding_a_followed_app_moves_it(sandbox, clean):
     """In one-cable mode the engine puts an app in the default group; adding it
     to another group moves it there instead of capturing it twice."""

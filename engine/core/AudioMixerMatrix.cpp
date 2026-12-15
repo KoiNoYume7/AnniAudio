@@ -121,6 +121,7 @@ nlohmann::json toJson(const MixerStateSnapshot& s)
         oj["name"] = o.name;
         oj["master"] = o.master;
         oj["muted"] = o.muted;
+        oj["windowsVolume"] = o.windowsVolume;
         oj["groupIds"] = o.groupIds;
         oj["masterPeak"] = o.masterPeak;
         oj["masterRms"] = o.masterRms;
@@ -238,6 +239,24 @@ struct AudioMixerMatrix::Impl {
     mutable std::recursive_mutex mtx;
     std::map<std::string, std::unique_ptr<OutputMixer>> outputs;
     std::map<std::string, PendingOutput> pendingOutputs;
+
+    // Windows-volume link: the mixer-wide switch and the outputs that opted
+    // out (by name, so the setting survives the device going offline).
+    bool windowsVolume = true;
+    std::set<std::string> ownVolumeOutputs;
+    bool followsWindows(const std::string& name) const
+    {
+        return windowsVolume && ownVolumeOutputs.count(name) == 0;
+    }
+    void applyVolumeLink(const std::string& name, OutputMixer& out) const
+    {
+        const bool before = out.windowsVolumeLinked();
+        out.setWindowsVolumeLinked(followsWindows(name));
+        if (out.windowsVolumeLinked() && !before) {
+            ANNI_LOGI("mixer", "output '%s' follows its Windows volume (%.0f%%%s)", name.c_str(),
+                      out.masterVolume() * 100.0f, out.masterMuted() ? ", muted" : "");
+        }
+    }
     std::map<InputId, InputEntry> inputs;
     std::map<GroupId, GroupConfig> groups;
     std::map<std::pair<GroupId, std::string>, std::shared_ptr<GroupBus>> groupBuses;
@@ -434,6 +453,7 @@ bool AudioMixerMatrix::addOutput(const std::string& outputHint, std::string* err
     {
         std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
         m_impl->pendingOutputs.erase(out->outputName());
+        m_impl->applyVolumeLink(out->outputName(), *out);
         m_impl->outputs[out->outputName()] = std::move(out);
         m_impl->rebuildLocked();
     }
@@ -452,6 +472,7 @@ bool AudioMixerMatrix::removeOutput(const std::string& outputName)
         } else if (m_impl->pendingOutputs.erase(outputName) == 0) {
             return false;
         }
+        m_impl->ownVolumeOutputs.erase(outputName);
 
         // Remove from all group output lists and drop any buses for this output.
         for (auto& gkv : m_impl->groups) {
@@ -506,6 +527,36 @@ void AudioMixerMatrix::setOutputMasterVolume(const std::string& outputName, floa
         p->second.master = lin;
     }
     maybeAutosave();
+}
+
+bool AudioMixerMatrix::setOutputWindowsVolume(const std::string& outputName, bool follow)
+{
+    {
+        std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+        auto* m = m_impl->findOutputMixer(outputName);
+        if (!m && m_impl->pendingOutputs.count(outputName) == 0) return false;
+        if (follow) {
+            m_impl->ownVolumeOutputs.erase(outputName);
+        } else {
+            m_impl->ownVolumeOutputs.insert(outputName);
+        }
+        if (m) {
+            const bool before = m->windowsVolumeLinked();
+            m_impl->applyVolumeLink(outputName, *m);
+            if (before && !m->windowsVolumeLinked()) {
+                ANNI_LOGI("mixer", "output '%s' uses its own volume again", outputName.c_str());
+            }
+        }
+    }
+    maybeAutosave();
+    return true;
+}
+
+void AudioMixerMatrix::setWindowsVolumeEnabled(bool enabled)
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    m_impl->windowsVolume = enabled;
+    for (auto& kv : m_impl->outputs) m_impl->applyVolumeLink(kv.first, *kv.second);
 }
 
 std::optional<InputId> AudioMixerMatrix::addInput(const InputConfig& cfg)
@@ -908,6 +959,8 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
         o.name = kv.first;
         o.master = linToPct(kv.second->masterVolume());
         o.muted = kv.second->masterMuted();
+        o.windowsVolume = m_impl->ownVolumeOutputs.count(kv.first) == 0;
+        o.windowsVolumeActive = kv.second->windowsVolumeLinked();
         o.masterPeak = kv.second->masterPeak();
         o.masterRms = kv.second->masterRms();
         if (kv.second->deviceLost()) {
@@ -923,6 +976,7 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
         o.name = kv.first;
         o.master = linToPct(kv.second.master);
         o.muted = kv.second.muted;
+        o.windowsVolume = m_impl->ownVolumeOutputs.count(kv.first) == 0;
         o.status = kv.second.offline ? "offline" : "error";
         o.error = kv.second.error.empty() ? "device not available" : kv.second.error;
         s.outputs.push_back(o);
@@ -1028,6 +1082,7 @@ bool AudioMixerMatrix::load(const std::string& path)
     m_impl->groupBuses.clear();
     m_impl->outputs.clear();
     m_impl->pendingOutputs.clear();
+    m_impl->ownVolumeOutputs.clear();
     m_impl->singleCable = {};
     if (j.contains("singleCable") && j["singleCable"].is_object()) {
         const auto& sc = j["singleCable"];
@@ -1044,13 +1099,17 @@ bool AudioMixerMatrix::load(const std::string& path)
                 o.is_object() ? pctToLin(clampPct(o.value("master", 100.0f), kMaxMasterPct)) : 1.0f;
             bool muted = o.is_object() && o.value("muted", false);
             if (name.empty()) continue;
+            if (o.is_object() && !o.value("windowsVolume", true)) m_impl->ownVolumeOutputs.insert(name);
             std::string error;
             bool missing = false;
             if (addOutputLocked(name, &error, &missing)) {
                 auto* m = m_impl->findOutputMixer(name);
                 if (m) {
-                    m->setMasterVolume(master);
-                    m->setMasterMuted(muted);
+                    // Saved levels are the engine's own gain. An output that
+                    // follows Windows takes Windows' level instead: loading a
+                    // config never changes the Windows volume.
+                    m->setSoftwareLevels(master, muted);
+                    m_impl->applyVolumeLink(name, *m);
                 }
             } else {
                 // Keep it: it may be unplugged right now. Dropping it here
@@ -1560,9 +1619,9 @@ void AudioMixerMatrix::maintainDevices()
             ++it;
             continue;
         }
-        out->setMasterVolume(p.master);
-        out->setMasterMuted(p.muted);
+        out->setSoftwareLevels(p.master, p.muted);
         ANNI_LOGI("mixer", "output '%s' is available again", it->first.c_str());
+        m_impl->applyVolumeLink(it->first, *out);
         m_impl->outputs[it->first] = std::move(out);
         it = m_impl->pendingOutputs.erase(it);
         changed = true;

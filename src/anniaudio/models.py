@@ -132,6 +132,9 @@ class Output:
     rms: float = 0.0
     status: str = "idle"  # active | idle | offline | error
     error: str = """"""
+    # Follows the device's Windows volume (the setting / in effect right now).
+    windows_volume: bool = True
+    windows_volume_active: bool = False
 
     @classmethod
     def from_json(cls, j: dict[str, Any]) -> Output:
@@ -144,6 +147,8 @@ class Output:
             rms=float(j.get("masterRms", 0.0)),
             status=device_status(j),
             error=j.get("error", ""),
+            windows_volume=bool(j.get("windowsVolume", True)),
+            windows_volume_active=bool(j.get("windowsVolumeActive", False)),
         )
 
 

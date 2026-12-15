@@ -29,7 +29,8 @@ namespace Loupedeck.AnniAudioMixerPlugin
 
     // Dial adjustment for output master volume. One action parameter per
     // output (render endpoint) opened in the mixer, registered dynamically:
-    //   turn  -> master volume up/down (2% per tick, 0-200%)
+    //   turn  -> master volume up/down (2% per tick; 0-100% when the output
+    //            follows its Windows volume, else 0-200%)
     //   press -> mute/unmute the output (e.g. park the speakers muted)
     public class OutputVolumeAdjustment : PluginDynamicAdjustment
     {

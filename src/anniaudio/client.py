@@ -191,13 +191,21 @@ class MixerClient:
         await self.request("DELETE", "/api/outputs", {"name": name})
 
     async def set_master(
-        self, name: str, volume: float | None = None, muted: bool | None = None
+        self,
+        name: str,
+        volume: float | None = None,
+        muted: bool | None = None,
+        windows_volume: bool | None = None,
     ) -> dict[str, Any]:
+        """Set an output's level/mute; `windows_volume` links it to the device's
+        Windows volume (on by default) or gives it its own."""
         body: dict[str, Any] = {"name": name}
         if volume is not None:
             body["volume"] = volume
         if muted is not None:
             body["muted"] = muted
+        if windows_volume is not None:
+            body["windowsVolume"] = windows_volume
         return await self.call("POST", "/api/outputs/master", body)
 
     # -- scenes / presets / lifecycle --------------------------------------

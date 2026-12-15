@@ -143,11 +143,16 @@ inspect live state read-only with `curl -s http://127.0.0.1:8850/api/state` and
 `/api/applications`, `/api/endpoints`, `/api/scenes`, `/api/health`, `/api/logs`.
 Prefer this over guessing. **Never mutate the live mixer or play audio to test
 something**: use a sandbox (`anniaudio.sandbox.SandboxMixer`, or `anniaudio-engine mixer
-<cfg> --port <free> --headless`), add outputs muted at 0 %, and stop it with
+<cfg> --port <free> --headless --no-windows-volume`), add outputs muted at 0 %, and stop it with
 `POST /api/shutdown`. Per-app routing (`winappaudiorouter`) and setting the Windows
 default output (`POST /api/endpoints/default`) change system-wide Windows settings,
 so they are never exercised against a sandbox. Single-cable tests only write
 *silence* (`anniaudio-silent-player`) to a virtual cable.
+
+Outputs follow their device's **Windows volume** by default (`OutputMixer`,
+`IAudioEndpointVolume`), so a mixer without `--no-windows-volume` changes system
+volumes when its output levels change; `SandboxMixer` passes the flag unless
+`windows_volume=True`.
 
 `anniaudio-engine mixer` options: `--port`, `--headless` (no stdin console; stop via
 `/api/shutdown` or Ctrl+C), `--log-file` (default `%LOCALAPPDATA%\AnniAudio\logs\mixer.log`), `--log-level`.

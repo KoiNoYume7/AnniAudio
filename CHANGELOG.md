@@ -16,7 +16,29 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
-## [0.8.0] - unreleased
+## [0.8.1] - unreleased
+
+### Changed
+- **Output sliders are the Windows volume.** An output follows its device's
+  Windows volume and mute by default: moving the slider (TUI, API, Loupedeck,
+  scenes, hotkeys) changes the Windows volume, and changes made in Windows
+  (volume flyout, headset buttons) show up in the mixer at once. Before, the
+  slider was a separate gain in front of Windows' volume, so the two multiplied
+  and the mixer showed 100 % while Windows was at 30 %. The range for such an
+  output is 0–100 %. Loading a config never changes a Windows volume: the
+  output takes Windows' level. Outputs that follow Windows use an engine gain of
+  100 %, so an output that had a lower saved level gets louder by that much.
+- `windowsVolume: false` on an output (config, `POST /api/outputs/master`, `W`
+  in the TUI) keeps the old behaviour: the engine's own gain, 0–200 %.
+- The Loupedeck output dial stops at 100 % on an output that follows Windows.
+
+### Added
+- `--no-windows-volume` for `anniaudio-engine mixer`: no output touches a
+  Windows volume. Sandbox mixers (`SandboxMixer`) and the API tests use it; the
+  tests that follow Windows only read volumes. One test that changes a volume
+  and restores it runs only with `ANNI_TEST_WINDOWS_VOLUME=<device>`.
+
+## [0.8.0] - 2026-12-15
 
 Single-cable mode: every app plays into one virtual cable and the mixer puts
 each app in a group by itself.

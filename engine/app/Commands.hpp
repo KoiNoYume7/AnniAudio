@@ -38,7 +38,8 @@ struct MixerOptions {
     std::optional<std::string> apiKey;
     std::optional<std::string> logFile; // "" disables the file
     anniaudio::log::Level consoleLevel = anniaudio::log::Level::Info;
-    bool headless = false; // no interactive stdin commands
+    bool headless = false;     // no interactive stdin commands
+    bool windowsVolume = true; // outputs follow their Windows volume (--no-windows-volume)
 };
 
 int runMixer(const MixerOptions& opt);

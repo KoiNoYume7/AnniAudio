@@ -67,10 +67,28 @@ public:
     void removeGroupBus(const GroupBus* bus);
     void clearGroupBuses();
 
+    // The output's level and mute. While the output follows the Windows volume
+    // (see setWindowsVolumeLinked) these read and set the device's Windows
+    // volume (0..1) and mute; otherwise they are the engine's own gain, applied
+    // before the audio reaches Windows.
     void setMasterVolume(float v); // linear
     void setMasterMuted(bool muted);
     float masterVolume() const;
     bool masterMuted() const;
+
+    // Set the engine's own gain and mute without touching Windows, for
+    // restoring saved levels. Used while the output does not follow Windows.
+    void setSoftwareLevels(float v, bool muted);
+
+    // Follow the device's Windows volume and mute: the level controls change
+    // Windows' setting and Windows' changes (volume flyout, headset buttons)
+    // show up here. The engine's own gain is then fixed at unity. Switching it
+    // off resets the engine gain to unity and unmutes, so the loudness does
+    // not jump: Windows keeps its level.
+    void setWindowsVolumeLinked(bool linked);
+    // True while the output follows Windows (requested and the device has a
+    // Windows volume control).
+    bool windowsVolumeLinked() const;
 
     float masterPeak() const;
     float masterRms() const;

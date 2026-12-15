@@ -99,12 +99,13 @@ void MixerControlServer::Impl::registerOutputRoutes()
             return;
         }
         if (!body.is_object() || !body.contains("name") ||
-            (!body.contains("volume") && !body.contains("muted"))) {
-            sendError(res, 400, "missing required field 'name' plus 'volume' and/or 'muted'");
+            (!body.contains("volume") && !body.contains("muted") && !body.contains("windowsVolume"))) {
+            sendError(res, 400,
+                      "missing required field 'name' plus 'volume', 'muted' and/or 'windowsVolume'");
             return;
         }
         if (!checkString(body, "name", res) || !checkBool(body, "muted", res) ||
-            !checkPercent(body, "volume", kMaxMasterPct, res))
+            !checkBool(body, "windowsVolume", res) || !checkPercent(body, "volume", kMaxMasterPct, res))
             return;
         std::string name = body["name"].get<std::string>();
         const auto names = matrix.outputNames(); // one copy: find() needs a single range
@@ -112,6 +113,9 @@ void MixerControlServer::Impl::registerOutputRoutes()
             sendError(res, 404, "output not found");
             return;
         }
+        // The link first: a volume in the same request then goes where it now points.
+        if (body.contains("windowsVolume"))
+            matrix.setOutputWindowsVolume(name, body["windowsVolume"].get<bool>());
         if (body.contains("volume")) matrix.setOutputMasterVolume(name, body["volume"].get<float>());
         if (body.contains("muted")) matrix.setOutputMuted(name, body["muted"].get<bool>());
         markDirty();
@@ -119,6 +123,11 @@ void MixerControlServer::Impl::registerOutputRoutes()
         j["name"] = name;
         j["master"] = matrix.outputMasterVolume(name);
         j["muted"] = matrix.outputMuted(name);
+        for (const auto& o : matrix.snapshot().outputs) {
+            if (o.name != name) continue;
+            j["windowsVolume"] = o.windowsVolume;
+            j["windowsVolumeActive"] = o.windowsVolumeActive;
+        }
         sendJson(res, j);
     });
 }

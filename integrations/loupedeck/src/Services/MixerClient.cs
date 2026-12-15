@@ -44,6 +44,8 @@ namespace Loupedeck.AnniAudioMixerPlugin
         public String Name { get; init; }
         public Double Master { get; set; }
         public Boolean Muted { get; set; }
+        // Master is the device's Windows volume, which ends at 100 %.
+        public Boolean FollowsWindows { get; init; }
     }
 
     public sealed class MixerInput
@@ -240,7 +242,7 @@ namespace Loupedeck.AnniAudioMixerPlugin
                 {
                     return;
                 }
-                o.Master = Math.Clamp(o.Master + diffPercent, 0, 200);
+                o.Master = Math.Clamp(o.Master + diffPercent, 0, o.FollowsWindows ? 100 : 200);
                 this._holdUntil[$"ovol{name}"] = DateTime.UtcNow.AddMilliseconds(HoldMs);
                 this.QueueSendLocked($"ovol{name}", "POST", "/api/outputs/master",
                     JsonSerializer.Serialize(new { name, volume = Math.Round(o.Master) }));
@@ -383,6 +385,7 @@ namespace Loupedeck.AnniAudioMixerPlugin
                     Name = o.GetProperty("name").GetString() ?? "?",
                     Master = o.GetProperty("master").GetDouble(),
                     Muted = o.TryGetProperty("muted", out var m) && m.GetBoolean(),
+                    FollowsWindows = o.TryGetProperty("windowsVolumeActive", out var w) && w.GetBoolean(),
                 });
             }
 

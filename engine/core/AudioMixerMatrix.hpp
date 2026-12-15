@@ -122,6 +122,11 @@ struct OutputSnapshot {
     std::string name;
     float master = 100.0f;
     bool muted = false;
+    // Whether this output follows the device's Windows volume (its setting),
+    // and whether it does right now (off when the mixer runs with
+    // --no-windows-volume, while offline, or if the device has no control).
+    bool windowsVolume = true;
+    bool windowsVolumeActive = false;
     std::vector<GroupId> groupIds;
     float masterPeak = 0.0f;
     float masterRms = 0.0f;
@@ -176,6 +181,14 @@ public:
     float outputMasterPeak(const std::string& outputName) const;
     float outputMasterRms(const std::string& outputName) const;
     void setOutputMasterVolume(const std::string& outputName, float v);
+
+    // Outputs follow their device's Windows volume and mute by default; see
+    // OutputMixer::setWindowsVolumeLinked. Off for one output, the engine
+    // applies its own gain instead. Returns false for an unknown output.
+    bool setOutputWindowsVolume(const std::string& outputName, bool follow);
+    // Mixer-wide switch, before load(): off, no output touches Windows'
+    // volume (sandbox and test mixers). Per-output settings are kept.
+    void setWindowsVolumeEnabled(bool enabled);
 
     // -----------------------------------------------------------------------
     // Inputs

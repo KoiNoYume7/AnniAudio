@@ -61,10 +61,13 @@ class SandboxMixer:
         port: int | None = None,
         config: dict[str, Any] | None = None,
         keep_dir: bool = False,
+        windows_volume: bool = False,
     ):
         self.exe = Path(exe) if exe else engine_path()
         self.port = port or free_port()
         self.keep_dir = keep_dir
+        # Off by default: a sandbox must never change a device's Windows volume.
+        self.windows_volume = windows_volume
         self.dir = Path(tempfile.mkdtemp(prefix="anniaudio-sandbox-"))
         self.config_path = self.dir / "config" / "mixers" / "sandbox.json"
         self.log_path = self.dir / "logs" / "mixer.log"
@@ -101,6 +104,7 @@ class SandboxMixer:
                 "debug",
                 "--log-file",
                 str(self.log_path),
+                *([] if self.windows_volume else ["--no-windows-volume"]),
             ],
             # Point the engine's user-data directories at the sandbox so it can
             # never read or write the real %APPDATA% / %LOCALAPPDATA% data.

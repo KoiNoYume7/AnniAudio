@@ -30,6 +30,7 @@
 #include <avrt.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <endpointvolume.h>
 #include <functiondiscoverykeys_devpkey.h>
 
 #include "log.hpp"
@@ -44,6 +45,51 @@ namespace {
 constexpr UINT64 kDefaultBuffer100Ns = 2000000; // 200 ms shared buffer
 constexpr float kLimiterCeilingDb = -0.1f;      // brickwall limiter ceiling
 constexpr float kLimiterCeiling = 0.988553f;    // 10^(-0.1/20)
+
+// Tags the volume changes the engine makes itself, so the notifications for
+// them can be told apart from Windows' own (they carry the same value anyway).
+// {6B1E1D52-6A3C-4F0B-9D59-3C2E8E0A5A71}
+constexpr GUID kVolumeContext = {
+    0x6b1e1d52, 0x6a3c, 0x4f0b, { 0x9d, 0x59, 0x3c, 0x2e, 0x8e, 0x0a, 0x5a, 0x71 }
+};
+
+// Receives Windows' volume/mute notifications for one endpoint and keeps the
+// latest values. A COM object of its own, so a notification still in flight
+// while the output closes never touches a destroyed OutputMixer.
+class EndpointVolumeWatcher : public IAudioEndpointVolumeCallback {
+public:
+    std::atomic<float> volume{ 1.0f };
+    std::atomic<bool> muted{ false };
+
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const ULONG n = --refs_;
+        if (n == 0) delete this;
+        return n;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override
+    {
+        if (!out) return E_POINTER;
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IAudioEndpointVolumeCallback)) {
+            *out = static_cast<IAudioEndpointVolumeCallback*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE OnNotify(PAUDIO_VOLUME_NOTIFICATION_DATA data) override
+    {
+        if (!data) return E_INVALIDARG;
+        volume.store(data->fMasterVolume);
+        muted.store(data->bMuted != FALSE);
+        return S_OK;
+    }
+
+private:
+    std::atomic<ULONG> refs_{ 1 };
+};
 
 } // namespace
 
@@ -82,10 +128,20 @@ public:
         buses_.clear();
     }
 
-    void setMasterVolume(float v) { masterVolume_.store(v); }
-    void setMasterMuted(bool muted) { masterMuted_.store(muted); }
-    float masterVolume() const { return masterVolume_.load(); }
-    bool masterMuted() const { return masterMuted_.load(); }
+    void setMasterVolume(float v);
+    void setMasterMuted(bool muted);
+    float masterVolume() const
+    {
+        return windowsVolumeLinked() ? watcher_->volume.load() : masterVolume_.load();
+    }
+    bool masterMuted() const { return windowsVolumeLinked() ? watcher_->muted.load() : masterMuted_.load(); }
+    void setSoftwareLevels(float v, bool muted)
+    {
+        masterVolume_.store(v);
+        masterMuted_.store(muted);
+    }
+    void setWindowsVolumeLinked(bool linked);
+    bool windowsVolumeLinked() const { return linkRequested_.load() && endpointVolume_ && watcher_; }
     float masterPeak() const { return masterPeak_.load(); }
     float masterRms() const { return masterRms_.load(); }
 
@@ -95,6 +151,7 @@ private:
     void run();
     void processRender();
     void release();
+    void openEndpointVolume();
     bool fail(const char* fmt, ...);
 
     std::string outputName_;
@@ -108,6 +165,11 @@ private:
     ComPtr<IAudioClient> renderAC_;
     ComPtr<IAudioRenderClient> renderSvc_;
     WfxPtr renderFmt_;
+
+    // The device's Windows volume control; null if it has none.
+    ComPtr<IAudioEndpointVolume> endpointVolume_;
+    ComPtr<EndpointVolumeWatcher> watcher_;
+    std::atomic<bool> linkRequested_{ false };
 
     uint32_t renderCh_ = 0;
     uint32_t renderRate_ = 0;
@@ -168,6 +230,18 @@ void OutputMixer::setMasterVolume(float v)
 void OutputMixer::setMasterMuted(bool muted)
 {
     p->setMasterMuted(muted);
+}
+void OutputMixer::setSoftwareLevels(float v, bool muted)
+{
+    p->setSoftwareLevels(v, muted);
+}
+void OutputMixer::setWindowsVolumeLinked(bool linked)
+{
+    p->setWindowsVolumeLinked(linked);
+}
+bool OutputMixer::windowsVolumeLinked() const
+{
+    return p->windowsVolumeLinked();
 }
 float OutputMixer::masterVolume() const
 {
@@ -294,6 +368,8 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
     outputName_ = friendlyName(renderDev_.Get());
     if (outputName_.empty()) outputName_ = outputHint;
 
+    openEndpointVolume();
+
     mixBuf_.resize(static_cast<size_t>(renderBufFrames_) * renderCh_);
     groupBuf_.resize(static_cast<size_t>(renderBufFrames_) * renderCh_);
 
@@ -347,8 +423,79 @@ void OutputMixer::Impl::stop()
     // feeds it and start()s the same object again when one is routed back.
 }
 
+void OutputMixer::Impl::openEndpointVolume()
+{
+    ComPtr<IAudioEndpointVolume> ev;
+    HRESULT hr = renderDev_->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr,
+                                      reinterpret_cast<void**>(ev.GetAddressOf()));
+    if (FAILED(hr) || !ev) {
+        ANNI_LOGD("output", "'%s' has no Windows volume control (0x%08X)", outputName_.c_str(), (unsigned)hr);
+        return;
+    }
+    ComPtr<EndpointVolumeWatcher> watcher;
+    watcher.Attach(new EndpointVolumeWatcher());
+    float level = 1.0f;
+    BOOL mute = FALSE;
+    if (FAILED(ev->GetMasterVolumeLevelScalar(&level)) || FAILED(ev->GetMute(&mute))) return;
+    watcher->volume.store(level);
+    watcher->muted.store(mute != FALSE);
+    hr = ev->RegisterControlChangeNotify(watcher.Get());
+    if (FAILED(hr)) {
+        ANNI_LOGW("output", "'%s': cannot follow its Windows volume (0x%08X)", outputName_.c_str(),
+                  (unsigned)hr);
+        return;
+    }
+    endpointVolume_ = ev;
+    watcher_ = watcher;
+}
+
+void OutputMixer::Impl::setMasterVolume(float v)
+{
+    if (!windowsVolumeLinked()) {
+        masterVolume_.store(v);
+        return;
+    }
+    const float level = std::clamp(v, 0.0f, 1.0f); // Windows' range ends at 100 %
+    EnsureComInitializedOnThisThread();
+    HRESULT hr = endpointVolume_->SetMasterVolumeLevelScalar(level, &kVolumeContext);
+    if (SUCCEEDED(hr)) {
+        watcher_->volume.store(level); // show it now, not when the notification lands
+    } else {
+        ANNI_LOGW("output", "'%s': setting the Windows volume failed (0x%08X)", outputName_.c_str(),
+                  (unsigned)hr);
+    }
+}
+
+void OutputMixer::Impl::setMasterMuted(bool muted)
+{
+    if (!windowsVolumeLinked()) {
+        masterMuted_.store(muted);
+        return;
+    }
+    EnsureComInitializedOnThisThread();
+    HRESULT hr = endpointVolume_->SetMute(muted ? TRUE : FALSE, &kVolumeContext);
+    if (SUCCEEDED(hr)) {
+        watcher_->muted.store(muted);
+    } else {
+        ANNI_LOGW("output", "'%s': setting the Windows mute failed (0x%08X)", outputName_.c_str(),
+                  (unsigned)hr);
+    }
+}
+
+void OutputMixer::Impl::setWindowsVolumeLinked(bool linked)
+{
+    const bool was = windowsVolumeLinked();
+    linkRequested_.store(linked);
+    // Windows keeps its level when the link goes; the engine's own gain goes
+    // back to unity so the loudness stays the same.
+    if (was && !windowsVolumeLinked()) setSoftwareLevels(1.0f, false);
+}
+
 void OutputMixer::Impl::release()
 {
+    if (endpointVolume_ && watcher_) endpointVolume_->UnregisterControlChangeNotify(watcher_.Get());
+    endpointVolume_.Reset();
+    watcher_.Reset();
     if (renderEvent_) {
         CloseHandle(renderEvent_);
         renderEvent_ = nullptr;
@@ -418,8 +565,10 @@ void OutputMixer::Impl::processRender()
     // AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, so the buffer is float samples.
     auto* fbuf = reinterpret_cast<float*>(buf);
 
-    bool muted = masterMuted_.load();
-    float vol = masterVolume_.load();
+    // Following Windows, the device applies the level and mute itself.
+    const bool linked = windowsVolumeLinked();
+    bool muted = linked ? false : masterMuted_.load();
+    float vol = linked ? 1.0f : masterVolume_.load();
     float ceiling = kLimiterCeiling;
 
     float maxAbs = 0.0f;

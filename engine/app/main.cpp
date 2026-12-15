@@ -129,6 +129,8 @@ int main(int argc, char* argv[])
                 return 0;
             } else if (al == "--headless") {
                 opt.headless = true;
+            } else if (al == "--no-windows-volume") {
+                opt.windowsVolume = false;
             } else if (!al.empty() && al[0] == '-') {
                 std::fprintf(stderr, "Unknown option: %s\n", a.c_str());
                 printMixerUsage();
