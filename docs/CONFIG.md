@@ -157,10 +157,20 @@ Each element is an `OutputSnapshot`:
   but keeps the setting. The API also reports `windowsVolumeActive`: whether
   the output follows Windows right now.
 - `latencyMs` (int, default `0`) — how much audio the output keeps queued at the
-  device. `0` (standard) fills the whole 200 ms buffer: robust, but the audio
-  comes out that late. 10–200 keeps only that much (never less than two device
-  periods) and lets each source trail less before the mixer skips ahead. A mic
-  cable gets 30. The API reports the measured `bufferMs`.
+  device. `0` is the default, 30 ms. 10–200 keeps that much (never less than two
+  device periods); 200 is the whole device buffer, the most robust and the
+  latest. Below 100 ms each source also keeps less audio waiting (10 ms instead
+  of 20). The API reports what is measured: `bufferMs` (queued at the device),
+  `sourceMs` (waiting at the sources, on average) and `driftPpm` (the clock
+  correction, see below). Until 0.9 the default was the whole 200 ms buffer.
+
+  The devices a mixer captures from and plays to run on their own clocks, which
+  differ by up to a few hundred parts per million. The mixer plays each source
+  slightly faster or slower to keep its waiting audio on target (a resampler,
+  within ±2000 ppm: inaudible), so nothing drifts, piles up or runs dry. A
+  source that stops (an app goes quiet) is waited for, and when a packet comes
+  late the source keeps a few ms more in hand from then on. Only after a long
+  stall, such as sleep and resume, does the mixer skip ahead.
 - `groupIds` (array of uint32, runtime) — groups currently feeding this output.
 - `masterPeak` / `masterRms` (float, runtime) — output post-master levels.
 
@@ -228,10 +238,9 @@ up in the TUI with `P`, or with `PUT /api/mic-path`:
 - **Cable:** a second cable line (e.g. "Line 2"), not the single cable. With
   Virtual Audio Cable both sides have the same name; with VB-Cable they are
   "CABLE Input" (playback) and "CABLE Output" (recording).
-- **Latency:** the cable output gets a 30 ms latency target unless it has one,
-  instead of the standard 200 ms. Clock drift between the mic and the cable is
-  absorbed by skipping ahead when a source trails by more than 40 ms, which can
-  be heard as a rare tiny skip.
+- **Latency:** the cable output gets a 30 ms latency target unless it has one.
+  Clock drift between the mic and the cable is corrected without skips (see
+  `latencyMs` above).
 - **Default recording device:** on the live mixer, `P` offers to make the
   cable's recording side the Windows default (every role) and remembers the old
   one for switching back. Apps with a mic chosen by name keep it.

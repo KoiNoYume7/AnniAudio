@@ -74,6 +74,8 @@ nlohmann::json toJson(const OutputSnapshot& o)
     j["windowsVolumeActive"] = o.windowsVolumeActive;
     j["latencyMs"] = o.latencyMs;
     j["bufferMs"] = o.bufferMs;
+    j["sourceMs"] = o.sourceMs;
+    j["driftPpm"] = o.driftPpm;
     j["groupIds"] = o.groupIds;
     j["masterPeak"] = o.masterPeak;
     j["masterRms"] = o.masterRms;

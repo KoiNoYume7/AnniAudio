@@ -30,6 +30,7 @@ from textual.widgets import Static
 
 from .. import __version__
 from ..models import MixerState
+from .steady import SteadyStatic
 from .style import Tones, format_uptime, gradient, tones
 
 if TYPE_CHECKING:
@@ -64,12 +65,12 @@ class TopBar(Horizontal):
         return cast("AnniAudioApp", self.app)
 
     def compose(self) -> ComposeResult:
-        yield Static(id="brand")
-        yield Static(id="target-info")
-        yield Static(id="target-pill", classes="pill")
-        yield Static(id="conn-pill", classes="pill")
-        yield Static(id="problems-pill", classes="pill")
-        yield Static(id="clock")
+        yield SteadyStatic(id="brand")
+        yield SteadyStatic(id="target-info")
+        yield SteadyStatic(id="target-pill", classes="pill")
+        yield SteadyStatic(id="conn-pill", classes="pill")
+        yield SteadyStatic(id="problems-pill", classes="pill")
+        yield SteadyStatic(id="clock")
 
     def on_mount(self) -> None:
         for attr in ("target", "connected", "mixer_state", "health"):
@@ -109,5 +110,7 @@ class TopBar(Horizontal):
         pp = self.query_one("#problems-pill", Static)
         pp.update(f"⚠ {len(bad)} PROBLEM{'S' if len(bad) != 1 else ''}")
         pp.display = bool(bad)
-        pp.tooltip = "\n".join(bad) if bad else None
+        tip = "\n".join(bad) if bad else None
+        if pp.tooltip != tip:
+            pp.tooltip = tip
         self._tick()

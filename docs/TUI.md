@@ -99,7 +99,7 @@ The keys match the original curses TUI, so muscle memory carries over.
 | `n` | Assign newly detected apps (rules in `%APPDATA%\AnniAudio\app-rules.json`) |
 | `S` / `s` | Scenes / save preset |
 | `P` | Mic path: pick the cable your processed mic plays into (its recording side is found by name, else asked), the group that carries the mic (or a new `Mic` group) and, for an empty group, the microphone (added with noise removal and voice EQ). On the live mixer it offers to make the cable's recording side the Windows default recording device (and back when turned off) |
-| `L` | Output latency: `0` = standard (200 ms queued, robust), or 10–200 ms. The detail line shows the target and what is queued |
+| `L` | Output latency: `0` = the default (30 ms), or 10–200 ms (200 is the most robust). The detail line shows the target, what is queued at the device and at the sources, and the clock correction |
 | `W` | Output: follow the device's Windows volume (the default: the slider is the Windows volume, 0–100 %) or keep an own volume (0–200 %, Windows' level stays where it is). The detail line says which |
 | `O` | One-cable (single-cable) mode: pick the cable every app plays into and the default group, or turn it off. On the live mixer it offers to make the cable the Windows default output (and back when turned off); it never changes that without asking |
 | `R` | Refresh devices and applications |

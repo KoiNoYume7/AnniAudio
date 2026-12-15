@@ -116,9 +116,14 @@ public:
         applyLagBounds(*bus);
         if (std::find(buses_.begin(), buses_.end(), bus) == buses_.end()) buses_.push_back(bus);
     }
+    uint32_t effectiveLatencyMs() const
+    {
+        const uint32_t ms = latencyMs_.load();
+        return ms ? ms : OutputMixer::kDefaultLatencyMs;
+    }
     void applyLagBounds(GroupBus& bus) const
     {
-        if (latencyMs_.load() > 0) {
+        if (effectiveLatencyMs() < OutputMixer::kLowLatencyBelowMs) {
             bus.setLagBounds(GroupBus::kLowLatencyMaxLagMs, GroupBus::kLowLatencyKeepLagMs);
         } else {
             bus.setLagBounds(GroupBus::kMaxLagMs, GroupBus::kKeepLagMs);
@@ -132,6 +137,8 @@ public:
     }
     uint32_t latencyMs() const { return latencyMs_.load(); }
     float bufferedMs() const { return bufferedMs_.load(); }
+    float sourceMs() const { return sourceMs_.load(); }
+    float driftPpm() const { return driftPpm_.load(); }
     float heldPeak() const { return heldPeak_.get(); }
     void removeGroupBus(const GroupBus* bus)
     {
@@ -195,6 +202,8 @@ private:
     uint32_t periodFrames_ = 0; // the device's default period
     std::atomic<uint32_t> latencyMs_{ 0 };
     std::atomic<float> bufferedMs_{ 0.0f };
+    std::atomic<float> sourceMs_{ 0.0f };
+    std::atomic<float> driftPpm_{ 0.0f };
     PeakHold heldPeak_;
 
     std::vector<float> mixBuf_;
@@ -264,6 +273,21 @@ uint32_t OutputMixer::latencyMs() const
 float OutputMixer::bufferedMs() const
 {
     return p->bufferedMs();
+}
+
+uint32_t OutputMixer::effectiveLatencyMs() const
+{
+    return p->effectiveLatencyMs();
+}
+
+float OutputMixer::sourceMs() const
+{
+    return p->sourceMs();
+}
+
+float OutputMixer::driftPpm() const
+{
+    return p->driftPpm();
 }
 float OutputMixer::heldPeak() const
 {
@@ -584,11 +608,8 @@ void OutputMixer::Impl::processRender()
     renderAC_->GetCurrentPadding(&padding);
     // Fill up to the latency target, not the whole buffer: whatever is queued
     // here is how late the audio comes out.
-    UINT32 fillTo = renderBufFrames_;
-    if (const uint32_t ms = latencyMs_.load(); ms > 0) {
-        const UINT32 target = std::max<UINT32>(ms * renderRate_ / 1000, 2 * periodFrames_);
-        fillTo = std::min(fillTo, target);
-    }
+    const UINT32 target = std::max<UINT32>(effectiveLatencyMs() * renderRate_ / 1000, 2 * periodFrames_);
+    const UINT32 fillTo = std::min(renderBufFrames_, target);
     UINT32 toWrite = fillTo > padding ? fillTo - padding : 0;
     {
         const float queued =
@@ -612,12 +633,22 @@ void OutputMixer::Impl::processRender()
         localBuses = buses_;
     }
 
+    float fillSum = 0.0f;
+    int filled = 0;
+    float worstPpm = 0.0f;
     for (auto& bus : localBuses) {
         if (!bus) continue;
         std::fill_n(groupBuf_.data(), outSamples, 0.0f);
         bus->mix(groupBuf_.data(), toWrite, renderRate_, renderCh_);
         for (size_t i = 0; i < outSamples; ++i) mixBuf_[i] += groupBuf_[i];
+        if (const float f = bus->sourceFillMs(); f > 0.0f) {
+            fillSum += f;
+            ++filled;
+            if (std::fabs(bus->driftPpm()) > std::fabs(worstPpm)) worstPpm = bus->driftPpm();
+        }
     }
+    sourceMs_.store(filled ? fillSum / static_cast<float>(filled) : 0.0f);
+    driftPpm_.store(worstPpm);
 
     // OutputMixer always initializes a 48 kHz stereo float format with
     // AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, so the buffer is float samples.

@@ -675,3 +675,14 @@ async def test_adding_a_followed_app_moves_it(sandbox, clean):
         await until(pilot, lambda: iid in app.mixer_state.group(b).input_ids)
         assert iid not in app.mixer_state.group(a).input_ids
         assert len(app.mixer_state.inputs) == 1
+
+
+def test_latency_line():
+    from anniaudio.views.mixer import latency_line
+
+    assert latency_line(Output(name="A")) == "latency 30 ms (default)"
+    assert latency_line(Output(name="A", latency_ms=200)) == "latency 200 ms"
+    playing = Output(name="A", buffer_ms=31.4, source_ms=10.2, drift_ppm=-120.6)
+    assert latency_line(playing) == (
+        "latency 30 ms (default) · 31 ms queued + 10 ms at the sources · clock -121 ppm"
+    )

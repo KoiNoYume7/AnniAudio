@@ -197,8 +197,10 @@ struct OutputSnapshot {
     bool muted = false;      // the Windows mute while windowsVolumeActive
     bool windowsVolume = true;        // setting: follow the device's Windows volume
     bool windowsVolumeActive = false; // following it right now
-    uint32_t latencyMs = 0;           // target; 0 = standard
+    uint32_t latencyMs = 0;           // target; 0 = the default (30 ms)
     float bufferMs = 0.0f;            // measured: audio queued at the device
+    float sourceMs = 0.0f;            // measured: audio waiting at the sources feeding it
+    float driftPpm = 0.0f;            // measured: largest clock correction among them
     std::vector<GroupId> groupIds;
     float masterPeak = 0.0f;
     float masterRms = 0.0f;
@@ -311,7 +313,7 @@ and nothing is changed.
 | `DELETE` | `/api/groups/{id}`      | —                                               | Remove a group |
 | `POST`   | `/api/outputs`          | `{ name }`                                      | Add a render output by endpoint name |
 | `DELETE` | `/api/outputs`          | `{ name }`                                      | Remove an output and disconnect every group from it |
-| `POST`   | `/api/outputs/master`   | `{ name, volume?, muted?, windowsVolume?, latencyMs? }` | Set an output's master volume, mute, latency and/or whether it follows the device's Windows volume (at least one required). `latencyMs` is how much audio the output keeps queued at the device: `0` = standard (the whole 200 ms buffer: robust, but that late), or 10–200 (never below two device periods); the state reports the measured `bufferMs`. While it follows Windows (`windowsVolumeActive`), `volume` and `muted` *are* the Windows volume and mute (0–100 %; higher values are clamped), and Windows' own changes show up in the state. Otherwise they are the engine's own gain (0–200 %). `windowsVolume: false` keeps Windows' level and resets the engine gain to 100 %. Returns `{ name, master, muted, windowsVolume, windowsVolumeActive }` |
+| `POST`   | `/api/outputs/master`   | `{ name, volume?, muted?, windowsVolume?, latencyMs? }` | Set an output's master volume, mute, latency and/or whether it follows the device's Windows volume (at least one required). `latencyMs` is how much audio the output keeps queued at the device: `0` = the default (30 ms), or 10–200 (never below two device periods; 200 is the whole device buffer, the most robust); the state reports the measured `bufferMs`, `sourceMs` and `driftPpm`. While it follows Windows (`windowsVolumeActive`), `volume` and `muted` *are* the Windows volume and mute (0–100 %; higher values are clamped), and Windows' own changes show up in the state. Otherwise they are the engine's own gain (0–200 %). `windowsVolume: false` keeps Windows' level and resets the engine gain to 100 %. Returns `{ name, master, muted, windowsVolume, windowsVolumeActive }` |
 | `GET`    | `/api/scenes`           | —                                               | List saved scenes (`%APPDATA%\AnniAudio\scenes\*.json`) |
 | `POST`   | `/api/scenes/save`      | `{ name }`                                      | Snapshot current levels (group volumes/mutes/send gains, output masters/mutes) as a named scene |
 | `POST`   | `/api/scenes/apply`     | `{ name }`                                      | Apply a scene by matching group/output NAMES; instant level overlay, never a topology change. Returns `{ applied, missing }` |

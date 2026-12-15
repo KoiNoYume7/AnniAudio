@@ -36,6 +36,7 @@ from textual.widgets import Button, Checkbox, Input, RichLog, Select, Static
 
 from ..models import LEVELS, LogEntry
 from ..paths import data_dir, live_log_path
+from ..widgets.steady import SteadyStatic
 from ..widgets.style import Tones
 from .base import View
 
@@ -167,7 +168,7 @@ class LogsView(View):
         yield RichLog(
             id="log-view", max_lines=RENDER_LIMIT * 2, wrap=True, auto_scroll=True, classes="panel"
         )
-        yield Static(id="log-status", classes="hint")
+        yield SteadyStatic(id="log-status", classes="hint")
 
     def on_mount(self) -> None:
         self.query_one("#log-view", RichLog).border_title = "Mixer log"

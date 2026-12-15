@@ -31,7 +31,9 @@ MixerUnavailable (no mixer listening / connection dropped).
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
+import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
@@ -47,6 +49,14 @@ from .models import (
     SingleCableStatus,
 )
 from .paths import DEFAULT_PORT
+
+# httpcore runs `import sniffio` on every request. When sniffio is not
+# installed, each attempt searches sys.path on disk again (Python does not
+# remember a failed import), on the event loop: tens of milliseconds per request
+# on a laptop with antivirus, and the TUI stuttered. A None entry makes the
+# import fail at once, and httpcore then assumes asyncio, which is right here.
+if importlib.util.find_spec("sniffio") is None:
+    sys.modules.setdefault("sniffio", None)  # type: ignore[arg-type]
 
 
 class MixerError(Exception):

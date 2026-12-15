@@ -252,7 +252,7 @@ struct AudioMixerMatrix::Impl {
     // out (by name, so the setting survives the device going offline).
     bool windowsVolume = true;
     std::set<std::string> ownVolumeOutputs;
-    // Output latency targets by name (absent = standard).
+    // Output latency targets by name (absent = the default).
     std::map<std::string, uint32_t> outputLatency;
     uint32_t latencyFor(const std::string& name) const
     {
@@ -613,7 +613,7 @@ bool AudioMixerMatrix::setOutputLatency(const std::string& outputName, uint32_t 
         }
         if (m) m->setLatencyMs(ms);
         ANNI_LOGI("mixer", "output '%s': latency %s", outputName.c_str(),
-                  ms ? (std::to_string(ms) + " ms").c_str() : "standard");
+                  ms ? (std::to_string(ms) + " ms").c_str() : "default");
     }
     maybeAutosave();
     return true;
@@ -1040,6 +1040,8 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
         o.windowsVolumeActive = kv.second->windowsVolumeLinked();
         o.latencyMs = m_impl->latencyFor(kv.first);
         o.bufferMs = kv.second->running() ? kv.second->bufferedMs() : 0.0f;
+        o.sourceMs = kv.second->running() ? kv.second->sourceMs() : 0.0f;
+        o.driftPpm = kv.second->running() ? kv.second->driftPpm() : 0.0f;
         o.masterPeak = kv.second->masterPeak();
         o.masterRms = kv.second->masterRms();
         if (kv.second->deviceLost()) {

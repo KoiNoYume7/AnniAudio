@@ -50,6 +50,12 @@ from .paths import ENGINE_EXE, LEGACY_ENGINE_EXE, app_rules_path, app_rules_temp
 
 try:  # optional: only needed for VAC (cable) routing
     import winappaudiorouter as _war
+    from pycaw.constants import EDataFlow, ERole
+    from winappaudiorouter.device_ids import unpack_device_id as _unpack_device_id
+    from winappaudiorouter.policy_config import PolicyConfigFactory as _PolicyConfigFactory
+
+    _RENDER_FLOW = EDataFlow.eRender.value
+    _MULTIMEDIA_ROLE = ERole.eMultimedia.value
 except Exception:  # pragma: no cover - depends on the machine
     _war = None
 
@@ -101,26 +107,34 @@ def clear_app_route(pid: int) -> None:
         raise RoutingError(str(e)) from e
 
 
-def configured_routes(pids: list[int]) -> dict[int, str]:
+def configured_routes(pids: list[int], device_names: dict[str, str]) -> dict[int, str]:
     """pid -> name of the output device Windows has configured for that app.
 
     This is the persistent per-app setting, which can differ from the endpoint
     the app's live session is on until the app restarts its stream.
+
+    `device_names` maps endpoint ids to names (the mixer's /api/endpoints).
+    The setting is read straight from Windows' policy config, about a
+    millisecond per pid. winappaudiorouter's own lookup enumerates every
+    session and reads every device property first, half a second or more per
+    pid, and that work held up the TUI.
     """
-    if _war is None or not pids:
+    if _war is None or not pids or not device_names:
         return {}
+    names = {k.lower(): v for k, v in device_names.items()}
     routes: dict[int, str] = {}
     try:
-        with _war.com.com_initialized():
-            id2name = {d.id: d.name for d in _war.list_output_devices()}
+        with _war.com.com_initialized(), _PolicyConfigFactory() as factory:
             for pid in pids:
                 try:
-                    cur = _war.get_app_output_device(process_id=pid)
-                    did = cur.get(pid) if cur else None
-                    if did in id2name:
-                        routes[pid] = id2name[did]
+                    packed = factory.get_persisted_default_endpoint(
+                        process_id=pid, flow=_RENDER_FLOW, role=_MULTIMEDIA_ROLE
+                    )
                 except Exception:
-                    pass
+                    continue  # no setting, or a process Windows won't answer for
+                name = names.get((_unpack_device_id(packed) or "").lower())
+                if name:
+                    routes[pid] = name
     except Exception:
         pass
     return routes

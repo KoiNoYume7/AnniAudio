@@ -19,6 +19,7 @@
 add_library(audio_core STATIC
     audio_utils.cpp
     AudioMixerMatrix.cpp
+    DriftReader.cpp
     global_hotkeys.cpp
     GroupBus.cpp
     InputProcessor.cpp

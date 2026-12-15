@@ -195,7 +195,7 @@ through its group. No per-app routing and no app restarts are needed.
 - [x] Detect the single virtual output and guide the user through making it the default — 0.8.0 (TUI `O`)
 - [x] A mic path for other apps: the processed mic into a second cable line, whose recording side apps select; low-latency outputs (30 ms instead of 200) — 0.9.0 (TUI `P`, `L`)
 - [ ] Graphical setup in the future GUI
-- [ ] Drift compensation (resampling) instead of skipping ahead, for long-running low-latency paths
+- [x] Drift compensation (resampling) instead of skipping ahead, for long-running low-latency paths — 0.10.0
 - Known limits: apps set to a fixed device (not "Default") bypass it; exclusive-mode streams cannot be captured
 
 **Which virtual device:** our own driver (`driver/`, Phase 1), attestation-signed so it
@@ -219,14 +219,20 @@ that are noticeable. The own driver stays 2.0. Virtual cables: detect third-part
 ones (VB-Cable, VAC) and recommend one; never bundle them.
 
 ### 0.10 — Speed
-- [ ] Low latency (~30 ms) by default on all outputs
-- [ ] Drift correction (adaptive resampling) instead of skipping ahead
+- [x] Low latency (~30 ms) by default on all outputs — 0.10.0
+- [x] Drift correction (adaptive resampling) instead of skipping ahead — 0.10.0
 - [ ] Measure end-to-end latency; target at most 20–30 ms more than plain Windows
-      (Bluetooth adds ~150–200 ms by itself, unavoidably)
-- [ ] TUI responsiveness: a key press is visible within 50 ms on a weak laptop
-      (there is a noticeable delay today). Measure first; then send state deltas
-      instead of the full state every 200 ms, put meters on their own stream, and
-      redraw only changed rows
+      (Bluetooth adds ~150–200 ms by itself, unavoidably). 0.10.0 reports the
+      mixer's own part per output (`bufferMs` + `sourceMs`, about 40 ms plus the
+      capture period); a real measurement needs a free cable line. Getting under
+      the target needs shorter device periods (`IAudioClient3`)
+- [ ] TUI responsiveness: a key press is visible within 50 ms on a weak laptop.
+      0.10.0 measured first: the cost was repainting, not the state messages
+      (2 ms each), so no deltas or separate meter stream; instead only changed
+      rows and widgets repaint, and blocking work left the UI thread. On the
+      desktop PC, key to screen went from 50 ms (median) / 95 ms (90th
+      percentile) to 17 / 40 ms with all meters moving; still to check on the
+      laptop
 
 ### 0.11 — Safety and device following
 - [ ] Engine watchdog that restarts the engine fast

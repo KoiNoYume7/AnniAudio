@@ -39,6 +39,7 @@ from ..client import MixerClient, MixerUnavailable
 from ..mixer_process import find_mixer_processes, kill, start_mixer
 from ..paths import engine_path, live_config_path
 from ..widgets.confirm import ConfirmScreen
+from ..widgets.steady import SteadyStatic
 from ..widgets.style import format_uptime
 from .base import View
 
@@ -60,7 +61,7 @@ class ProcessView(View):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="proc-top"):
-            yield Static(id="proc-info", classes="panel")
+            yield SteadyStatic(id="proc-info", classes="panel")
             with Vertical(id="proc-buttons"):
                 yield Button("Build  b", id="p-build", variant="primary")
                 yield Button("Start  s", id="p-start", variant="success")

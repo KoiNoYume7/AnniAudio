@@ -127,10 +127,14 @@ struct OutputSnapshot {
     // --no-windows-volume, while offline, or if the device has no control).
     bool windowsVolume = true;
     bool windowsVolumeActive = false;
-    // Latency target (ms; 0 = standard, the full device buffer) and the audio
-    // actually queued at the device (ms, runtime; 0 when not rendering).
+    // Latency target (ms; 0 = OutputMixer::kDefaultLatencyMs) and, at runtime
+    // (0 when not rendering): the audio queued at the device, the audio
+    // waiting at the sources feeding it (ms) and the largest clock correction
+    // among those sources (ppm).
     uint32_t latencyMs = 0;
     float bufferMs = 0.0f;
+    float sourceMs = 0.0f;
+    float driftPpm = 0.0f;
     std::vector<GroupId> groupIds;
     float masterPeak = 0.0f;
     float masterRms = 0.0f;
@@ -209,8 +213,9 @@ public:
     // volume (sandbox and test mixers). Per-output settings are kept.
     void setWindowsVolumeEnabled(bool enabled);
 
-    // Latency target for an output: 0 = standard (full 200 ms device buffer),
-    // else kMinLatencyMs..kMaxLatencyMs. See OutputMixer::setLatencyMs.
+    // Latency target for an output: 0 = the default
+    // (OutputMixer::kDefaultLatencyMs), else kMinLatencyMs..kMaxLatencyMs.
+    // See OutputMixer::setLatencyMs.
     bool setOutputLatency(const std::string& outputName, uint32_t ms);
     uint32_t outputLatency(const std::string& outputName) const;
 

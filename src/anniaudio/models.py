@@ -42,6 +42,10 @@ def device_status(j: dict[str, Any]) -> str:
     return status
 
 
+#: What an output's latencyMs of 0 means (OutputMixer::kDefaultLatencyMs).
+DEFAULT_LATENCY_MS = 30
+
+
 @dataclass(frozen=True)
 class Input:
     id: int
@@ -135,8 +139,14 @@ class Output:
     # Follows the device's Windows volume (the setting / in effect right now).
     windows_volume: bool = True
     windows_volume_active: bool = False
-    latency_ms: int = 0  # target; 0 = standard (full device buffer)
+    latency_ms: int = 0  # target; 0 = the default (DEFAULT_LATENCY_MS)
     buffer_ms: float = 0.0  # measured: audio queued at the device
+    source_ms: float = 0.0  # measured: audio waiting at the sources feeding it
+    drift_ppm: float = 0.0  # measured: largest clock correction among them
+
+    @property
+    def effective_latency_ms(self) -> int:
+        return self.latency_ms or DEFAULT_LATENCY_MS
 
     @classmethod
     def from_json(cls, j: dict[str, Any]) -> Output:
@@ -153,6 +163,8 @@ class Output:
             windows_volume_active=bool(j.get("windowsVolumeActive", False)),
             latency_ms=int(j.get("latencyMs", 0)),
             buffer_ms=float(j.get("bufferMs", 0.0)),
+            source_ms=float(j.get("sourceMs", 0.0)),
+            drift_ppm=float(j.get("driftPpm", 0.0)),
         )
 
 

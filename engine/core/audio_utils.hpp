@@ -204,6 +204,18 @@ public:
     // Number of samples available to read from `tail`.
     size_t available(size_t tail) const { return m_head.load() - tail; }
 
+    // Copy `n` samples from absolute index `from` without moving any cursor.
+    // The caller makes sure they have been written and not yet overwritten
+    // (from + n <= head(), head() - from <= capacity()).
+    void peek(float* dst, size_t n, size_t from) const
+    {
+        size_t at = from % m_cap;
+        for (size_t i = 0; i < n; ++i) {
+            dst[i] = m_buf[at];
+            if (++at == m_cap) at = 0;
+        }
+    }
+
     // Read up to `n` samples into `dst`, advancing `tail`. Missing samples are
     // zero-filled. Returns the number of non-silent samples read.
     size_t readOrSilence(float* dst, size_t n, size_t& tail)

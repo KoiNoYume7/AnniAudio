@@ -62,8 +62,11 @@ Audio flows one way: **inputs → groups → outputs**.
   (`maintainDevices()`, every 2 s) re-opens lost or missing devices with back-off
   (5 s doubling to 60 s); a missing output stays in the config as status `offline`
   (unplugged is normal: logged once at info, retries at debug; `error` is for real failures).
-- `GroupBus` bounds each source cursor's lag (`kMaxLagMs`/`kKeepLagMs`): after a
-  stall (sleep/resume) it skips ahead instead of playing seconds late.
+- `GroupBus` reads each source through a `DriftReader` (`engine/core/DriftReader.cpp`):
+  a PI controller plus a 32-tap sinc resampler keep the audio waiting per source on
+  target (`kKeepLagMs`, 10 ms on low-latency outputs) across clock drift; a source
+  that runs dry is waited for (re-primed); only past `kMaxLagMs` (sleep/resume) it
+  skips ahead.
 - `engine/server/` (`audio_server` lib) — httplib HTTP + SSE (+ WebSocket `/api/ws`) server on `127.0.0.1:8850`,
   one `*Routes.cpp` per resource; JSON helpers in `ApiJson.*`.
   SSE broadcasts full state on any `markDirty()`. Full endpoint list in
@@ -76,7 +79,8 @@ Audio flows one way: **inputs → groups → outputs**.
   it from `maintainDevices()` and adds application inputs by exe name.
 - Mic path (`micPath`, `/api/mic-path`, TUI `P`): a group plays into a second cable
   whose recording side apps use as their mic. Outputs have a `latencyMs` target
-  (`OutputMixer`: 0 = standard 200 ms buffer; the mic cable gets 30). API tests
+  (`OutputMixer`: 0 = the default, `kDefaultLatencyMs` = 30; 200 = the whole device
+  buffer). API tests
   only use a cable the live mixer does not rely on (`cable_device` in
   `tests/api/conftest.py`).
 - `engine/core/global_hotkeys.cpp` — Windows `RegisterHotKey` integration loaded by

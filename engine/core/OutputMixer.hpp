@@ -90,15 +90,22 @@ public:
     // Windows volume control).
     bool windowsVolumeLinked() const;
 
-    // How much audio the output keeps queued at the device, in milliseconds.
-    // 0 (standard) fills the whole 200 ms shared buffer: robust, but that much
-    // delay. A low value (a mic cable: 30) keeps only that much queued, never
-    // less than two device periods, and lets each source trail less (see
+    // How much audio the output keeps queued at the device, in milliseconds:
+    // 10..200, never less than two device periods. 0 means kDefaultLatencyMs.
+    // Below kLowLatencyBelowMs each source also keeps less audio waiting (see
     // GroupBus::setLagBounds). Can be changed while running.
+    static constexpr uint32_t kDefaultLatencyMs = 30;
+    static constexpr uint32_t kLowLatencyBelowMs = 100;
     void setLatencyMs(uint32_t ms);
-    uint32_t latencyMs() const;
+    uint32_t latencyMs() const; // the setting; 0 = default
+    uint32_t effectiveLatencyMs() const;
     // Measured: audio queued at the device after each write, smoothed (ms).
     float bufferedMs() const;
+    // Measured: audio waiting at the sources feeding this output (the
+    // average over playing sources, ms), and the largest clock correction
+    // among them (ppm). See DriftReader.
+    float sourceMs() const;
+    float driftPpm() const;
 
     float masterPeak() const;
     float masterRms() const;

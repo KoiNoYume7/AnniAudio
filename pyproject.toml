@@ -91,5 +91,5 @@ files = ["src"]
 python_version = "3.11"
 
 [[tool.mypy.overrides]]
-module = ["winappaudiorouter", "winappaudiorouter.*"]
+module = ["winappaudiorouter", "winappaudiorouter.*", "pycaw", "pycaw.*"]
 ignore_missing_imports = true

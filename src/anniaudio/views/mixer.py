@@ -44,6 +44,7 @@ from textual.widgets import DataTable, Static
 from .. import routing
 from ..client import LatestWins, MixerError
 from ..models import (
+    DEFAULT_LATENCY_MS,
     Application,
     Endpoint,
     Group,
@@ -55,7 +56,9 @@ from ..models import (
 )
 from ..widgets.cards import MetricCard
 from ..widgets.confirm import ConfirmScreen, PickScreen, PromptScreen
+from ..widgets.steady import SteadyStatic
 from ..widgets.style import Tones, fader, gradient, key_hint, level_to_pct, meter
+from ..widgets.table import RowCachedTable
 from ..widgets.topbar import MARK
 from .base import View
 
@@ -88,6 +91,19 @@ def cable_capture_side(render: str, captures: list[str]) -> str | None:
             if c.lower() == want:
                 return c
     return None
+
+
+def latency_line(o: Output) -> str:
+    """The output's latency setting and, while it plays, what is measured."""
+    setting = f"{o.latency_ms} ms" if o.latency_ms else f"{DEFAULT_LATENCY_MS} ms (default)"
+    out = f"latency {setting}"
+    if o.buffer_ms:
+        out += f" · {o.buffer_ms:.0f} ms queued"
+        if o.source_ms:
+            out += f" + {o.source_ms:.0f} ms at the sources"
+        if abs(o.drift_ppm) >= 1:
+            out += f" · clock {o.drift_ppm:+.0f} ppm"
+    return out
 
 
 def mic_caption(ms: MicPathStatus) -> str:
@@ -265,6 +281,8 @@ class MixerView(View):
         self.overlay = Overlay()
         self.expanded: set[int] = set()
         self.endpoints: list[Endpoint] = []
+        self._shown_cells: dict[str, dict[str, tuple[object, ...]]] = {}
+        self._detail_edge = ""
         self.apps: list[Application] = []
         self.configured: dict[int, str] = {}
         self.rules = routing.AppRules()
@@ -289,20 +307,20 @@ class MixerView(View):
                 yield MetricCard("APPS PLAYING", id="card-apps", classes="-warning")
             with Vertical(id="mx-main"):
                 with Vertical(id="mx-groups-panel", classes="panel"):
-                    yield DataTable(
+                    yield RowCachedTable(
                         id="mx-groups",
                         cursor_type="row",
                         zebra_stripes=False,
                         cursor_foreground_priority="renderable",
                     )
                 with Vertical(id="mx-outputs-panel", classes="panel"):
-                    yield DataTable(
+                    yield RowCachedTable(
                         id="mx-outputs",
                         cursor_type="row",
                         zebra_stripes=False,
                         cursor_foreground_priority="renderable",
                     )
-            yield Static(id="mx-detail")
+            yield SteadyStatic(id="mx-detail")
         yield Static(id="mx-offline")
 
     def on_mount(self) -> None:
@@ -391,7 +409,10 @@ class MixerView(View):
         else:
             self.mic_status = None
         pids = [a.pid for a in apps if a.pid and not a.is_input and not a.is_system]
-        self.configured = await asyncio.to_thread(routing.configured_routes, pids)
+        with contextlib.suppress(MixerError):  # cheap; keeps the names current
+            self.endpoints = await self.anni.client.endpoints()
+        names = {e.id: e.name for e in self.endpoints if e.is_render}
+        self.configured = await asyncio.to_thread(routing.configured_routes, pids, names)
         await self.scan_new_apps()
         self.render_tables()
 
@@ -440,9 +461,9 @@ class MixerView(View):
                 rows.append((r.key, pad_cells(cells), 2))
             else:
                 rows.append((r.key, cells, 1))
-        self._fill(self.query_one("#mx-groups", DataTable), rows, "_group_keys")
+        self._fill(self.query_one("#mx-groups", RowCachedTable), rows, "_group_keys")
         self._fill(
-            self.query_one("#mx-outputs", DataTable),
+            self.query_one("#mx-outputs", RowCachedTable),
             [(f"o:{o.name}", self.output_cells(o, st), 1) for o in st.outputs],
             "_output_keys",
         )
@@ -513,22 +534,35 @@ class MixerView(View):
 
     def _fill(
         self,
-        table: DataTable[object],
+        table: RowCachedTable,
         rows: list[tuple[str, tuple[object, ...], int]],
         attr: str,
     ) -> None:
-        """Rows are (key, cells, height). Same keys: update cells in place."""
+        """Rows are (key, cells, height). Same keys: update changed cells in place.
+
+        Cells that did not change are left alone, and RowCachedTable repaints
+        only the rows that did: a state message that changes nothing visible
+        costs no redraw, and a moving meter redraws its own row only.
+        """
         keys = [k for k, _, _ in rows]
         cols = [c.key for c in table.columns.values()]
+        shown: dict[str, tuple[object, ...]] = self._shown_cells.setdefault(attr, {})
         if keys == getattr(self, attr):
+            changes: list[tuple[str, str, object]] = []
             for key, cells, _ in rows:
-                for col, val in zip(cols, cells, strict=False):
-                    table.update_cell(key, col, val)
+                before = shown.get(key, ())
+                for n, (col, val) in enumerate(zip(cols, cells, strict=False)):
+                    if n >= len(before) or before[n] != val:
+                        changes.append((key, str(col.value), val))
+                shown[key] = cells
+            table.set_cells(changes)
             return
         selected = self._selected_key(table)
         table.clear()
+        shown.clear()
         for key, cells, height in rows:
             table.add_row(*cells, key=key, height=height)
+            shown[key] = cells
         setattr(self, attr, keys)
         if selected in keys:
             table.move_cursor(row=keys.index(selected), animate=False)
@@ -705,13 +739,8 @@ class MixerView(View):
             t.append(target.name, style=f"bold {tn.foreground}")
             t.append(f"\nmaster {target.master:.0f}%", style=tn.foreground)
             t.append("   muted" if target.muted else "", style=tn.error)
-            if target.latency_ms or target.buffer_ms:
-                t.append(
-                    f"\nlatency {f'{target.latency_ms} ms' if target.latency_ms else 'standard'}"
-                    + (f" · {target.buffer_ms:.0f} ms queued" if target.buffer_ms else ""),
-                    style=tn.muted,
-                )
-                t.append("   L: change", style=tn.faint)
+            t.append(f"\n{latency_line(target)}", style=tn.muted)
+            t.append("   L: change", style=tn.faint)
             if target.windows_volume_active:
                 t.append("   = Windows volume", style=tn.muted)
             elif target.windows_volume and target.status == "offline":
@@ -771,7 +800,9 @@ class MixerView(View):
             )
             if a.window_title:
                 t.append(f"\n{a.window_title}", style=tn.faint)
-        detail.styles.border_left = ("tall", edge)
+        if self._detail_edge != edge:  # setting a style repaints, even to the same value
+            self._detail_edge = edge
+            detail.styles.border_left = ("tall", edge)
         detail.update(t)
 
     @on(DataTable.RowHighlighted)
@@ -1311,9 +1342,9 @@ class MixerView(View):
             return
         val = await self.app.push_screen_wait(
             PromptScreen(
-                "Latency in ms (0 = standard)",
+                f"Latency in ms (0 = default, {DEFAULT_LATENCY_MS})",
                 str(o.latency_ms),
-                hint="standard queues 200 ms: robust, but late · 30 suits a mic or games · 10–200",
+                hint="10–200 · lower reacts faster · 200 is the most robust (Windows' own buffer)",
             )
         )
         if val is None or not val.strip():
@@ -1324,14 +1355,16 @@ class MixerView(View):
             self.app.notify(f"Not a whole number: {val}", severity="error")
             return
         if ms != 0 and not 10 <= ms <= 200:
-            self.app.notify("Use 0 (standard) or 10–200 ms.", severity="error")
+            self.app.notify("Use 0 (default) or 10–200 ms.", severity="error")
             return
         try:
             await self.anni.client.set_master(o.name, latency_ms=ms)
         except MixerError as e:
             self.anni.report_error(e)
             return
-        self.app.notify(f"{o.name}: latency {f'{ms} ms' if ms else 'standard'}")
+        self.app.notify(
+            f"{o.name}: latency {f'{ms} ms' if ms else f'default ({DEFAULT_LATENCY_MS} ms)'}"
+        )
 
     @work(exclusive=True, group="mx-dialog")
     async def action_mic_path(self) -> None:
@@ -1840,7 +1873,7 @@ class MixerHelp(ModalScreen[None]):
 [b]S[/b] scenes   [b]s[/b] save preset   [b]R[/b] refresh devices/apps
 [b]O[/b] one-cable mode: every app plays into one cable; new apps join a group by themselves
 [b]W[/b] output follows its Windows volume (default) or keeps its own
-[b]L[/b] output latency: standard (200 ms, robust) or low (e.g. 30 ms)
+[b]L[/b] output latency (default 30 ms; up to 200 ms, the most robust)
 [b]P[/b] mic path: your processed mic into a cable that apps use as their microphone
 
 [dim]Per-app routing only takes effect when the app restarts its audio stream.[/dim]"""

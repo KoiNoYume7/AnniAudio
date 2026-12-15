@@ -149,10 +149,25 @@ def meter(t: Tones, level: float, width: int = 12) -> Text:
         if i < filled:
             pos = (i + 1) / width
             colour = t.error if pos > 0.95 else t.warning if pos > 0.8 else t.success
-            out.append("▮", style=colour)
         else:
-            out.append("▮", style=t.border)
+            colour = t.border
+        _append_run(out, "▮", colour)
     return out
+
+
+def _append_run(out: Text, char: str, style: str) -> None:
+    """Append one character, extending the last span when the style repeats.
+
+    One span per colour run instead of one per character: meters and faders
+    are redrawn several times a second, and span count is what Rich pays for.
+    """
+    spans = out.spans
+    end = len(out)
+    out.append(char)
+    if spans and spans[-1].end == end and spans[-1].style == style:
+        spans[-1] = spans[-1]._replace(end=end + len(char))
+    else:
+        out.stylize(style, end, end + len(char))
 
 
 def fader(
@@ -165,12 +180,12 @@ def fader(
     out = Text()
     for i in range(width):
         if i == knob:
-            out.append("●", style=t.faint if muted else f"bold {t.foreground}")
+            _append_run(out, "●", t.faint if muted else f"bold {t.foreground}")
         elif i < knob:
             colour = t.faint if muted else (t.warning if 0 <= unity < i else t.primary)
-            out.append("━", style=colour)
+            _append_run(out, "━", colour)
         else:
-            out.append("┊" if i == unity else "─", style=t.border_focus if i == unity else t.border)
+            _append_run(out, "┊" if i == unity else "─", t.border_focus if i == unity else t.border)
     return out
 
 

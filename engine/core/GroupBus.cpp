@@ -37,7 +37,7 @@ void GroupBus::addInput(InputProcessor& input)
     }
     auto s = std::make_shared<Source>();
     s->input = &input;
-    s->readCursor = input.outputRing().head();
+    s->reader.reset(input.outputRing());
     sources_.push_back(s);
 }
 
@@ -108,24 +108,32 @@ void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels
     auto& local = sources_;
 
     const uint32_t srcCh = InputProcessor::kProcessingChannels;
+    static_assert(InputProcessor::kProcessingRate == DriftReader::kRate);
+    static_assert(InputProcessor::kProcessingChannels == DriftReader::kChannels);
     const size_t needSamples = static_cast<size_t>(frames) * srcCh;
-    // Sources are produced at the fixed processing rate; bound how far each
-    // cursor may trail the producer (see MultiReaderRingBuffer::readBounded).
-    const size_t samplesPerMs = static_cast<size_t>(InputProcessor::kProcessingRate) * srcCh / 1000;
-    const size_t maxLag = needSamples + samplesPerMs * maxLagMs_.load();
-    const size_t keepLag = needSamples + samplesPerMs * keepLagMs_.load();
+    const DriftReader::Bounds bounds{ keepLagMs_.load(), maxLagMs_.load() };
 
+    double fillSum = 0.0;
+    double worstPpm = 0.0;
+    uint32_t playing = 0;
     for (auto& s : local) {
         if (!s || !s->input) continue;
         auto& ring = s->input->outputRing();
-        if (s->srcBuf.size() < needSamples) s->srcBuf.resize(needSamples + static_cast<size_t>(srcCh) * 2);
+        if (s->srcBuf.size() < needSamples) s->srcBuf.resize(needSamples);
 
-        bool resynced = false;
-        size_t gotSamples =
-            ring.readBounded(s->srcBuf.data(), needSamples, s->readCursor, maxLag, keepLag, resynced);
-        if (resynced) resyncs_.fetch_add(1, std::memory_order_relaxed);
-        uint32_t gotFrames = static_cast<uint32_t>(gotSamples / srcCh);
+        const uint32_t gotFrames = s->reader.read(ring, s->srcBuf.data(), frames, bounds);
+        if (const uint64_t n = s->reader.resyncs(); n != s->resyncsSeen) {
+            resyncs_.fetch_add(n - s->resyncsSeen, std::memory_order_relaxed);
+            s->resyncsSeen = n;
+        }
+        if (const uint64_t n = s->reader.underruns(); n != s->underrunsSeen) {
+            underruns_.fetch_add(n - s->underrunsSeen, std::memory_order_relaxed);
+            s->underrunsSeen = n;
+        }
         if (gotFrames == 0) continue;
+        fillSum += s->reader.fillMs();
+        if (std::fabs(s->reader.correctionPpm()) > std::fabs(worstPpm)) worstPpm = s->reader.correctionPpm();
+        ++playing;
 
         const float* src = s->srcBuf.data();
         if (channels == 2 && srcCh == 2) {
@@ -160,6 +168,8 @@ void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels
         if (a > maxAbs) maxAbs = a;
         sumSq += dst[i] * dst[i];
     }
+    fillMs_.store(playing ? static_cast<float>(fillSum / playing) : 0.0f);
+    driftPpm_.store(static_cast<float>(worstPpm));
     peak_.store(maxAbs);
     rms_.store(totalSamples > 0 ? std::sqrt(sumSq / static_cast<float>(totalSamples)) : 0.0f);
 

@@ -16,6 +16,36 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.10.0] - unreleased
+
+### Changed
+- **Low latency by default.** An output's `latencyMs` of `0` now means 30 ms
+  queued at the device instead of the whole 200 ms buffer; outputs below 100 ms
+  also keep less audio waiting per source (10 ms). Existing configs with `0`
+  get the new default; set `200` for the old, most robust behaviour (TUI `L`).
+- **Clock drift is corrected instead of skipped.** Capture and render devices
+  run on slightly different clocks. Each source is now played very slightly
+  faster or slower (a 32-tap sinc resampler steered by a PI controller, within
+  ±2000 ppm: inaudible, flat to 18 kHz), so the audio waiting stays on target:
+  no growing delay, no periodic skips, no slow running dry. A source that stops
+  is waited for and resumes cleanly; a late packet makes that source keep a few
+  ms more in hand; only a long stall (sleep/resume) still skips ahead. On real
+  devices the correction settles within about a minute.
+- **The TUI reacts about three times faster.** Measured against a sandbox with
+  all meters moving, a key press reaches the screen in 17 ms instead of 50
+  (median; 90th percentile 40 instead of 95). Only table rows and widgets whose
+  content changed are repainted (Textual redrew whole tables, and every status
+  update forced a full-screen layout), meters and faders render with a few
+  colour runs instead of one span per character, and two hidden costs left the
+  UI thread: looking up per-app routes took half a second per app (now about a
+  millisecond, read straight from Windows), and every HTTP request searched the
+  disk for a module that is not installed.
+
+### Added
+- `GET /api/state` outputs report `sourceMs` (audio waiting at the sources
+  feeding the output) and `driftPpm` (the clock correction); the TUI's output
+  detail line shows them with the measured device buffer.
+
 ## [0.9.1] - unreleased
 
 ### Added

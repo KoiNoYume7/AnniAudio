@@ -31,6 +31,7 @@ from textual.containers import Horizontal
 from textual.widgets import Checkbox, RichLog, Static
 
 from ..models import MixerState
+from ..widgets.steady import SteadyStatic
 from ..widgets.style import Tones
 from .base import View
 
@@ -114,7 +115,7 @@ class EventsView(View):
     def compose(self) -> ComposeResult:
         with Horizontal(id="ev-bar", classes="toolbar"):
             yield Checkbox("Show meter-only events", value=False, id="ev-noisy")
-            yield Static(id="ev-count")
+            yield SteadyStatic(id="ev-count")
         yield RichLog(id="ev-log", wrap=True, max_lines=5000, classes="panel")
 
     def on_mount(self) -> None:

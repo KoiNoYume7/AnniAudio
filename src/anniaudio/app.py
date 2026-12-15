@@ -49,6 +49,7 @@ from .models import Health, LogEntry, MixerState
 from .paths import DEFAULT_PORT
 from .views.base import View
 from .widgets.nav import VIEWS, NavItem
+from .widgets.steady import SteadyStatic
 from .widgets.style import format_uptime, tones
 from .widgets.topbar import TopBar
 
@@ -124,7 +125,7 @@ class AnniAudioApp(AnniApp):
                     yield NavItem(info)
                 yield Static(classes="side-spacer")
                 yield Static("ENGINE", classes="side-heading")
-                yield Static(id="side-engine")
+                yield SteadyStatic(id="side-engine")
             with ContentSwitcher(initial=self._start_view, id="views"):
                 yield MixerView(id="mixer")
                 yield LogsView(id="logs")

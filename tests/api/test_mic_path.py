@@ -176,14 +176,19 @@ def test_latency_validation(api, out):
 
 
 def test_latency_is_what_is_queued(api, cable_device):
-    """Standard keeps the whole 200 ms device buffer queued; a 30 ms target
-    keeps about 30 ms. Measured on the cable, playing silence."""
+    """The default (0) keeps about 30 ms queued at the device, 200 keeps the
+    whole device buffer. Measured on the cable, playing silence."""
     api.post("/api/outputs", json={"name": cable_device})
     api.post("/api/groups", json={"name": "Probe", "outputIds": [cable_device]})
     assert wait_for(lambda: output(api, cable_device)["status"] == "active")
-    assert wait_for(lambda: output(api, cable_device)["bufferMs"] > 150, timeout=5)
-    api.post("/api/outputs/master", json={"name": cable_device, "latencyMs": 30})
+    assert output(api, cable_device)["latencyMs"] == 0
     assert wait_for(lambda: 0 < output(api, cable_device)["bufferMs"] <= 45, timeout=5)
+    api.post("/api/outputs/master", json={"name": cable_device, "latencyMs": 200})
+    assert wait_for(lambda: output(api, cable_device)["bufferMs"] > 150, timeout=5)
+    api.post("/api/outputs/master", json={"name": cable_device, "latencyMs": 0})
+    assert wait_for(lambda: 0 < output(api, cable_device)["bufferMs"] <= 45, timeout=5)
+    o = output(api, cable_device)
+    assert "sourceMs" in o and "driftPpm" in o
 
 
 def test_default_recording_device_validation(api):
