@@ -200,11 +200,110 @@ through its group. No per-app routing and no app restarts are needed.
 
 **Which virtual device:** our own driver (`driver/`, Phase 1), attestation-signed so it
 installs without test mode. A single silent output is the simplest form of that driver.
-This is deliberately **later** (v2.0 territory). Third-party cables (VB-CABLE allows
-bundling under its donationware terms) are on the bench for shipping: not planned,
-kept only as a fallback option. The mode itself works with any silent output, so it
+This is deliberately **later** (v2.0 territory). Until then AnniAudio detects
+third-party cables (VB-Cable, VAC) and recommends one, but never bundles them (see
+[Road to 1.0](#road-to-10)). The mode itself works with any silent output, so it
 is developed and tested now with an installed virtual cable (Muzychenko VAC), or any
 enabled output nobody listens to (e.g. a TV muted with its own remote).
+
+---
+
+## Road to 1.0
+
+**1.0 means:** the SemVer promise holds (control API, config format and behaviour
+are frozen), and someone other than the author can install AnniAudio, set it up
+without the TUI or the docs, and use it daily without surprises.
+
+**Goal:** Windows audio, but better, with as few tradeoffs as possible and none
+that are noticeable. The own driver stays 2.0. Virtual cables: detect third-party
+ones (VB-Cable, VAC) and recommend one; never bundle them.
+
+### 0.10 — Speed
+- [ ] Low latency (~30 ms) by default on all outputs
+- [ ] Drift correction (adaptive resampling) instead of skipping ahead
+- [ ] Measure end-to-end latency; target at most 20–30 ms more than plain Windows
+      (Bluetooth adds ~150–200 ms by itself, unavoidably)
+- [ ] TUI responsiveness: a key press is visible within 50 ms on a weak laptop
+      (there is a noticeable delay today). Measure first; then send state deltas
+      instead of the full state every 200 ms, put meters on their own stream, and
+      redraw only changed rows
+
+### 0.11 — Safety and device following
+- [ ] Engine watchdog that restarts the engine fast
+- [ ] Automatic fallback of the Windows default output and recording devices to real
+      devices on a crash, quit or uninstall (in one-cable mode anything else means
+      total silence)
+- [ ] "Default headphones/speakers" output targets that follow plugging and
+      Bluetooth the way Windows does
+- [ ] Per-app volume and mute inside groups (parity with the Windows volume mixer)
+
+### 0.12 — GUI technology decision + simple mode
+- [ ] Choose the GUI technology
+- [ ] Simple mode: groups, outputs, meters, mute, scenes
+
+### 0.13 — Tray, background, volume keys, setup wizard
+- [ ] Tray icon and background running
+- [ ] Volume keys: catch the media volume keys system-wide (low-level keyboard
+      hook), with a fallback that watches the one-cable device's endpoint volume,
+      redirects changes to the selected group and resets the cable
+- [ ] Own on-screen overlay
+- [ ] Group selection: modifier + volume key cycles groups, quick buttons, optional
+      "follow the focused app"
+- [ ] First-run wizard: default groups Game / Chat / Music / Media / System, cable
+      detection, one-cable mode, mic path
+- [ ] Automatic app classification: game install paths (`steamapps\common`, Epic,
+      GOG, Xbox), the launcher parent process, Windows' game detection list
+      (feasibility to check), built-in rules for well-known apps
+- [ ] Unknown apps go to the default group (never silent), with an overlay notice
+      "X → Group · change"; choices are remembered
+
+### 0.14 — Installer and distribution
+- [ ] Installer (technology still open)
+- [ ] App code signing (check Microsoft's signing service for individuals; avoids
+      SmartScreen warnings)
+- [ ] Update notice
+- [ ] "Save diagnostic report" button (no telemetry)
+- [ ] User docs: getting started, FAQ
+
+### 0.15 — Hardening
+- [ ] Resource budget: under 1–2 % CPU when idle, processing paused when silent,
+      battery friendly
+- [ ] Sleep/resume, format changes, Windows updates resetting defaults, fast user
+      switching, anti-cheat games
+- [ ] Config format versioning with migration
+- [ ] API review: rename oddities (e.g. `POST /api/outputs/master` now also carries
+      `latencyMs` and `windowsVolume`), then freeze
+
+### 1.0-rc — Beta
+- [ ] Beta testers and daily use; fixes only
+- [ ] Testers organised by the author, tech-savvy and non-technical: round 1
+      (tech-savvy) from 0.13, round 2 (everyone) from the RC
+- [ ] Feedback through one channel (a GitHub issue form or a chat) plus diagnostic
+      reports
+
+### CI (spread over the path; safety-critical)
+- [ ] Self-hosted runner in a Hyper-V VM with a virtual cable: GitHub runners have no
+      audio devices and skip the audio tests (not the author's daily PC)
+- [ ] Until then, a job summary that lists the skipped tests
+- [ ] Nightly soak test: 30–60 min of sandbox churn, watching for crashes, memory
+      growth and lost autosaves
+- [ ] Performance budgets that fail CI (idle CPU, buffered latency, API response time)
+- [ ] ASan build of the engine and unit tests; static analysis (MSVC `/analyze` or
+      clang-tidy)
+- [ ] Fuzzing of API input
+- [ ] CodeQL and Dependabot
+- [ ] Zero-flake rule: rerun a failure once and report tests that pass on retry,
+      never hide them (the 0.9.1 autosave bug looked like a flaky test)
+- [ ] Branch protection on `main` requiring CI
+- [ ] Later: installer install/uninstall test in a fresh VM
+- Failure notifications: GitHub email plus the GitHub mobile app
+
+### After 1.0
+- Translations (the GUI is prepared for them from the start)
+- Advanced matrix view in the GUI
+- Loupedeck action artwork
+- Own driver (2.0)
+- Per-output HRTF virtualization (Phase 3 Stage D)
 
 ---
 

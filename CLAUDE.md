@@ -236,8 +236,15 @@ and API. That drives the GUI (to be built from scratch; the Electron stub was
 removed in 0.3.0), installer, background service, and auto-updater work in later
 phases.
 
-Near-term open items, roughly ranked: per-output HRTF virtualization / Windows Sonic replacement (needs multi-channel
-output/virtual driver work); Loupedeck action artwork/icons; a graphical mixer;
-driver signing + installer — the installer technology has not been chosen (NSIS,
-WiX, and Inno Setup are candidates) and the driver-signing cost (EV cert + MS
-attestation) is the real barrier to shipping to other users. See `docs/ROADMAP.md`.
+The plan to 1.0 is in `docs/ROADMAP.md` ("Road to 1.0"). 1.0 means the SemVer
+promise (control API, config format and behaviour frozen) and that someone else can
+install it, set it up without the TUI or docs, and use it daily without surprises.
+The path: 0.10 speed (low latency by default, drift correction, TUI responsiveness);
+0.11 safety and device following (watchdog, default-device fallback, follow
+plugging/Bluetooth, per-app volume); 0.12 GUI technology + simple mode; 0.13 tray,
+volume keys, setup wizard, app classification; 0.14 installer, code signing,
+diagnostics, user docs; 0.15 hardening and the API freeze; then a 1.0-rc beta. CI
+work runs alongside (self-hosted audio runner, soak tests, performance budgets,
+zero-flake rule). Third-party cables are detected and recommended, never bundled;
+the own driver, per-output HRTF, the Advanced matrix view and translations come
+after 1.0.
