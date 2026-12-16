@@ -144,7 +144,7 @@ better than Windows Sonic.
 
 ## Phase 5 — UI
 
-**Stack: not chosen yet** (the early Electron stub was removed in 0.3.0). Whatever it is, it talks to the same REST API, SSE and WebSocket as every other client — no special IPC needed.
+**Stack: WinUI 3 with C# on .NET 10** (chosen in 0.12.0, see [decision 0003](decisions/0003-gui-technology.md); the early Electron stub was removed in 0.3.0). It talks to the same REST API and WebSocket as every other client — no special IPC needed. See [GUI.md](GUI.md).
 
 **Goal:** A control panel that's actually good to use.
 
@@ -158,7 +158,7 @@ better than Windows Sonic.
 - [ ] System tray icon — quick mute, preset switch, open UI
 - [ ] Settings page — API port, startup behavior, device defaults
 
-**UX philosophy:** Phase 5 is about building a product for *everyone*, not just enthusiasts. The default experience should be as simple as the Windows 11 Sound settings (pick an output, mute what you don't want, done), with an optional **Advanced** mode that exposes the full routing matrix, per-app sends, DSP chain, and API. The TUI and Loupedeck plugin remain the power-user surfaces.
+**UX philosophy:** Phase 5 is about building a product for *everyone*, not just enthusiasts. The default experience should be as simple as the Windows 11 Sound settings (pick an output, mute what you don't want, done), with an optional **Advanced** mode that exposes the full routing matrix, per-app sends, DSP chain, and API. The GUI reaches full mixer parity with the TUI before 1.0 (0.14); after that the TUI is the developer tool and the Loupedeck plugin a control surface.
 
 **Exit criteria:** The UI exposes every feature and is genuinely pleasant to use.
 
@@ -212,10 +212,13 @@ enabled output nobody listens to (e.g. a TV muted with its own remote).
 
 **1.0 means:** the SemVer promise holds (control API, config format and behaviour
 are frozen), and someone other than the author can install AnniAudio, set it up
-without the TUI or the docs, and use it daily without surprises.
+without the TUI or the docs, and use it daily without surprises. The GUI does
+everything the TUI's Mixer view does; the TUI stays as the developer tool (logs,
+checks, engine, events, API console).
 
 **Goal:** Windows audio, but better, with as few tradeoffs as possible and none
-that are noticeable. The own driver stays 2.0. Virtual cables: detect third-party
+that are noticeable. The own driver's signed single cable is needed for the tester
+alpha; the full driver (several cables) comes after 1.0. Virtual cables: detect third-party
 ones (VB-Cable, VAC) and recommend one; never bundle them.
 
 ### 0.10 — Speed
@@ -249,15 +252,16 @@ ones (VB-Cable, VAC) and recommend one; never bundle them.
 - [x] Automatic fallback of the Windows default output and recording devices to real
       devices on a crash or quit (in one-cable mode anything else means total
       silence), taken back when the engine runs again (0.11.0). The uninstall
-      case comes with the installer (0.14)
+      case comes with the installer (0.15)
 - [x] "Default headphones/speakers" output targets that follow plugging and
       Bluetooth the way Windows does (0.11.1: the `Automatic output`)
 - [x] Per-app volume and mute inside groups (parity with the Windows volume mixer;
       0.11.2: an input's own level, or Windows' per-app volume for apps on a cable)
 
 ### 0.12 — GUI technology decision + simple mode
-- [ ] Choose the GUI technology
-- [ ] Simple mode: groups, outputs, meters, mute, scenes
+- [x] Choose the GUI technology (0.12.0: WinUI 3 / C# on .NET 10, [decision 0003](decisions/0003-gui-technology.md))
+- [x] Simple mode: groups, outputs, meters, mute, scenes (0.12.0; the C# API
+      client is shared with the Loupedeck plugin)
 
 ### 0.13 — Tray, background, volume keys, setup wizard
 - [ ] Tray icon and background running
@@ -272,18 +276,38 @@ ones (VB-Cable, VAC) and recommend one; never bundle them.
 - [ ] Automatic app classification: game install paths (`steamapps\common`, Epic,
       GOG, Xbox), the launcher parent process, Windows' game detection list
       (feasibility to check), built-in rules for well-known apps
+- [ ] "Copy logs / diagnostics" button in the GUI (no telemetry), early so testers
+      can send what went wrong
 - [ ] Unknown apps go to the default group (never silent), with an overlay notice
       "X → Group · change"; choices are remembered
 
-### 0.14 — Installer and distribution
+### 0.14 — GUI: full mixer parity with the TUI
+Everything the TUI's Mixer view can do, in the GUI: simple mode stays the default,
+an **Advanced** view holds the rest. Developer views (Logs, Checks, Engine, Events,
+API console) stay TUI-only.
+- [ ] Groups: add, rename, delete, colour, cable
+- [ ] Outputs: add, remove, latency target, Windows-volume following, the
+      Automatic output's device order
+- [ ] Inputs: add device and application inputs, per-app level inside groups,
+      denoise, EQ preset, spatial position
+- [ ] Routing: which inputs feed which group, which groups play on which output,
+      send gains per output
+- [ ] Apps: assign running apps to groups (per-app routing), app rules and the
+      ignore list, the route-mismatch warning
+- [ ] Scenes: save, apply, delete; presets
+- [ ] Mic path, single-cable mode, Windows default devices
+- [ ] Latency and health readouts (path latency, glitches, device state)
+- [ ] A parity check: a list of the TUI's mixer actions, each mapped to its GUI
+      place, kept in `docs/GUI.md`
+
+### 0.15 — Installer and distribution
 - [ ] Installer (technology still open)
 - [ ] App code signing (check Microsoft's signing service for individuals; avoids
       SmartScreen warnings)
 - [ ] Update notice
-- [ ] "Save diagnostic report" button (no telemetry)
 - [ ] User docs: getting started, FAQ
 
-### 0.15 — Hardening
+### 0.16 — Hardening
 - [ ] Resource budget: under 1–2 % CPU when idle, processing paused when silent,
       battery friendly
 - [ ] Sleep/resume, format changes, Windows updates resetting defaults, fast user
@@ -294,10 +318,16 @@ ones (VB-Cable, VAC) and recommend one; never bundle them.
 
 ### 1.0-rc — Beta
 - [ ] Beta testers and daily use; fixes only
-- [ ] Testers organised by the author, tech-savvy and non-technical: round 1
-      (tech-savvy) from 0.13, round 2 (everyone) from the RC
-- [ ] Feedback through one channel (a GitHub issue form or a chat) plus diagnostic
-      reports
+- [ ] Closed tester alpha once install is customer-grade: the installer plus the
+      own signed driver, so single-cable mode works without a third-party cable
+      (decisions 0001, 0002)
+- [ ] Mixed tester setups on purpose: no cable at all, Bluetooth headphones,
+      USB headset, several outputs
+- [ ] Own driver ready for testers: EV certificate and Microsoft attestation
+      signing (check whether an individual can get one), safety tests in a VM,
+      an uninstaller that removes only what it installed
+- [ ] Feedback through one channel (a GitHub issue form or a chat) plus
+      diagnostic reports
 
 ### CI (spread over the path; safety-critical)
 - [ ] Self-hosted runner in a Hyper-V VM with a virtual cable: GitHub runners have no
@@ -318,9 +348,11 @@ ones (VB-Cable, VAC) and recommend one; never bundle them.
 
 ### After 1.0
 - Translations (the GUI is prepared for them from the start)
-- Advanced matrix view in the GUI
+- Drag-and-drop matrix view in the GUI (the Advanced view in 0.14 covers every
+  setting; this is the visual wiring on top)
 - Loupedeck action artwork
-- Own driver (2.0)
+- Own driver: the signed cable for single-cable mode is needed for the alpha;
+  the full driver (several cables, mic path) stays after 1.0
 - Per-output HRTF virtualization (Phase 3 Stage D)
 
 ---

@@ -10,6 +10,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 | Document | What's in it |
 |---|---|
+| [GUI.md](GUI.md) | The GUI (WinUI 3): simple mode, command line, how it is built |
 | [TUI.md](TUI.md) | The Textual TUI: Mixer view, developer views, every key |
 | [CONFIG.md](CONFIG.md) | Config files and where they live: mixers, scenes, app rules, hotkeys, EQ presets, cables |
 | [MIXER-CONTROL-API.md](MIXER-CONTROL-API.md) | The control API (REST, SSE, WebSocket) with every endpoint |

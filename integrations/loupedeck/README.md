@@ -12,7 +12,8 @@ API.
 
 ## What it does
 
-The plugin is a pure API client — it never touches audio directly. It mirrors live
+The plugin is a pure API client — it never touches audio directly. Its requests
+go through the shared C# client in `gui/AnniAudio.Client` (also used by the GUI). It mirrors live
 mixer state in real time and updates automatically when groups/outputs/scenes are
 added, removed, or renamed.
 

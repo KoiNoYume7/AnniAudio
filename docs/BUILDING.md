@@ -136,13 +136,15 @@ py -m venv .venv --system-site-packages
 |---|---|
 | `lint` | ruff (lint + format), mypy `--strict` on `src/`, licence headers, clang-format |
 | `build` | `cmake --build` of the engine, `anniaudioctl` and the unit tests |
+| `gui` | `dotnet build gui/AnniAudio.slnx`: the GUI, the shared C# client and its tests |
 | `unit` | `anniaudio-unit-tests.exe` |
 | `dsp` | the automatic POCs (needs `-DBUILD_TESTS=ON`) |
 | `api` | `tests/api`: the control API against a sandbox mixer |
 | `tui` | `tests/tui`: the API client and the TUI, driven by Textual's Pilot |
+| `gui-tests` | `tests/gui`: the C# client and the GUI window (rendered off-screen) against a sandbox mixer |
 
-Run one suite with `.\anniaudio.bat check unit` (or `lint`, `build`, `dsp`, `api`,
-`tui`). `python -m pytest` runs the Python suites directly; `ANNI_ENGINE` points
+Run one suite with `.\anniaudio.bat check unit` (or `lint`, `build`, `gui`, `dsp`,
+`api`, `tui`, `gui-tests`). `python -m pytest` runs the Python suites directly; `ANNI_ENGINE` points
 them at a different `anniaudio-engine.exe`.
 
 **The tests never touch your live mixer or play sound.** Each one starts a
@@ -178,11 +180,22 @@ Windows runner with Anni checked out next to the repo:
 - **Lint**: ruff, mypy, licence headers and the project consistency tests.
 - **Engine build and tests**: downloads and verifies the RNNoise model, checks
   C++ formatting (clang-format pinned to 19.1.5), builds the engine, runs the
-  unit tests, then the API and TUI suites against sandbox mixers.
+  unit tests, builds the GUI (.NET 10), then the API, TUI and GUI suites against
+  sandbox mixers.
 
 The runner has no audio devices, so device-dependent tests are skipped there:
 run `.\anniaudio.bat check` locally before committing. The Loupedeck plugin and
 the driver are not built in CI (they need the Logi Plugin Service and the WDK).
+
+## GUI
+
+```powershell
+dotnet build gui\AnniAudio.slnx -c Release
+```
+
+Needs the .NET 10 SDK; the Windows App SDK comes from NuGet on the first build.
+The app lands in `gui\AnniAudio.Gui\bin\Release\net10.0-windows10.0.22621.0\win-x64\AnniAudio.exe`
+(`.\anniaudio-gui.bat` starts it). See [GUI.md](GUI.md).
 
 ## Loupedeck plugin
 
@@ -191,6 +204,8 @@ dotnet build integrations\loupedeck\src\AnniAudioMixerPlugin.csproj -c Release
 ```
 
 Needs the .NET 10 SDK and an installed Logi Plugin Service (for `PluginApi.dll`).
+It builds the shared client (`gui/AnniAudio.Client`) too and ships its dll
+next to the plugin.
 The post-build step registers the build with the service and hot-reloads it; add
 `-p:LinkPlugin=false` to build without touching the service. See
 [integrations/loupedeck/README.md](../integrations/loupedeck/README.md).

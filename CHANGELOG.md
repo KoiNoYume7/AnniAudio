@@ -16,6 +16,33 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.12.0] - unreleased
+
+### Added
+- **The GUI.** A Windows 11 window for everyday mixing (WinUI 3, C# on
+  .NET 10; why in `docs/decisions/0003-gui-technology.md`). Simple mode: one
+  row per group and per output with fader, live meter and mute, and the saved
+  scenes as buttons. Follows the Windows theme and accent colour, with Mica.
+  Live over the WebSocket, reconnects by itself, says when the mixer isn't
+  running. Start it with `anniaudio-gui.bat`; see `docs/GUI.md`.
+- Decision records in `docs/decisions/`: what was tried or weighed and what
+  was decided. 0001: muting an app in Windows also mutes its capture, so
+  single-cable mode still needs a cable. 0002: no capture through an APO
+  (too fragile); the own driver provides the cable. 0003: the GUI technology.
+- A shared C# API client (`gui/AnniAudio.Client`) used by the GUI and the
+  Loupedeck plugin.
+- Checks: `gui` (builds the GUI, the client and its tests) and `gui-tests`
+  (the client and the window against a sandbox mixer); CI builds and runs them.
+
+### Changed
+- Roadmap: a closed tester alpha once install is customer-grade (installer
+  plus the own signed driver for single-cable mode), with mixed tester setups;
+  the "Copy logs / diagnostics" button moves to 0.13. The GUI reaches full
+  mixer parity with the TUI before 1.0 (new 0.14, Advanced view); the
+  installer moves to 0.15 and hardening to 0.16.
+- The Loupedeck plugin sends its requests through the shared client (same
+  behaviour; `AnniAudio.Client.dll` ships next to the plugin).
+
 ## [0.11.2] - unreleased
 
 ### Added

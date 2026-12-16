@@ -63,6 +63,33 @@ def build_dir() -> Path:
     return Path(os.environ.get("ANNI_BUILD_DIR", repo_root() / "build"))
 
 
+def gui_path() -> Path:
+    """The GUI executable (Release build of gui/AnniAudio.Gui); may not exist."""
+    return (
+        repo_root()
+        / "gui"
+        / "AnniAudio.Gui"
+        / "bin"
+        / "Release"
+        / "net10.0-windows10.0.22621.0"
+        / "win-x64"
+        / "AnniAudio.exe"
+    )
+
+
+def client_tests_path() -> Path:
+    """The shared C# client's test program (gui/AnniAudio.Client.Tests)."""
+    return (
+        repo_root()
+        / "gui"
+        / "AnniAudio.Client.Tests"
+        / "bin"
+        / "Release"
+        / "net10.0"
+        / "AnniAudio.Client.Tests.exe"
+    )
+
+
 def _base(env: str, fallback: str) -> Path:
     value = os.environ.get(env)
     return Path(value) if value else Path.home() / "AppData" / fallback

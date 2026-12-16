@@ -13,8 +13,9 @@ Operating manual for AnniAudio. Read this before changing anything.
 A system-wide audio suite for Windows 11. The part under active development is the
 **mixer**: a live routing matrix (inputs → groups/cables → outputs) with per-app
 routing, DSP (RNNoise + EQ + HRTF spatialization), per-output send gains, scenes,
-and a REST+SSE control API. Clients drive that API: the Textual TUI (`src/anniaudio/`,
-mixer + dev tools), a Loupedeck C# plugin, and any HTTP client. Default branch of work: `dev`.
+and a REST+SSE control API. Clients drive that API: the WinUI 3 GUI (`gui/`, simple
+mode), the Textual TUI (`src/anniaudio/`, mixer + dev tools), a Loupedeck C# plugin,
+and any HTTP client. Default branch of work: `dev`.
 
 ## Versions, licence, ownership
 
@@ -32,10 +33,11 @@ mixer + dev tools), a Loupedeck C# plugin, and any HTTP client. Default branch o
 |---|---|
 | `engine/` | C++ mixer: `app/` (exe entry), `core/`, `server/` (control API), `dsp/`, `cli/`, `tests/` (`unit/` + POCs), `third_party/` (vendored) |
 | `src/anniaudio/` | Python package: Textual TUI, API client, sandbox, checks |
-| `tests/` | pytest: `api/` (sandbox mixer), `tui/` (client + Pilot), `test_project.py` |
+| `gui/` | WinUI 3 GUI (`AnniAudio.Gui`), shared C# API client (`AnniAudio.Client`) and its tests; `AnniAudio.slnx` |
+| `tests/` | pytest: `api/` (sandbox mixer), `tui/` (client + Pilot), `gui/` (C# client + GUI window), `test_project.py` |
 | `integrations/loupedeck/` | Loupedeck / Logi Actions C# plugin (.NET 10) |
 | `.github/workflows/` | CI: lint, engine build, unit/API/TUI tests on a Windows runner |
-| `driver/` | Virtual cable WDM driver (MS-PL, parked until v2.0) and its `tools/`, `certs/` |
+| `driver/` | Virtual cable WDM driver (MS-PL; signed single cable needed for the tester alpha, full driver after 1.0) and its `tools/`, `certs/` |
 | `config/`, `assets/`, `docs/`, `tools/` | Configs, HRTF data, documentation, repo maintenance scripts |
 
 ## Architecture (mixer)
@@ -121,6 +123,14 @@ Audio flows one way: **inputs → groups → outputs**.
   `views/`, shared widgets and palette helpers in `widgets/`. `client.py` is the async API
   client every Python tool should use; `routing.py` holds per-app routing (no UI);
   `sandbox.py` runs a throwaway mixer. See `docs/TUI.md`.
+- `gui/` — the GUI, WinUI 3 / C# on .NET 10 (decision in `docs/decisions/0003`),
+  unpackaged with the Windows App SDK self-contained. `AnniAudio.Client` is the
+  shared C# API client (`MixerApi`, `StateStream` over `/api/ws`, `LatestWins`);
+  the Loupedeck plugin references it. `AnniAudio.Gui` is simple mode (groups,
+  outputs, meters, mute, scenes; MVVM in `ViewModels/`, strings in `.resw`).
+  `--state-file` shows a fixed state, `--screenshot out.png` renders off-screen
+  without focus and writes `out.json` (the rows shown): use it to review UI work
+  and in tests. See `docs/GUI.md`.
 - `engine/core/log.cpp` — structured logger: ring buffer served at `/api/logs` and
   `/api/logs/stream`, rotating file `%LOCALAPPDATA%\AnniAudio\logs\mixer.log`. Use `ANNI_LOGI/W/E/D(component, ...)`,
   never `fprintf`.
@@ -147,6 +157,8 @@ cmake --build build --target anniaudio-engine --config Release
   stop the mixer first: `.\stop-mixer.bat` (autosave makes the force-kill lossless),
   or check `Get-Process anniaudio-engine`. Don't kill it blindly if the user is mid-session;
   a clean compile is enough to verify C++ changes.
+- GUI: `dotnet build gui/AnniAudio.slnx -c Release` (GUI, shared client, client
+  tests; .NET 10 SDK, Windows App SDK from NuGet). `.\anniaudio-gui.bat` starts it.
 - Loupedeck plugin: `dotnet build integrations/loupedeck/src/AnniAudioMixerPlugin.csproj
   -c Release`. Post-build links it into the Logi Plugin Service and hot-reloads it.
   Needs `PluginApi.dll` from `C:\Program Files\Logi\LogiPluginService\` and the .NET 10 SDK
@@ -185,8 +197,8 @@ volumes when its output levels change; `SandboxMixer` passes the flag unless
 
 ## Checks before committing
 
-- Everything at once: `.\anniaudio.bat check` (lint, build, C++ unit tests, DSP
-  checks, API tests, TUI tests; the API tests use a sandbox, never the live mixer). Or `python -m pytest`
+- Everything at once: `.\anniaudio.bat check` (lint, build, GUI build, C++ unit
+  tests, DSP checks, API tests, TUI tests, GUI tests; the API tests use a sandbox, never the live mixer). Or `python -m pytest`
   from the repo root (set `ANNI_ENGINE` to test a different `anniaudio-engine.exe`).
 - Python lint alone: `python -m ruff check .`, `python -m ruff format --check .`,
   `python -m mypy` (strict, `src/`); licence headers:
@@ -253,9 +265,9 @@ HRTF spatialization. Phase 4 (global hotkeys, standalone API CLI) is also
 functional. The long-term product goal is a consumer-grade Windows 11 audio mixer:
 simple enough for any gamer, streamer, or remote worker, with an optional Advanced
 mode for enthusiasts who want the full routing matrix, per-app sends, DSP chain,
-and API. That drives the GUI (to be built from scratch; the Electron stub was
-removed in 0.3.0), installer, background service, and auto-updater work in later
-phases.
+and API. That drives the GUI (WinUI 3 since 0.12, simple mode first, full mixer
+parity with the TUI before 1.0; the TUI then stays the developer tool), installer,
+background service, and auto-updater work in later phases.
 
 The plan to 1.0 is in `docs/ROADMAP.md` ("Road to 1.0"). 1.0 means the SemVer
 promise (control API, config format and behaviour frozen) and that someone else can
@@ -263,9 +275,12 @@ install it, set it up without the TUI or docs, and use it daily without surprise
 The path: 0.10 speed (low latency by default, drift correction, TUI responsiveness);
 0.11 safety and device following (watchdog, default-device fallback, follow
 plugging/Bluetooth, per-app volume); 0.12 GUI technology + simple mode; 0.13 tray,
-volume keys, setup wizard, app classification; 0.14 installer, code signing,
-diagnostics, user docs; 0.15 hardening and the API freeze; then a 1.0-rc beta. CI
+volume keys, setup wizard, app classification, diagnostics button; 0.14 GUI parity
+with the TUI's mixer (Advanced view); 0.15 installer, code signing, user docs; 0.16
+hardening and the API freeze; then a 1.0-rc beta,
+starting as a closed tester alpha once install is customer-grade (installer plus
+the own signed driver for single-cable mode; see `docs/decisions/`). CI
 work runs alongside (self-hosted audio runner, soak tests, performance budgets,
 zero-flake rule). Third-party cables are detected and recommended, never bundled;
-the own driver, per-output HRTF, the Advanced matrix view and translations come
-after 1.0.
+the full own driver (several cables), per-output HRTF, the drag-and-drop matrix
+view and translations come after 1.0.

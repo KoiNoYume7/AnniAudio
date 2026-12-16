@@ -44,6 +44,11 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <PluginShortName>AnniAudioMixer</PluginShortName>
   </PropertyGroup>
 
+  <!-- The shared control API client (copied next to the plugin dll). -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\gui\AnniAudio.Client\AnniAudio.Client.csproj" />
+  </ItemGroup>
+
   <ItemGroup>
     <Reference Include="PluginApi">
       <HintPath>$(PluginApiDir)PluginApi.dll</HintPath>

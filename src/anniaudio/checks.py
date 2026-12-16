@@ -227,6 +227,52 @@ class BuildMixer(Suite):
         )
 
 
+class BuildGui(Suite):
+    id = "gui"
+    name = "Build GUI"
+    description = "dotnet build gui/AnniAudio.slnx (WinUI 3 GUI, shared C# client and its tests)"
+
+    def steps(self) -> list[Step] | str:
+        import shutil
+
+        if not shutil.which("dotnet"):
+            return "dotnet not found (install the .NET 10 SDK)"
+        root = repo_root()
+        return [
+            Step(
+                "dotnet build",
+                [
+                    "dotnet",
+                    "build",
+                    str(root / "gui" / "AnniAudio.slnx"),
+                    "-c",
+                    "Release",
+                    "-nologo",
+                ],
+                root,
+                {"DOTNET_CLI_TELEMETRY_OPTOUT": "1"},
+            )
+        ]
+
+    def evaluate(self, outcomes: list[StepOutcome]) -> SuiteResult:
+        o = outcomes[0]
+        lines = {re.sub(r"\s*\[[^\]]*\]$", "", ln.strip()) for ln in o.output.splitlines()}
+        errors = sorted(ln for ln in lines if re.search(r": (\w+ )?error \w+\d+", ln))
+        warnings = sorted(ln for ln in lines if re.search(r": (\w+ )?warning \w+\d+", ln))
+        if o.returncode == 0:
+            return SuiteResult(
+                WARNING if warnings else PASSED,
+                f"built ({len(warnings)} warning(s))" if warnings else "built cleanly",
+                [Failure("warning", w) for w in warnings],
+            )
+        return SuiteResult(
+            FAILED,
+            f"{len(errors)} error(s)",
+            [Failure(e.split("(")[0].split("\\")[-1] or "error", e) for e in errors]
+            or [Failure("dotnet build", _tail(o.output))],
+        )
+
+
 class UnitTests(Suite):
     id = "unit"
     name = "Unit tests"
@@ -381,7 +427,23 @@ class TuiTests(PytestSuite):
     paths = ("tests/tui",)
 
 
-SUITES: list[Suite] = [PythonLint(), BuildMixer(), UnitTests(), DspChecks(), ApiTests(), TuiTests()]
+class GuiTests(ApiTests):
+    id = "gui-tests"
+    name = "GUI tests"
+    description = "GUI window (rendered off-screen) and the C# client against a sandbox mixer"
+    paths = ("tests/gui",)
+
+
+SUITES: list[Suite] = [
+    PythonLint(),
+    BuildMixer(),
+    BuildGui(),
+    UnitTests(),
+    DspChecks(),
+    ApiTests(),
+    TuiTests(),
+    GuiTests(),
+]
 
 
 def suite(suite_id: str) -> Suite:

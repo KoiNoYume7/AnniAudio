@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+AnniAudio - system-wide audio mixer for Windows 11
+Copyright (C) 2026 KoiNoYume7
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Connected" xml:space="preserve">
+    <value>Connected</value>
+  </data>
+  <data name="ConnectedVersion" xml:space="preserve">
+    <value>Connected · {0}</value>
+  </data>
+  <data name="Connecting" xml:space="preserve">
+    <value>Connecting…</value>
+  </data>
+  <data name="Offline" xml:space="preserve">
+    <value>Mixer not running</value>
+  </data>
+  <data name="OfflineDetail" xml:space="preserve">
+    <value>Nothing answers on port {0}. Start the mixer with start-mixer.bat or from the TUI; this window connects by itself once it runs.</value>
+  </data>
+  <data name="NoSources" xml:space="preserve">
+    <value>No sources yet</value>
+  </data>
+  <data name="SourcesMany" xml:space="preserve">
+    <value>{0} and {1} more</value>
+  </data>
+  <data name="AutomaticOutput" xml:space="preserve">
+    <value>Automatic output</value>
+  </data>
+  <data name="StatusActive" xml:space="preserve">
+    <value>Playing</value>
+  </data>
+  <data name="StatusIdle" xml:space="preserve">
+    <value>Ready</value>
+  </data>
+  <data name="StatusOffline" xml:space="preserve">
+    <value>Not connected</value>
+  </data>
+  <data name="StatusError" xml:space="preserve">
+    <value>Not working</value>
+  </data>
+  <data name="Mute" xml:space="preserve">
+    <value>Mute</value>
+  </data>
+  <data name="Unmute" xml:space="preserve">
+    <value>Unmute</value>
+  </data>
+  <data name="AppTitle.Text" xml:space="preserve">
+    <value>AnniAudio</value>
+  </data>
+  <data name="PageTitle.Text" xml:space="preserve">
+    <value>Mixer</value>
+  </data>
+  <data name="PageSubtitle.Text" xml:space="preserve">
+    <value>Everything you hear, by group</value>
+  </data>
+  <data name="ScenesHeader.Text" xml:space="preserve">
+    <value>Scenes</value>
+  </data>
+  <data name="GroupsHeader.Text" xml:space="preserve">
+    <value>Groups</value>
+  </data>
+  <data name="OutputsHeader.Text" xml:space="preserve">
+    <value>Outputs</value>
+  </data>
+  <data name="OfflineBar.Title" xml:space="preserve">
+    <value>The mixer isn't running</value>
+  </data>
+  <data name="MessageBar.Title" xml:space="preserve">
+    <value>That didn't work</value>
+  </data>
+  <data name="NoGroupsText.Text" xml:space="preserve">
+    <value>No groups yet. Groups are made in the TUI for now (press g there).</value>
+  </data>
+</root>

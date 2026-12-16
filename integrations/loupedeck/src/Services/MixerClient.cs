@@ -26,10 +26,10 @@ namespace Loupedeck.AnniAudioMixerPlugin
     using System;
     using System.Collections.Generic;
     using System.Linq;
-    using System.Net.Http;
-    using System.Text;
-    using System.Text.Json;
     using System.Threading;
+    using System.Threading.Tasks;
+
+    using AnniAudio.Client;
 
     public sealed class MixerGroup
     {
@@ -58,7 +58,8 @@ namespace Loupedeck.AnniAudioMixerPlugin
     }
 
     // Client for the mixer control API served by `anniaudio-engine mixer` on localhost
-    // (see docs/MIXER-CONTROL-API.md in the AnniAudio repository).
+    // (see docs/MIXER-CONTROL-API.md in the AnniAudio repository). The requests
+    // go through the shared AnniAudio.Client library (gui/AnniAudio.Client).
     //
     // A poll thread keeps a snapshot of groups/outputs fresh and raises
     // StateChanged when anything relevant to the device display changes.
@@ -72,15 +73,14 @@ namespace Loupedeck.AnniAudioMixerPlugin
         private const Int32 SendIntervalMs = 50;
         private const Int32 HoldMs = 1500;
 
-        private readonly String _baseUrl;
-        private readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+        private readonly MixerApi _api;
 
         private readonly Object _lock = new Object();
         private List<MixerInput> _inputs = new List<MixerInput>();
         private List<MixerGroup> _groups = new List<MixerGroup>();
         private List<MixerOutput> _outputs = new List<MixerOutput>();
         private List<String> _scenes = new List<String>();
-        private readonly Dictionary<String, Func<HttpRequestMessage>> _pendingSends = new Dictionary<String, Func<HttpRequestMessage>>();
+        private readonly Dictionary<String, Func<Task>> _pendingSends = new Dictionary<String, Func<Task>>();
         private readonly Dictionary<String, DateTime> _holdUntil = new Dictionary<String, DateTime>();
 
         private Thread _pollThread;
@@ -92,7 +92,7 @@ namespace Loupedeck.AnniAudioMixerPlugin
         public event EventHandler StateChanged;
         public event EventHandler ConnectionChanged;
 
-        public MixerClient(Int32 port) => this._baseUrl = $"http://127.0.0.1:{port}";
+        public MixerClient(Int32 port) => this._api = new MixerApi(port);
 
         public void Start()
         {
@@ -108,12 +108,12 @@ namespace Loupedeck.AnniAudioMixerPlugin
             this._running = false;
 
             // Give the background workers a chance to exit before disposing the
-            // HttpClient they use. A missed send or poll is harmless; touching a
+            // API client they use. A missed send or poll is harmless; touching a
             // disposed client is not.
             this._pollThread?.Join(1500);
             this._sendThread?.Join(500);
 
-            this._http.Dispose();
+            this._api.Dispose();
         }
 
         public MixerInput[] Inputs
@@ -140,8 +140,7 @@ namespace Loupedeck.AnniAudioMixerPlugin
         {
             lock (this._lock)
             {
-                this.QueueSendLocked($"scene{name}", "POST", "/api/scenes/apply",
-                    JsonSerializer.Serialize(new { name }));
+                this._pendingSends[$"scene{name}"] = () => this._api.ApplySceneAsync(name);
             }
         }
 
@@ -180,8 +179,8 @@ namespace Loupedeck.AnniAudioMixerPlugin
                 }
                 g.Volume = Math.Clamp(g.Volume + diffPercent, 0, 200);
                 this._holdUntil[$"gvol{idStr}"] = DateTime.UtcNow.AddMilliseconds(HoldMs);
-                this.QueueSendLocked($"gvol{idStr}", "PATCH", $"/api/groups/{idStr}",
-                    $"{{\"volume\":{Math.Round(g.Volume)}}}");
+                var volume = Math.Round(g.Volume);
+                this._pendingSends[$"gvol{idStr}"] = () => this._api.SetGroupAsync(g.Id, volume: volume);
             }
         }
 
@@ -196,8 +195,8 @@ namespace Loupedeck.AnniAudioMixerPlugin
                 }
                 g.Muted = !g.Muted;
                 this._holdUntil[$"gmute{idStr}"] = DateTime.UtcNow.AddMilliseconds(HoldMs);
-                this.QueueSendLocked($"gmute{idStr}", "PATCH", $"/api/groups/{idStr}",
-                    $"{{\"muted\":{(g.Muted ? "true" : "false")}}}");
+                var muted = g.Muted;
+                this._pendingSends[$"gmute{idStr}"] = () => this._api.SetGroupAsync(g.Id, muted: muted);
             }
         }
 
@@ -212,8 +211,8 @@ namespace Loupedeck.AnniAudioMixerPlugin
                 }
                 input.Azimuth = Math.Clamp(input.Azimuth + deltaDegrees, -180.0, 180.0);
                 this._holdUntil[$"iaz{idStr}"] = DateTime.UtcNow.AddMilliseconds(HoldMs);
-                var body = JsonSerializer.Serialize(new { azimuth = input.Azimuth, elevation = input.Elevation });
-                this.QueueSendLocked($"iaz{idStr}", "POST", $"/api/inputs/{idStr}/direction", body);
+                var (azimuth, elevation) = (input.Azimuth, input.Elevation);
+                this._pendingSends[$"iaz{idStr}"] = () => this._api.SetDirectionAsync(input.Id, azimuth, elevation);
             }
         }
 
@@ -228,8 +227,8 @@ namespace Loupedeck.AnniAudioMixerPlugin
                 }
                 o.Muted = !o.Muted;
                 this._holdUntil[$"omute{name}"] = DateTime.UtcNow.AddMilliseconds(HoldMs);
-                this.QueueSendLocked($"omute{name}", "POST", "/api/outputs/master",
-                    JsonSerializer.Serialize(new { name, muted = o.Muted }));
+                var muted = o.Muted;
+                this._pendingSends[$"omute{name}"] = () => this._api.SetOutputAsync(name, muted: muted);
             }
         }
 
@@ -244,26 +243,17 @@ namespace Loupedeck.AnniAudioMixerPlugin
                 }
                 o.Master = Math.Clamp(o.Master + diffPercent, 0, o.FollowsWindows ? 100 : 200);
                 this._holdUntil[$"ovol{name}"] = DateTime.UtcNow.AddMilliseconds(HoldMs);
-                this.QueueSendLocked($"ovol{name}", "POST", "/api/outputs/master",
-                    JsonSerializer.Serialize(new { name, volume = Math.Round(o.Master) }));
+                var volume = Math.Round(o.Master);
+                this._pendingSends[$"ovol{name}"] = () => this._api.SetOutputAsync(name, volume: volume);
             }
-        }
-
-        // Caller must hold _lock. Overwrites any pending send for the same key,
-        // so only the latest value per target goes on the wire.
-        private void QueueSendLocked(String key, String method, String path, String jsonBody)
-        {
-            this._pendingSends[key] = () => new HttpRequestMessage(new HttpMethod(method), this._baseUrl + path)
-            {
-                Content = new StringContent(jsonBody, Encoding.UTF8, "application/json"),
-            };
         }
 
         private void SendLoop()
         {
             while (this._running)
             {
-                KeyValuePair<String, Func<HttpRequestMessage>>[] batch;
+                // Only the latest value per target is pending (writes overwrite).
+                KeyValuePair<String, Func<Task>>[] batch;
                 lock (this._lock)
                 {
                     batch = this._pendingSends.ToArray();
@@ -273,7 +263,7 @@ namespace Loupedeck.AnniAudioMixerPlugin
                 {
                     try
                     {
-                        using var response = this._http.Send(kv.Value());
+                        kv.Value().GetAwaiter().GetResult();
                     }
                     catch
                     {
@@ -295,8 +285,8 @@ namespace Loupedeck.AnniAudioMixerPlugin
                 var changed = false;
                 try
                 {
-                    var json = this._http.GetStringAsync(this._baseUrl + "/api/state").GetAwaiter().GetResult();
-                    changed = this.ApplyState(json, ref lastSignature);
+                    var state = this._api.StateAsync().GetAwaiter().GetResult();
+                    changed = this.ApplyState(state, ref lastSignature);
                     ok = true;
                     // Scenes change rarely (file adds/removes); refresh every ~10s.
                     if (pollCount++ % 10 == 0)
@@ -324,18 +314,7 @@ namespace Loupedeck.AnniAudioMixerPlugin
 
         private Boolean RefreshScenes()
         {
-            var json = this._http.GetStringAsync(this._baseUrl + "/api/scenes").GetAwaiter().GetResult();
-            using var doc = JsonDocument.Parse(json);
-            var scenes = new List<String>();
-            foreach (var s in doc.RootElement.GetProperty("scenes").EnumerateArray())
-            {
-                var name = s.GetProperty("name").GetString();
-                if (!String.IsNullOrEmpty(name))
-                {
-                    scenes.Add(name);
-                }
-            }
-            scenes.Sort(StringComparer.OrdinalIgnoreCase);
+            var scenes = this._api.ScenesAsync().GetAwaiter().GetResult().ToList();
             lock (this._lock)
             {
                 if (scenes.SequenceEqual(this._scenes))
@@ -347,47 +326,32 @@ namespace Loupedeck.AnniAudioMixerPlugin
             return true;
         }
 
-        private Boolean ApplyState(String json, ref String lastSignature)
+        private Boolean ApplyState(MixerState state, ref String lastSignature)
         {
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-
-            var inputs = new List<MixerInput>();
-            foreach (var i in root.GetProperty("inputs").EnumerateArray())
+            var inputs = state.Inputs.Select(i => new MixerInput
             {
-                inputs.Add(new MixerInput
-                {
-                    Id = i.GetProperty("id").GetUInt32(),
-                    Name = i.GetProperty("name").GetString() ?? "?",
-                    Spatial = i.TryGetProperty("spatial", out var s) && s.GetBoolean(),
-                    Azimuth = i.TryGetProperty("azimuth", out var a) ? a.GetDouble() : 0.0,
-                    Elevation = i.TryGetProperty("elevation", out var e) ? e.GetDouble() : 0.0,
-                });
-            }
+                Id = i.Id,
+                Name = i.Name,
+                Spatial = i.Spatial,
+                Azimuth = i.Azimuth,
+                Elevation = i.Elevation,
+            }).ToList();
 
-            var groups = new List<MixerGroup>();
-            foreach (var g in root.GetProperty("groups").EnumerateArray())
+            var groups = state.Groups.Select(g => new MixerGroup
             {
-                groups.Add(new MixerGroup
-                {
-                    Id = g.GetProperty("id").GetUInt32(),
-                    Name = g.GetProperty("name").GetString() ?? "?",
-                    Volume = g.GetProperty("volume").GetDouble(),
-                    Muted = g.GetProperty("muted").GetBoolean(),
-                });
-            }
+                Id = g.Id,
+                Name = g.Name,
+                Volume = g.Volume,
+                Muted = g.Muted,
+            }).ToList();
 
-            var outputs = new List<MixerOutput>();
-            foreach (var o in root.GetProperty("outputs").EnumerateArray())
+            var outputs = state.Outputs.Select(o => new MixerOutput
             {
-                outputs.Add(new MixerOutput
-                {
-                    Name = o.GetProperty("name").GetString() ?? "?",
-                    Master = o.GetProperty("master").GetDouble(),
-                    Muted = o.TryGetProperty("muted", out var m) && m.GetBoolean(),
-                    FollowsWindows = o.TryGetProperty("windowsVolumeActive", out var w) && w.GetBoolean(),
-                });
-            }
+                Name = o.Name,
+                Master = o.Master,
+                Muted = o.Muted,
+                FollowsWindows = o.WindowsVolumeActive,
+            }).ToList();
 
             lock (this._lock)
             {

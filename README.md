@@ -38,7 +38,8 @@ Version: [`VERSION`](VERSION) · [Changelog](CHANGELOG.md) · Part of the
   elevation), using the MIT KEMAR HRTF.
 - **Scenes.** Named snapshots of volumes, mutes and sends, recalled with one
   action.
-- **Controls.** A keyboard TUI, a Loupedeck plugin, global hotkeys, the
+- **Controls.** A Windows 11 window (simple mode: groups, outputs, meters,
+  scenes), a keyboard TUI, a Loupedeck plugin, global hotkeys, the
   `anniaudioctl` command line, and the HTTP API for anything else.
 - **Devices come and go.** Unplugged outputs and inputs are shown as *offline*
   and reconnect on their own when they come back.
@@ -46,14 +47,14 @@ Version: [`VERSION`](VERSION) · [Changelog](CHANGELOG.md) · Part of the
 ## Status
 
 AnniAudio is in active development and runs daily on the author's machine. It
-has no installer or graphical mixer yet, so you build it from source and drive
-it from the TUI. The own virtual-cable driver (`driver/`) builds, but it is not
+has no installer yet, so you build it from source. The GUI has its simple mode
+(since 0.12); setting things up (groups, routing) still happens in the TUI. The own virtual-cable driver (`driver/`) builds, but it is not
 signed, so it is not part of daily use yet. See the [roadmap](docs/ROADMAP.md).
 
 ## Quick start
 
 Requirements: Windows 11, Visual Studio 2022 Build Tools (C++), CMake 3.20+,
-Python 3.11+, and the shared [Anni](https://github.com/KoiNoYume7/Anni)
+Python 3.11+, the .NET 10 SDK (for the GUI), and the shared [Anni](https://github.com/KoiNoYume7/Anni)
 repository cloned next to this one. `dev_setup.bat` installs the toolchain;
 [docs/BUILDING.md](docs/BUILDING.md) covers it step by step.
 
@@ -75,6 +76,7 @@ Run it:
 
 ```powershell
 .\start-mixer.bat            # the mixer (restarted if it crashes) and its control API on 127.0.0.1:8850
+.\anniaudio-gui.bat          # the GUI (builds it on first run)
 .\anniaudio.bat              # the TUI (sets up .venv on first run)
 .\install-autostart.bat      # optional: start the mixer at every logon
 ```
@@ -86,6 +88,7 @@ every change, so stopping the mixer (`.\stop-mixer.bat`) never loses state.
 
 | Document | What's in it |
 |---|---|
+| [docs/GUI.md](docs/GUI.md) | The GUI: simple mode and how it is built |
 | [docs/TUI.md](docs/TUI.md) | The TUI: views, keys, and how to mix with it |
 | [docs/CONFIG.md](docs/CONFIG.md) | Every config file: mixers, scenes, app rules, hotkeys, presets |
 | [docs/MIXER-CONTROL-API.md](docs/MIXER-CONTROL-API.md) | The REST + SSE + WebSocket control API |
@@ -101,7 +104,8 @@ The full list is in [docs/README.md](docs/README.md).
 ```
 engine/                  C++ mixer (CMake): app/, core/, server/, dsp/, cli/, tests/, third_party/
 src/anniaudio/           Python package: Textual TUI, API client, sandbox mixer, checks
-tests/                   pytest: control API and TUI (against sandbox mixers), project checks
+gui/                     WinUI 3 GUI (C#, .NET 10) and the shared C# API client
+tests/                   pytest: control API, TUI and GUI (against sandbox mixers), project checks
 integrations/loupedeck/  Loupedeck / Logi Actions plugin (C#, .NET 10)
 driver/                  Virtual-cable WDM driver (MS-PL) with its tools and certificates
 config/                  Starter files and examples (your own config is in %APPDATA%)
