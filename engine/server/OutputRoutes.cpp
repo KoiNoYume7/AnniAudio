@@ -49,6 +49,7 @@ void MixerControlServer::Impl::registerOutputRoutes()
         }
 
         std::string name = body["name"].get<std::string>();
+        if (sameName(name, kAutoOutputName)) name = kAutoOutputName;
         for (const auto& existing : matrix.outputNames()) {
             if (existing == name) {
                 sendError(res, 409, "output already exists");
@@ -133,6 +134,32 @@ void MixerControlServer::Impl::registerOutputRoutes()
         const SoundTestResult r = matrix.runSoundTest(name, input, level);
         if (r.ok) markDirty();
         sendJson(res, toJson(r));
+    });
+
+    // The automatic output: play on this connected device now (it moves to
+    // the front of the order the output follows).
+    svr.Post("/api/outputs/auto", [this](const httplib::Request& req, httplib::Response& res) {
+        EnsureComInitializedOnThisThread();
+        nlohmann::json body;
+        try {
+            body = nlohmann::json::parse(req.body);
+        } catch (const std::exception&) {
+            sendError(res, 400, "invalid JSON body");
+            return;
+        }
+        if (!body.is_object() || !body.contains("device") || !body["device"].is_string() ||
+            body["device"].get<std::string>().empty()) {
+            sendError(res, 400, "missing required field 'device'");
+            return;
+        }
+        std::string why;
+        if (!matrix.setAutoOutputDevice(body["device"].get<std::string>(), &why)) {
+            sendError(res, 400, why);
+            return;
+        }
+        markDirty();
+        const auto s = matrix.snapshot();
+        sendJson(res, nlohmann::json{ { "device", s.autoOutputDevice }, { "order", s.autoOutputOrder } });
     });
 
     svr.Post("/api/outputs/master", [this](const httplib::Request& req, httplib::Response& res) {

@@ -230,6 +230,10 @@ class MixerClient:
     async def add_output(self, name: str) -> dict[str, Any]:
         return await self.call("POST", "/api/outputs", {"name": name})
 
+    async def set_auto_output_device(self, device: str) -> dict[str, Any]:
+        """The automatic output plays on this connected device now."""
+        return await self.call("POST", "/api/outputs/auto", {"device": device})
+
     async def delete_output(self, name: str) -> None:
         await self.request("DELETE", "/api/outputs", {"name": name})
 

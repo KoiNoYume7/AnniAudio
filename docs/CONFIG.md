@@ -61,6 +61,9 @@ A mixer JSON file has these top-level fields:
   off), `output` (the cable's playback side, a mixer output), `capture` (its
   recording side, which apps select as their microphone) and `restoreDefault`
   (the default recording device from before). See [mic path](#mic-path).
+- `autoOutput` (object, optional) — `order`: the devices the automatic output
+  follows, the most recently connected first (kept up to date by the mixer).
+  See [`outputs` schema](#outputs-schema).
 
 ### `inputs` schema
 
@@ -130,6 +133,18 @@ Each element is a `GroupConfig`:
 
 ### `outputs` schema
 
+The **automatic output** is an output named `Automatic output`: it plays on the
+headphones or speakers connected most recently, the way Windows follows plugging
+and Bluetooth. A device that connects goes to the front of its order; when it
+goes away (unplugged, Bluetooth off) the one before takes over within about 2 s.
+Virtual cables (and any root-enumerated virtual driver) and Bluetooth
+"Hands-Free" endpoints are never used. A display (HDMI/DisplayPort: a monitor
+or TV turning on) joins at the back instead of taking over, so it only plays
+when nothing else is there. On the first start the order begins with the
+Windows default output. Groups, send gains, latency and Windows-volume settings
+belong to the output, not the device; it follows the Windows volume of the
+device it is on. Switching devices reopens the output (a short gap).
+
 Each element is an `OutputSnapshot`:
 
 ```json
@@ -146,6 +161,8 @@ Each element is an `OutputSnapshot`:
 ```
 
 - `name` (string) — endpoint name; also serves as the stable identifier.
+  `Automatic output` is the automatic output (below); the API also reports
+  `device`, the device an output plays on.
 - `master` (float, default `100.0`) — output master volume percent.
 - `muted` (bool, default `false`).
 - `windowsVolume` (bool, default `true`) — the output follows its device's

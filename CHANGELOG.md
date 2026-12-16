@@ -16,6 +16,22 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.11.1] - unreleased
+
+### Added
+- **Automatic output.** An output named `Automatic output` plays on the
+  headphones or speakers connected most recently, the way Windows follows
+  plugging and Bluetooth: connect headphones and it moves to them within about
+  2 s, switch them off and it goes back to the device before. It never plays on
+  a virtual cable or a Bluetooth "Hands-Free" endpoint, and a monitor or TV
+  turning on does not take it over (it is used when nothing else is there).
+  The order is kept in the config, so it survives a restart. Its groups, send
+  gains and settings stay when it changes device.
+- TUI: `o` offers it first; `D` on it picks the device it plays on now; its
+  detail line shows the device. API: `POST /api/outputs/auto`, `autoOutput` in
+  the state, `device` on each output, and `formFactor`, `bus` and `canFollow`
+  on each endpoint.
+
 ## [0.11.0] - unreleased
 
 ### Added

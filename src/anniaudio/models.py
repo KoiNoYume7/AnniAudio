@@ -45,6 +45,8 @@ def device_status(j: dict[str, Any]) -> str:
 #: The most the automatic latency (an output's latencyMs of 0) grows to after
 #: glitches (OutputMixer::kAutoMaxLatencyMs). It starts at two device periods.
 AUTO_MAX_LATENCY_MS = 50
+# The output that follows plugging and Bluetooth (the newest connected device).
+AUTO_OUTPUT = "Automatic output"
 
 
 @dataclass(frozen=True)
@@ -155,6 +157,11 @@ class Output:
     short_period: bool = False  # a short one (automatic latency on a device that keeps time)
     glitches: int = 0  # since it started: the device ran dry (audible gaps)
     underruns: int = 0  # since it started: sources feeding it ran dry
+    device: str = ""  # the device it plays on (the automatic output's, "" = none)
+
+    @property
+    def is_auto(self) -> bool:
+        return self.name == AUTO_OUTPUT
 
     @classmethod
     def from_json(cls, j: dict[str, Any]) -> Output:
@@ -178,6 +185,7 @@ class Output:
             short_period=bool(j.get("shortPeriod", False)),
             glitches=int(j.get("glitches", 0)),
             underruns=int(j.get("underruns", 0)),
+            device=j.get("device", j["name"]),
             sound_test=SoundTest.from_json(j["soundTest"]) if j.get("soundTest") else None,
         )
 
@@ -333,6 +341,9 @@ class MixerState:
     outputs: tuple[Output, ...] = ()
     single_cable: SingleCable = SingleCable()
     mic_path: MicPath = MicPath()
+    # The automatic output: the device it plays on now and its order (newest first).
+    auto_device: str = ""
+    auto_order: tuple[str, ...] = ()
 
     @classmethod
     def from_json(cls, j: dict[str, Any]) -> MixerState:
@@ -344,6 +355,8 @@ class MixerState:
             outputs=tuple(Output.from_json(x) for x in j.get("outputs", [])),
             single_cable=SingleCable.from_json(j.get("singleCable")),
             mic_path=MicPath.from_json(j.get("micPath")),
+            auto_device=(j.get("autoOutput") or {}).get("device", ""),
+            auto_order=tuple((j.get("autoOutput") or {}).get("order", [])),
         )
 
     def input(self, input_id: int) -> Input | None:
@@ -366,6 +379,7 @@ class Endpoint:
     is_render: bool
     is_default: bool
     is_anniaudio: bool = False
+    can_follow: bool = False  # the automatic output may play on it
 
     @classmethod
     def from_json(cls, j: dict[str, Any]) -> Endpoint:
@@ -375,6 +389,7 @@ class Endpoint:
             is_render=bool(j.get("isRender")),
             is_default=bool(j.get("isDefault")),
             is_anniaudio=bool(j.get("isAnniAudio")),
+            can_follow=bool(j.get("canFollow")),
         )
 
 

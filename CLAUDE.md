@@ -78,6 +78,11 @@ Audio flows one way: **inputs → groups → outputs**.
 - `engine/dsp/` (`audio_dsp` lib) — `EqChain` (biquads), `NoiseSuppressor` (RNNoise),
   and `Spatializer` (HRTF FFT overlap-add convolution). Real-time-safe after
   `prepare()`.
+- `engine/core/output_follow.cpp` — the automatic output (`Automatic output`,
+  `kAutoOutputName`): plays on the newest connected headphones/speakers. Pure
+  ranking (`FollowOrder`); the matrix feeds it the endpoints in `maintainDevices()`
+  and reopens the output on a change (`switchAutoOutputLocked`); `deviceFor(name)`
+  maps output names to devices. Tests never add it (it opens a real device).
 - `engine/core/single_cable.cpp` — single-cable mode: which apps playing on the
   one cable go to which group (app rules, else the default group). The matrix runs
   it from `maintainDevices()` and adds application inputs by exe name.

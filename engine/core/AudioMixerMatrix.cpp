@@ -29,6 +29,7 @@
 #include "sweep_finder.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -56,6 +57,14 @@ namespace anniaudio::core {
 using Microsoft::WRL::ComPtr;
 
 namespace {
+
+bool sameNameCi(const std::string& a, const std::string& b)
+{
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+               return std::tolower(static_cast<unsigned char>(x)) ==
+                      std::tolower(static_cast<unsigned char>(y));
+           });
+}
 
 float pctToLin(float pct)
 {
@@ -141,6 +150,7 @@ nlohmann::json toJson(const MixerStateSnapshot& s)
                      { "output", s.micPath.output },
                      { "capture", s.micPath.capture },
                      { "restoreDefault", s.micPath.restoreDefault } };
+    j["autoOutput"] = { { "order", s.autoOutputOrder } };
     return j;
 }
 
@@ -269,7 +279,7 @@ struct AudioMixerMatrix::Impl {
         // whose short periods misbehaved) needs the normal buffer, so reopen
         // it before it starts.
         if (out.shortPeriod() && (latencyFor(name) != 0 || noShortPeriod.count(name)) && !out.running()) {
-            if (!out.init(name))
+            if (!out.init(deviceFor(name)))
                 ANNI_LOGW("mixer", "output '%s': reopening for its latency failed: %s", name.c_str(),
                           out.lastError().c_str());
         }
@@ -319,9 +329,44 @@ struct AudioMixerMatrix::Impl {
     // What the watchdog does with the Windows defaults while the engine is
     // down (default_fallback.hpp); worked out by maintainDevices().
     std::vector<FallbackStep> fallbackPlan;
-    void planDefaults()
+
+    // The automatic output (output_follow.hpp): the order of the devices it
+    // follows and the one it plays on now ("" = none connected).
+    FollowOrder follow;
+    std::string autoDevice;
+    static bool isAuto(const std::string& name) { return name == kAutoOutputName; }
+    // What to open for an output name: the device the automatic output follows.
+    std::string deviceFor(const std::string& name) const
     {
-        if (!ensureEnumerator()) return;
+        if (!isAuto(name)) return name;
+        return autoDevice.empty() ? std::string("headphones or speakers") : autoDevice;
+    }
+    static std::vector<FollowDevice> followDevices(const std::vector<EndpointInfo>& eps,
+                                                   std::string* windowsDefault)
+    {
+        std::vector<FollowDevice> out;
+        for (const auto& e : eps) {
+            if (!e.isRender) continue;
+            if (e.isDefault && windowsDefault) *windowsDefault = e.name;
+            out.push_back({ e.name, e.formFactor, e.enumerator });
+        }
+        return out;
+    }
+    // Feeds the devices to the order; true when the device to play on changed.
+    // `orderChanged` is set when the order (saved in the config) changed.
+    bool updateFollow(const std::vector<EndpointInfo>& eps, bool& orderChanged)
+    {
+        std::string def;
+        const auto devs = followDevices(eps, &def);
+        orderChanged = follow.update(devs, def) || orderChanged;
+        const std::string next = follow.pick(devs);
+        if (next == autoDevice) return false;
+        autoDevice = next;
+        return true;
+    }
+
+    void planDefaults(const std::vector<EndpointInfo>& eps)
+    {
         FallbackUse use;
         for (const auto& kv : inputs)
             if (kv.second.cfg.type == "device") use.recordedOutputs.push_back(kv.second.cfg.source);
@@ -345,7 +390,7 @@ struct AudioMixerMatrix::Impl {
             if (kv.second.cfg.type == "device") use.microphones.push_back(kv.second.cfg.source);
         use.restoreOutput = singleCable.restoreDefault;
         use.restoreRecording = micPath.restoreDefault;
-        fallbackPlan = planFallback(enumEndpoints(enumerator.Get()), use);
+        fallbackPlan = planFallback(eps, use);
     }
     // Reads the mic cable's recording side while the mic path is on.
     std::unique_ptr<LevelProbe> micProbe;
@@ -538,16 +583,23 @@ AudioMixerMatrix::~AudioMixerMatrix()
 bool AudioMixerMatrix::addOutput(const std::string& outputHint, std::string* error)
 {
     auto out = std::make_unique<OutputMixer>();
-    if (!out->init(outputHint)) {
-        if (error) *error = out->lastError();
+    const bool isAuto = Impl::isAuto(outputHint);
+    std::string device;
+    {
+        std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+        device = m_impl->deviceFor(outputHint);
+    }
+    if (!out->init(device)) {
+        if (error) *error = isAuto ? "no headphones or speakers are connected" : out->lastError();
         return false;
     }
 
     {
         std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-        m_impl->pendingOutputs.erase(out->outputName());
-        m_impl->applyOutputSettings(out->outputName(), *out);
-        m_impl->outputs[out->outputName()] = std::move(out);
+        const std::string key = isAuto ? std::string(kAutoOutputName) : out->outputName();
+        m_impl->pendingOutputs.erase(key);
+        m_impl->applyOutputSettings(key, *out);
+        m_impl->outputs[key] = std::move(out);
         m_impl->rebuildLocked();
     }
     maybeAutosave();
@@ -666,7 +718,7 @@ bool AudioMixerMatrix::setOutputLatency(const std::string& outputName, uint32_t 
         // value needs the normal buffer. Switching between them reopens it.
         if (m && wasAuto != (ms == 0)) {
             const bool wasRunning = m->running();
-            if (m->init(outputName)) {
+            if (m->init(m_impl->deviceFor(outputName))) {
                 if (wasRunning) m->start();
             } else {
                 ANNI_LOGW("mixer", "output '%s': reopening for the new latency failed: %s",
@@ -1261,6 +1313,8 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
     s.apiKey = m_apiKey;
     s.singleCable = m_impl->singleCable;
     s.micPath = m_impl->micPath;
+    s.autoOutputOrder = m_impl->follow.order();
+    s.autoOutputDevice = m_impl->autoDevice;
 
     for (const auto& kv : m_impl->inputs) {
         InputSnapshot in;
@@ -1322,6 +1376,7 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
     for (const auto& kv : m_impl->outputs) {
         OutputSnapshot o;
         o.name = kv.first;
+        o.device = Impl::isAuto(kv.first) ? m_impl->autoDevice : kv.first;
         o.master = linToPct(kv.second->masterVolume());
         o.muted = kv.second->masterMuted();
         o.windowsVolume = m_impl->ownVolumeOutputs.count(kv.first) == 0;
@@ -1352,6 +1407,7 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
     for (const auto& kv : m_impl->pendingOutputs) {
         OutputSnapshot o;
         o.name = kv.first;
+        o.device = Impl::isAuto(kv.first) ? m_impl->autoDevice : kv.first;
         o.master = linToPct(kv.second.master);
         o.muted = kv.second.muted;
         o.windowsVolume = m_impl->ownVolumeOutputs.count(kv.first) == 0;
@@ -1485,6 +1541,21 @@ bool AudioMixerMatrix::load(const std::string& path)
         m_impl->singleCable.device = sc.value("device", std::string{});
         m_impl->singleCable.defaultGroup = sc.value("defaultGroup", std::string{});
         m_impl->singleCable.restoreDefault = sc.value("restoreDefault", std::string{});
+    }
+    // The automatic output's order, then where it plays now (before the
+    // outputs open, so it opens there).
+    {
+        std::vector<std::string> order;
+        if (j.contains("autoOutput") && j["autoOutput"].is_object() && j["autoOutput"].contains("order") &&
+            j["autoOutput"]["order"].is_array()) {
+            for (const auto& n : j["autoOutput"]["order"])
+                if (n.is_string()) order.push_back(n.get<std::string>());
+        }
+        m_impl->follow.load(std::move(order));
+        m_impl->autoDevice.clear();
+        bool orderChanged = false;
+        if (m_impl->ensureEnumerator())
+            m_impl->updateFollow(enumEndpoints(m_impl->enumerator.Get()), orderChanged);
     }
 
     // Load the current matrix format: inputs + groups + outputs.
@@ -1806,12 +1877,13 @@ void AudioMixerMatrix::Impl::rebuildLocked()
 bool AudioMixerMatrix::addOutputLocked(const std::string& outputHint, std::string* error, bool* missing)
 {
     auto out = std::make_unique<OutputMixer>();
-    if (!out->init(outputHint)) {
-        if (error) *error = out->lastError();
+    const bool isAuto = Impl::isAuto(outputHint);
+    if (!out->init(m_impl->deviceFor(outputHint))) {
+        if (error) *error = isAuto ? "no headphones or speakers are connected" : out->lastError();
         if (missing) *missing = out->deviceMissing();
         return false;
     }
-    m_impl->outputs[out->outputName()] = std::move(out);
+    m_impl->outputs[isAuto ? std::string(kAutoOutputName) : out->outputName()] = std::move(out);
     return true;
 }
 
@@ -2042,6 +2114,16 @@ void AudioMixerMatrix::maintainDevices()
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     bool changed = false;
     m_impl->syncMicProbe();
+    const auto eps =
+        m_impl->ensureEnumerator() ? enumEndpoints(m_impl->enumerator.Get()) : std::vector<EndpointInfo>{};
+
+    // The automatic output follows the newest connected device.
+    bool orderChanged = false;
+    if (m_impl->updateFollow(eps, orderChanged)) {
+        switchAutoOutputLocked();
+        changed = true;
+    }
+    if (orderChanged) maybeAutosave();
 
     // Outputs whose short periods misbehaved: reopen with the normal period.
     for (auto& kv : m_impl->outputs) {
@@ -2052,7 +2134,7 @@ void AudioMixerMatrix::maintainDevices()
         m_impl->noShortPeriod.insert(kv.first);
         kv.second->setShortPeriodAllowed(false);
         const bool wasRunning = kv.second->running();
-        if (kv.second->init(kv.first)) {
+        if (kv.second->init(m_impl->deviceFor(kv.first))) {
             if (wasRunning) kv.second->start();
         } else {
             ANNI_LOGW("mixer", "output '%s': reopening failed: %s", kv.first.c_str(),
@@ -2135,7 +2217,7 @@ void AudioMixerMatrix::maintainDevices()
             continue;
         }
         auto out = std::make_unique<OutputMixer>();
-        if (!out->init(it->first)) {
+        if (!out->init(m_impl->deviceFor(it->first))) {
             const bool wasOffline = p.offline;
             if (out->deviceMissing() && !wasOffline) {
                 ANNI_LOGI("mixer", "output '%s' is offline (not connected); waiting for it",
@@ -2158,7 +2240,83 @@ void AudioMixerMatrix::maintainDevices()
     }
 
     if (changed) m_impl->rebuildLocked();
-    m_impl->planDefaults();
+    m_impl->planDefaults(eps);
+}
+
+void AudioMixerMatrix::switchAutoOutputLocked()
+{
+    m_impl->soundTests.erase(kAutoOutputName);
+    m_impl->noShortPeriod.erase(kAutoOutputName);
+    const std::string& dev = m_impl->autoDevice;
+    if (auto pit = m_impl->pendingOutputs.find(kAutoOutputName); pit != m_impl->pendingOutputs.end()) {
+        // Waiting for a device: try the new one at the next maintenance pass.
+        pit->second.failedAt = {};
+        pit->second.failures = 1;
+        if (!dev.empty()) ANNI_LOGI("mixer", "automatic output: '%s' is connected", dev.c_str());
+        return;
+    }
+    auto it = m_impl->outputs.find(kAutoOutputName);
+    if (it == m_impl->outputs.end()) return;
+    auto& old = it->second;
+    const float master = old->masterVolume();
+    const bool muted = old->masterMuted();
+    auto out = std::make_unique<OutputMixer>();
+    if (!dev.empty() && out->init(dev)) {
+        ANNI_LOGI("mixer", "automatic output: now on '%s' (was '%s')", dev.c_str(),
+                  old->outputName().c_str());
+        old->stop();
+        out->setSoftwareLevels(master, muted);
+        m_impl->applyOutputSettings(kAutoOutputName, *out);
+        it->second = std::move(out); // buses on the old one are rebuilt by rebuildLocked()
+        m_impl->rebuildLocked();
+        return;
+    }
+    if (dev.empty()) {
+        ANNI_LOGI("mixer", "automatic output: no headphones or speakers connected; waiting for one");
+    } else {
+        ANNI_LOGW("mixer", "automatic output: cannot open '%s': %s", dev.c_str(), out->lastError().c_str());
+    }
+    Impl::PendingOutput pending;
+    pending.master = master;
+    pending.muted = muted;
+    pending.error = dev.empty() ? "no headphones or speakers are connected" : out->lastError();
+    pending.offline = dev.empty();
+    pending.failedAt = std::chrono::steady_clock::now();
+    pending.failures = 1;
+    old->stop();
+    m_impl->pendingOutputs[kAutoOutputName] = pending;
+    m_impl->outputs.erase(it);
+    m_impl->rebuildLocked();
+}
+
+bool AudioMixerMatrix::setAutoOutputDevice(const std::string& device, std::string* error)
+{
+    {
+        std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+        if (!m_impl->ensureEnumerator()) {
+            if (error) *error = "cannot list the audio devices";
+            return false;
+        }
+        const auto eps = enumEndpoints(m_impl->enumerator.Get());
+        const auto devs = Impl::followDevices(eps, nullptr);
+        std::string name = device;
+        for (const auto& d : devs)
+            if (sameNameCi(d.name, device)) name = d.name;
+        if (!m_impl->follow.promote(name, devs)) {
+            if (error)
+                *error = "'" + device +
+                         "' cannot be the automatic output: not connected, a virtual cable or a hands-free "
+                         "endpoint";
+            return false;
+        }
+        const std::string next = m_impl->follow.pick(devs);
+        if (next != m_impl->autoDevice) {
+            m_impl->autoDevice = next;
+            switchAutoOutputLocked();
+        }
+    }
+    maybeAutosave();
+    return true;
 }
 
 std::vector<FallbackStep> AudioMixerMatrix::defaultFallback() const

@@ -20,6 +20,7 @@
 
 #include "audio_utils.hpp"
 #include "default_fallback.hpp"
+#include "output_follow.hpp"
 #include "single_cable.hpp"
 
 #include <atomic>
@@ -150,6 +151,9 @@ struct SoundTestResult {
 
 struct OutputSnapshot {
     std::string name;
+    // The device it plays on: its name, or for the automatic output
+    // (kAutoOutputName) the device it follows now ("" = none connected).
+    std::string device;
     float master = 100.0f;
     bool muted = false;
     // Whether this output follows the device's Windows volume (its setting),
@@ -209,6 +213,10 @@ struct MixerStateSnapshot {
     std::vector<OutputSnapshot> outputs;
     SingleCableConfig singleCable;
     MicPathConfig micPath;
+    // The automatic output's order, most recent first (output_follow.hpp),
+    // and the device it plays on now.
+    std::vector<std::string> autoOutputOrder;
+    std::string autoOutputDevice;
 };
 
 // Mixer routing matrix: inputs -> groups -> outputs.
@@ -317,6 +325,9 @@ public:
     // What the watchdog does with the Windows defaults if the engine stops
     // (default_fallback.hpp); updated every 2 s by maintainDevices().
     std::vector<FallbackStep> defaultFallback() const;
+    // The automatic output ("Automatic output", added like any output): play
+    // on this connected device now (it goes to the front of the order).
+    bool setAutoOutputDevice(const std::string& device, std::string* error = nullptr);
     std::vector<ApplicationInfo> listApplications() const;
 
     // -----------------------------------------------------------------------
@@ -388,6 +399,8 @@ private:
     bool rebuildGroupRoutesLocked(GroupId id);
     bool addOutputLocked(const std::string& outputHint, std::string* error = nullptr,
                          bool* missing = nullptr);
+    // The automatic output's device changed: reopen it there (or wait).
+    void switchAutoOutputLocked();
 };
 
 } // namespace anniaudio::core

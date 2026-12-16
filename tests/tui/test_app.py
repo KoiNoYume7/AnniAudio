@@ -731,3 +731,44 @@ def test_latency_line():
     )
     tested = Output(name="A", buffer_ms=30.0, source_ms=9.6, path_ms=67.2, sound_test=st)
     assert latency_line(tested).endswith("+212 ms after Windows, ~280 ms in all")
+
+
+def test_automatic_output_from_json():
+    from anniaudio.models import AUTO_OUTPUT, MixerState
+
+    s = MixerState.from_json(
+        {
+            "outputs": [
+                {"name": AUTO_OUTPUT, "device": "Headphones (Crusher)"},
+                {"name": "Speakers"},
+            ],
+            "autoOutput": {
+                "device": "Headphones (Crusher)",
+                "order": ["Headphones (Crusher)", "Speakers"],
+            },
+        }
+    )
+    auto, spk = s.outputs
+    assert auto.is_auto and auto.device == "Headphones (Crusher)"
+    assert not spk.is_auto and spk.device == "Speakers"
+    assert s.auto_device == "Headphones (Crusher)" and s.auto_order[1] == "Speakers"
+
+
+async def test_add_output_offers_the_automatic_output(sandbox, clean, tmp_path):
+    """Offered first; not chosen here (it would open a real device)."""
+    from textual.widgets import OptionList
+
+    from anniaudio.models import AUTO_OUTPUT
+    from anniaudio.widgets.confirm import PickScreen
+
+    app = AnniAudioApp(port=sandbox.port, label="sandbox", settings_dir=tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: app.mixer_state is not None)
+        await pilot.press("o")
+        await until(pilot, lambda: isinstance(app.screen, PickScreen))
+        first = str(app.screen.query_one(OptionList).get_option_at_index(0).prompt)
+        assert first.startswith(AUTO_OUTPUT)
+        await pilot.press("escape")
+        await pilot.press("D")  # nothing selected: only a warning
+        await pilot.pause(0.2)
+        assert not isinstance(app.screen, PickScreen)

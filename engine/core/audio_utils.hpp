@@ -47,11 +47,13 @@ inline std::filesystem::path utf8Path(const std::string& s)
 using Microsoft::WRL::ComPtr;
 
 struct EndpointInfo {
-    std::string id;   // WASAPI device ID (e.g. \\{...}.#{...})
-    std::string name; // Friendly name (e.g. "AnniAudio Cable 1")
-    bool isRender;    // true = render (playback), false = capture (recording)
-    bool isAnniAudio; // true if name contains "AnniAudio" or matches a cable config name
-    bool isDefault;   // true if this is the Windows default for its direction
+    std::string id;         // WASAPI device ID (e.g. \\{...}.#{...})
+    std::string name;       // Friendly name (e.g. "AnniAudio Cable 1")
+    bool isRender;          // true = render (playback), false = capture (recording)
+    bool isAnniAudio;       // true if name contains "AnniAudio" or matches a cable config name
+    bool isDefault;         // true if this is the Windows default for its direction
+    int formFactor = -1;    // PKEY_AudioEndpoint_FormFactor: 1 speakers, 3 headphones, 9 display, ...
+    std::string enumerator; // the driver's bus: BTHENUM, BTHHFENUM, USB, HDAUDIO, ROOT (virtual), ...
 };
 
 // A running audio application session. Process loopback capture can target

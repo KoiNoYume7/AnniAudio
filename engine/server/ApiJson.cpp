@@ -107,6 +107,7 @@ nlohmann::json toJson(const OutputSnapshot& o)
     j["masterRms"] = o.masterRms;
     j["status"] = o.status;
     j["error"] = o.error;
+    j["device"] = o.device;
     return j;
 }
 
@@ -118,6 +119,10 @@ nlohmann::json toJson(const EndpointInfo& e)
     j["isRender"] = e.isRender;
     j["isDefault"] = e.isDefault;
     j["isAnniAudio"] = e.isAnniAudio;
+    j["formFactor"] = e.formFactor;
+    j["bus"] = e.enumerator;
+    // Whether the automatic output may play on it (output_follow.hpp).
+    j["canFollow"] = e.isRender && canFollow({ e.name, e.formFactor, e.enumerator });
     return j;
 }
 
@@ -156,6 +161,9 @@ nlohmann::json stateJson(AudioMixerMatrix& matrix)
                      { "output", snap.micPath.output },
                      { "capture", snap.micPath.capture },
                      { "enabled", snap.micPath.enabled() } };
+    j["autoOutput"] = { { "name", kAutoOutputName },
+                        { "device", snap.autoOutputDevice },
+                        { "order", snap.autoOutputOrder } };
     return j;
 }
 

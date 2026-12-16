@@ -92,7 +92,7 @@ The keys match the original curses TUI, so muscle memory carries over.
 | `C` | Set the group's cable (VAC) for per-app routing |
 | `i` | Add a device source (microphone, cable, or loopback of a render device) |
 | `a` | Add an application: pick a running one, or type its exe name (it need not be running) or a PID. An app already in another group is moved |
-| `o` | Add an output |
+| `o` | Add an output; the first choice is the `Automatic output`, which plays on the newest connected headphones or speakers (follows plugging and Bluetooth; never a cable) |
 | `d`/`Del` | Delete a group / input / output, or unroute an app row |
 | `N` / `E` | Denoise (RNNoise) / voice EQ on the selected input row |
 | `H` / `Y` | 3D (HRTF) on / aim it (azimuth, optional elevation) |
@@ -100,6 +100,7 @@ The keys match the original curses TUI, so muscle memory carries over.
 | `S` / `s` | Scenes / save preset |
 | `P` | Mic path: pick the cable your processed mic plays into (its recording side is found by name, else asked), the group that carries the mic (or a new `Mic` group) and, for an empty group, the microphone (added with noise removal and voice EQ). On the live mixer it offers to make the cable's recording side the Windows default recording device (and back when turned off) |
 | `L` | Output latency: `0` = automatic (the lowest that works: two device periods, more after glitches), or 10–200 ms (200 is the most robust). The detail line shows the setting and device period, the measured time from a source's recording to the device's playback (what is queued at the device and at the sources) and the clock correction |
+| `D` | On the `Automatic output`: pick the device it plays on now (it goes to the front of its order; plugging in another device still takes over). Its detail line shows the device it is on |
 | `T` | Sound test on the selected output: pick a mic, confirm, and it plays three short chirps at 30 % and times them. Shows the delay after Windows (Bluetooth, the speaker, the mic's own processing) and the total; the detail line keeps the last result. Makes a sound; refused on a muted output |
 | `W` | Output: follow the device's Windows volume (the default: the slider is the Windows volume, 0–100 %) or keep an own volume (0–200 %, Windows' level stays where it is). The detail line says which |
 | `O` | One-cable (single-cable) mode: pick the cable every app plays into and the default group, or turn it off. On the live mixer it offers to make the cable the Windows default output (and back when turned off); it never changes that without asking |

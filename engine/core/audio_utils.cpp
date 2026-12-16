@@ -73,6 +73,31 @@ std::string friendlyName(IMMDevice* dev)
     return name;
 }
 
+namespace {
+// PKEY_AudioEndpoint_FormFactor and PKEY_Device_EnumeratorName, spelled out
+// (the SDK's need INITGUID in exactly one translation unit).
+const PROPERTYKEY kFormFactorKey = {
+    { 0x1da5d803, 0xd492, 0x4edd, { 0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e } }, 0
+};
+const PROPERTYKEY kEnumeratorKey = {
+    { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 24
+};
+
+void endpointDetails(IMMDevice* dev, EndpointInfo& info)
+{
+    ComPtr<IPropertyStore> props;
+    if (FAILED(dev->OpenPropertyStore(STGM_READ, &props))) return;
+    PROPVARIANT pv;
+    PropVariantInit(&pv);
+    if (SUCCEEDED(props->GetValue(kFormFactorKey, &pv)) && pv.vt == VT_UI4)
+        info.formFactor = static_cast<int>(pv.ulVal);
+    PropVariantClear(&pv);
+    if (SUCCEEDED(props->GetValue(kEnumeratorKey, &pv)) && pv.vt == VT_LPWSTR)
+        info.enumerator = wideToUtf8(pv.pwszVal);
+    PropVariantClear(&pv);
+}
+} // namespace
+
 bool nameContains(const std::string& hay, const std::string& needle)
 {
     if (needle.empty()) return true;
@@ -447,7 +472,9 @@ std::vector<EndpointInfo> enumEndpoints(IMMDeviceEnumerator* enumerator)
             if (id) CoTaskMemFree(id);
             std::string name = friendlyName(dev.Get());
             bool isDefault = (flow == eRender) ? (idStr == defRenderStr) : (idStr == defCaptureStr);
-            out.push_back({ idStr, name, flow == eRender, nameContains(name, "AnniAudio"), isDefault });
+            EndpointInfo info{ idStr, name, flow == eRender, nameContains(name, "AnniAudio"), isDefault };
+            endpointDetails(dev.Get(), info);
+            out.push_back(std::move(info));
         }
     }
     return out;

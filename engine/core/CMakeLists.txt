@@ -27,6 +27,7 @@ add_library(audio_core STATIC
     LevelProbe.cpp
     log.cpp
     OutputMixer.cpp
+    output_follow.cpp
     midi_input.cpp
     process_utils.cpp
     single_cable.cpp

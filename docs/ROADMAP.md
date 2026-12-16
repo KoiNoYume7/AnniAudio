@@ -250,8 +250,8 @@ ones (VB-Cable, VAC) and recommend one; never bundle them.
       devices on a crash or quit (in one-cable mode anything else means total
       silence), taken back when the engine runs again (0.11.0). The uninstall
       case comes with the installer (0.14)
-- [ ] "Default headphones/speakers" output targets that follow plugging and
-      Bluetooth the way Windows does
+- [x] "Default headphones/speakers" output targets that follow plugging and
+      Bluetooth the way Windows does (0.11.1: the `Automatic output`)
 - [ ] Per-app volume and mute inside groups (parity with the Windows volume mixer)
 
 ### 0.12 — GUI technology decision + simple mode

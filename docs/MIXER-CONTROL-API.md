@@ -195,6 +195,7 @@ struct GroupSnapshot {
 
 struct OutputSnapshot {
     std::string name;
+    std::string device;      // the device it plays on (the automatic output's: "" = none connected)
     float master = 100.0f;  // the Windows volume while windowsVolumeActive
     bool muted = false;      // the Windows mute while windowsVolumeActive
     bool windowsVolume = true;        // setting: follow the device's Windows volume
@@ -303,7 +304,7 @@ and nothing is changed.
 | `GET`    | `/api/state`            | —                                               | Full snapshot: `{ running, controlPort, inputs, groups, outputs }`. Each input and output carries `status` and `error` (see below) |
 | `GET`    | `/api/logs`             | query `since`, `limit`, `level`                 | Entries from the in-memory log ring (last 4000): `{ entries: [{ seq, time, level, component, message }], lastSeq }`. `since` = last seq you have; `level` = minimum `debug`/`info`/`warn`/`error` |
 | `GET`    | `/api/logs/stream`      | query `since`                                   | Server-Sent Events: one `data:` JSON log entry per line logged after `since`, plus a heartbeat every 5 s |
-| `GET`    | `/api/endpoints`        | —                                               | Live WASAPI endpoints, for the source picker |
+| `GET`    | `/api/endpoints`        | —                                               | Live WASAPI endpoints, for the source picker: `{ id, name, isRender, isDefault, isAnniAudio, formFactor, bus, canFollow }` (`formFactor`: Windows' endpoint form factor, 9 = a display; `bus`: the driver's enumerator such as `BTHENUM`, `USB`, `ROOT` for virtual drivers; `canFollow`: the automatic output may play on it) |
 | `POST`   | `/api/endpoints/default` | `{ name, capture? }`                           | Make a render endpoint the Windows default output, or with `capture: true` a recording endpoint the default recording device, for every role (console, multimedia, communications). **A system-wide change**: clients call it only when the user asks. Returns `{ name, previous }`; 404 if there is no such device |
 | `GET`    | `/api/mic-path`         | —                                               | Mic path: the setting (`group`, `output`, `capture`, `restoreDefault`, `enabled`) and how it is working: `capturePresent`, `isDefault` (the cable's recording side is the Windows default recording device), `currentDefault`, `inputs` (names in the mic group), `alsoTo` (other outputs the group feeds), `outputStatus`, `latencyMs`, `bufferMs`, `problems` (sentences, empty when all is well), and the end-to-end check: `signal` (`ok`, `quiet` = nothing sent right now, `missing` = sent but not coming out of the recording side, `unknown` = the recording side cannot be read; empty when off) from `sentPeak` and `receivedPeak` (the last second's peaks going into the cable and coming out of its recording side, linear) |
 | `PUT`    | `/api/mic-path`         | `{ group?, output?, capture?, restoreDefault? }` | Change the mic path; omitted fields keep their value. On: `group` must exist, `output` (the cable's playback side) must be a connected output or a mixer output and not the single cable, `capture` (its recording side) a connected recording device. The engine adds the cable as an output if needed, routes the group to it and sets its latency to 30 ms unless it has one. An empty `group` turns it off and leaves the output and route. `restoreDefault` is for clients: the default recording device to switch back to. Returns the same as `GET` |
@@ -323,6 +324,7 @@ and nothing is changed.
 | `POST`   | `/api/outputs`          | `{ name }`                                      | Add a render output by endpoint name |
 | `DELETE` | `/api/outputs`          | `{ name }`                                      | Remove an output and disconnect every group from it |
 | `POST`   | `/api/outputs/sound-test` | `{ name, input?, level? }` | **Makes a sound.** Plays a short sweep (400 Hz–7 kHz, 120 ms) three times, 0.8 s apart, on the output at `level` % of full scale (default 30; the master volume does not apply, the device's Windows volume does) and records it with `input` (a recording device; default: the Windows default recording device, captured raw, without noise suppression). Blocks for about 4 s, one test at a time. An output with no group is started for the test. Refused with `409` when the output is muted, offline or in error. Returns `{ ok, error?, output, input, afterWindowsMs, queueMs, pathMs, spreadMs, heard, repeats, snr, at }`: `afterWindowsMs` is from the moment Windows plays the sound (the device's play position) to the moment the mic records it (its packet timestamps), so what Windows cannot see: a Bluetooth link, the speaker, the air (about 3 ms per metre) and the mic's own processing; `queueMs` is from the mixer writing it to Windows playing it; `pathMs` is the output's measured path at the time (0 when nothing played). The median of the repeats heard counts; it needs two that agree within 2 ms (`spreadMs`), else `ok` is false with the reason (not heard, too noisy, too much echo). A good result is kept as the output's `soundTest` until the mixer restarts |
+| `POST`   | `/api/outputs/auto`     | `{ device }` | The automatic output (`"Automatic output"`, added like any output with `POST /api/outputs`) plays on this connected device now: it moves to the front of the order the output follows. `400` for a device that is not connected, a virtual cable or a hands-free endpoint. Works whether or not the automatic output exists. Returns `{ device, order }` |
 | `POST`   | `/api/outputs/master`   | `{ name, volume?, muted?, windowsVolume?, latencyMs? }` | Set an output's master volume, mute, latency and/or whether it follows the device's Windows volume (at least one required). `latencyMs` is how much audio the output keeps queued at the device: `0` = automatic (two device periods, one more after each glitch up to 50 ms; short periods on a device that offers them and keeps time), or 10–200 (never below two device periods; 200 is the whole device buffer, the most robust). Switching between automatic and a set value reopens the device (a short gap). The state reports the measured `bufferMs`, `sourceMs`, `driftPpm`, `periodMs`, `shortPeriod`, `glitches` and `underruns`. While it follows Windows (`windowsVolumeActive`), `volume` and `muted` *are* the Windows volume and mute (0–100 %; higher values are clamped), and Windows' own changes show up in the state. Otherwise they are the engine's own gain (0–200 %). `windowsVolume: false` keeps Windows' level and resets the engine gain to 100 %. Returns `{ name, master, muted, windowsVolume, windowsVolumeActive }` |
 | `GET`    | `/api/scenes`           | —                                               | List saved scenes (`%APPDATA%\AnniAudio\scenes\*.json`) |
 | `POST`   | `/api/scenes/save`      | `{ name }`                                      | Snapshot current levels (group volumes/mutes/send gains, output masters/mutes) as a named scene |
@@ -355,10 +357,14 @@ every mutation (at debug level) is logged with component `http`.
 
 **State model: inputs → groups → outputs.**
 - An *input* is a source (`device` = WASAPI endpoint, `application` = an app captured via process loopback, by executable name).
-- `GET /api/state` also carries `singleCable: { device, defaultGroup, enabled }` and
-  `micPath: { group, output, capture, enabled }`.
+- `GET /api/state` also carries `singleCable: { device, defaultGroup, enabled }`,
+  `micPath: { group, output, capture, enabled }` and
+  `autoOutput: { name, device, order }` (the automatic output: its reserved name,
+  the device it plays on now, `""` if none, and its order, newest first).
 - A *group* is a mix bus: one fader/mute, a color, an optional `cable` (a render endpoint used for per-app routing), a list of input IDs, and a list of output names it feeds.
-- An *output* is a render endpoint with a master fader.
+- An *output* is a render endpoint with a master fader. `Automatic output` is
+  the output that follows the newest connected headphones or speakers (see
+  `docs/CONFIG.md`).
 
 The optional `cable` field is the VAC/render endpoint the TUI routes an application to when the user adds an `application` input to the group. The mixer then captures that same-named capture endpoint as a `device` input, which avoids double audio because the application's original output is redirected into the cable.
 

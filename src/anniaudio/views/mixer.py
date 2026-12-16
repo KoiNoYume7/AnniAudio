@@ -45,6 +45,7 @@ from .. import routing
 from ..client import LatestWins, MixerError
 from ..models import (
     AUTO_MAX_LATENCY_MS,
+    AUTO_OUTPUT,
     Application,
     Endpoint,
     Group,
@@ -286,6 +287,7 @@ class MixerView(View):
         Binding("P", "mic_path", "Mic path", show=False),
         Binding("L", "latency", "Latency", show=False),
         Binding("T", "sound_test", "Sound test", show=False),
+        Binding("D", "auto_device", "Device", show=False),
         Binding("s", "save_preset", "Save", show=False),
         Binding("R", "refresh", "Refresh", show=False),
         Binding("question_mark", "help", "Keys"),
@@ -752,6 +754,12 @@ class MixerView(View):
         elif isinstance(target, Output):
             t.append("OUTPUT  ", style=f"bold {tn.muted}")
             t.append(target.name, style=f"bold {tn.foreground}")
+            if target.is_auto:
+                t.append(
+                    f"   on {target.device}" if target.device else "   no headphones or speakers",
+                    style=tn.foreground if target.device else tn.error,
+                )
+                t.append("   D: choose", style=tn.faint)
             t.append(f"\nmaster {target.master:.0f}%", style=tn.foreground)
             t.append("   muted" if target.muted else "", style=tn.error)
             t.append(f"\n{latency_line(target)}", style=tn.muted)
@@ -1009,12 +1017,10 @@ class MixerView(View):
         st = self.view
         taken = {o.name for o in st.outputs} if st else set()
         renders = [e for e in self.endpoints if e.is_render and e.name not in taken]
-        name = await self.app.push_screen_wait(
-            PickScreen(
-                "Add output",
-                [(e.name + ("  (default)" if e.is_default else ""), e.name) for e in renders],
-            )
-        )
+        choices = [(e.name + ("  (default)" if e.is_default else ""), e.name) for e in renders]
+        if AUTO_OUTPUT not in taken:
+            choices.insert(0, (f"{AUTO_OUTPUT}  (the newest headphones or speakers)", AUTO_OUTPUT))
+        name = await self.app.push_screen_wait(PickScreen("Add output", choices))
         if name:
             await self.call_api(self.anni.client.add_output(name), f"Added output {name}")
 
@@ -1348,6 +1354,28 @@ class MixerView(View):
             self.anni.report_error(e)
             return
         self.app.notify(f"{device} is now the Windows default output")
+
+    @work(exclusive=True, group="mx-dialog")
+    async def action_auto_device(self) -> None:
+        o = self.selected()
+        if not isinstance(o, Output) or not o.is_auto:
+            self.app.notify(f"Select the {AUTO_OUTPUT} first (add it with o).", severity="warning")
+            return
+        eps = await self.anni.client.endpoints()
+        devices = [e.name for e in eps if e.can_follow]
+        if not devices:
+            self.app.notify("No headphones or speakers connected.", severity="warning")
+            return
+        name = await self.app.push_screen_wait(
+            PickScreen(
+                f"{AUTO_OUTPUT}: play on",
+                [(d + ("  (now)" if d == o.device else ""), d) for d in devices],
+            )
+        )
+        if name:
+            await self.call_api(
+                self.anni.client.set_auto_output_device(name), f"{AUTO_OUTPUT}: {name}"
+            )
 
     @work(exclusive=True, group="mx-dialog")
     async def action_latency(self) -> None:
@@ -1943,6 +1971,7 @@ class MixerHelp(ModalScreen[None]):
 [b]L[/b] output latency (0 = automatic, the lowest that works; up to 200 ms, the most robust)
 [b]T[/b] sound test: plays three chirps and times them with a mic (Bluetooth, speaker, mic)
 [b]P[/b] mic path: your processed mic into a cable that apps use as their microphone
+[b]D[/b] the Automatic output's device (it follows the newest headphones or speakers by itself)
 
 [dim]Per-app routing only takes effect when the app restarts its audio stream.[/dim]"""
 
