@@ -264,7 +264,8 @@ ones (VB-Cable, VAC) and recommend one; never bundle them.
       client is shared with the Loupedeck plugin)
 
 ### 0.13 — Tray, background, volume keys, setup wizard
-- [ ] Tray icon and background running
+- [x] Tray icon and background running (0.13.0: close hides, one GUI per port,
+      started hidden at logon)
 - [ ] Volume keys: catch the media volume keys system-wide (low-level keyboard
       hook), with a fallback that watches the one-cable device's endpoint volume,
       redirects changes to the selected group and resets the cable
@@ -276,8 +277,8 @@ ones (VB-Cable, VAC) and recommend one; never bundle them.
 - [ ] Automatic app classification: game install paths (`steamapps\common`, Epic,
       GOG, Xbox), the launcher parent process, Windows' game detection list
       (feasibility to check), built-in rules for well-known apps
-- [ ] "Copy logs / diagnostics" button in the GUI (no telemetry), early so testers
-      can send what went wrong
+- [x] "Copy logs / diagnostics" button in the GUI (no telemetry), early so testers
+      can send what went wrong (0.13.0)
 - [ ] Unknown apps go to the default group (never silent), with an overlay notice
       "X → Group · change"; choices are remembered
 

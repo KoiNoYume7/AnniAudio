@@ -17,12 +17,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using AnniAudio.Client;
+using AnniAudio.Gui.Shell;
 using AnniAudio.Gui.ViewModels;
-using Microsoft.UI;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 using Windows.UI;
 
@@ -34,6 +38,11 @@ public sealed partial class MainWindow : Window
     private const int HeightDip = 820;
 
     private readonly Options _options;
+    private readonly IntPtr _hwnd;
+    private readonly TrayIcon? _tray;
+    private bool _quitting;
+    private bool _toldAboutTray;
+    private string? _lastDiagnostics;
 
     public MainWindow(Options options)
     {
@@ -43,27 +52,42 @@ public sealed partial class MainWindow : Window
             : Color.FromArgb(0xff, 0x00, 0x67, 0xc0);
         ViewModel = new MainViewModel(DispatcherQueue, options, accent);
         InitializeComponent();
+        _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
 
         if (options.Theme is "light" or "dark")
             Root.RequestedTheme = options.Theme == "light" ? ElementTheme.Light : ElementTheme.Dark;
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
-        AppWindow.TitleBar.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Tall;
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        var icon = Path.Combine(AppContext.BaseDirectory, "anniaudio.ico");
+        if (File.Exists(icon)) AppWindow.SetIcon(icon);
         if (options.Screenshot is null)
             SystemBackdrop = new MicaBackdrop();
         else
             PlainBackground.Visibility = Visibility.Visible;
 
         // A screenshot is tall enough for everything to show.
-        var scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
+        var scale = GetDpiForWindow(_hwnd) / 96.0;
         var height = options.Screenshot is null ? HeightDip : 1160;
         AppWindow.Resize(new SizeInt32((int)(WidthDip * scale), (int)(height * scale)));
+
+        if (options.Tray)
+        {
+            _tray = new TrayIcon(_hwnd, icon, Text.Get("AppName")) { BuildMenu = TrayMenu };
+            _tray.Activated += ShowFromTray;
+            AppWindow.Closing += OnClosing;
+            ViewModel.StartBackground();
+        }
 
         ViewModel.PropertyChanged += OnViewModelChanged;
         UpdateStatusDot();
         Root.Loaded += OnLoaded;
-        Closed += async (_, _) => await ViewModel.DisposeAsync();
+        Closed += async (_, _) =>
+        {
+            _tray?.Dispose();
+            await ViewModel.DisposeAsync();
+        };
     }
 
     public MainViewModel ViewModel { get; }
@@ -78,6 +102,55 @@ public sealed partial class MainWindow : Window
         }
         AppWindow.Move(new PointInt32(-30000, -30000));
         AppWindow.Show(activateWindow: false);
+    }
+
+    public void ShowFromTray()
+    {
+        AppWindow.Show();
+        Activate();
+        SetForegroundWindow(_hwnd);
+        _ = ViewModel.SetVisibleAsync(true);
+    }
+
+    private void HideToTray()
+    {
+        AppWindow.Hide();
+        _ = ViewModel.SetVisibleAsync(false);
+        if (_toldAboutTray) return;
+        _toldAboutTray = true;
+        _tray?.Notify(Text.Get("TrayHiddenTitle"), Text.Get("TrayHiddenText"));
+    }
+
+    public void Quit()
+    {
+        _quitting = true;
+        Close();
+        Application.Current.Exit();
+    }
+
+    private void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (_quitting) return;
+        args.Cancel = true; // closing the window keeps AnniAudio in the tray
+        HideToTray();
+    }
+
+    private IReadOnlyList<TrayIcon.MenuItem> TrayMenu()
+    {
+        var items = new List<TrayIcon.MenuItem> { new(Text.Get("TrayOpen"), ShowFromTray) { Default = true } };
+        var scenes = ViewModel.KnownScenes;
+        if (scenes.Count > 0)
+        {
+            items.Add(new(Text.Get("TrayScenes"))
+            {
+                Children = scenes.Select(s => new TrayIcon.MenuItem(s, () => _ = ViewModel.ApplySceneAsync(s))).ToList(),
+            });
+        }
+        items.Add(TrayIcon.MenuItem.Line);
+        items.Add(new(Text.Get("TrayDiagnostics"), () => _ = CopyDiagnosticsAsync(fromTray: true)));
+        items.Add(TrayIcon.MenuItem.Line);
+        items.Add(new(Text.Get("TrayQuit"), Quit));
+        return items;
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -100,7 +173,9 @@ public sealed partial class MainWindow : Window
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainViewModel.Connection)) UpdateStatusDot();
+        if (e.PropertyName != nameof(MainViewModel.Connection)) return;
+        UpdateStatusDot();
+        if (_tray is not null) _tray.Tip = $"{Text.Get("AppName")} · {ViewModel.ConnectionText}";
     }
 
     private void UpdateStatusDot()
@@ -120,6 +195,49 @@ public sealed partial class MainWindow : Window
 
     private void OnMessageClosed(InfoBar sender, object args) => ViewModel.Message = "";
 
+    private void OnNoticeClosed(InfoBar sender, object args) => ViewModel.Notice = "";
+
+    private async void OnCopyDiagnostics(object sender, RoutedEventArgs e) => await CopyDiagnosticsAsync(fromTray: false);
+
+    // The report goes to the clipboard and into a file; the user decides
+    // where it goes from there.
+    private async Task CopyDiagnosticsAsync(bool fromTray)
+    {
+        DiagnosticsButton.IsEnabled = false;
+        try
+        {
+            using var api = new MixerApi(_options.Port, _options.ApiKey);
+            var report = await Diagnostics.BuildAsync(api);
+            var file = Diagnostics.Save(report);
+            _lastDiagnostics = file;
+            var package = new DataPackage();
+            package.SetText(report);
+            Clipboard.SetContent(package);
+            Clipboard.Flush(); // stays on the clipboard after AnniAudio quits
+            var kb = Math.Max(1, report.Length / 1024);
+            ViewModel.Message = "";
+            ViewModel.Notice = Text.Format("DiagnosticsCopied", kb, file);
+            if (fromTray) _tray?.Notify(Text.Get("DiagnosticsCopiedTitle"), Text.Format("DiagnosticsCopiedShort", kb));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException)
+        {
+            ViewModel.Message = ex.Message;
+        }
+        finally
+        {
+            DiagnosticsButton.IsEnabled = true;
+        }
+    }
+
+    private void OnOpenDiagnosticsFolder(object sender, RoutedEventArgs e)
+    {
+        if (_lastDiagnostics is null) return;
+        Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_lastDiagnostics}\"") { UseShellExecute = true });
+    }
+
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hwnd);
 }

@@ -45,6 +45,10 @@ public sealed class MixerApi : IDisposable
 
     public void Dispose() => _http.Dispose();
 
+    // Any GET, as the mixer's text (for diagnostics and tools).
+    public Task<string> GetRawAsync(string path, CancellationToken ct = default) =>
+        SendRawAsync(HttpMethod.Get, path, null, ct);
+
     public async Task<MixerHealth> HealthAsync(CancellationToken ct = default) =>
         (await SendAsync<MixerHealth>(HttpMethod.Get, "/api/health", null, ct))!;
 

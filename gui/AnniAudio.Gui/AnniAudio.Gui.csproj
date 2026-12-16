@@ -39,6 +39,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\anniaudio.ico</ApplicationIcon>
     <Version>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\..\VERSION').Trim())</Version>
   </PropertyGroup>
 
@@ -46,6 +47,11 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="2.7.2" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\assets\anniaudio.ico" Link="anniaudio.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\assets\anniaudio-256.png" Link="anniaudio-256.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

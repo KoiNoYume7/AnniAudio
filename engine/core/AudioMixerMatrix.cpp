@@ -58,12 +58,15 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
+// Device names in any case, accents included ("MARTÍN" = "Martín"): Windows'
+// own case-insensitive comparison on the UTF-16 names.
 bool sameNameCi(const std::string& a, const std::string& b)
 {
-    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
-               return std::tolower(static_cast<unsigned char>(x)) ==
-                      std::tolower(static_cast<unsigned char>(y));
-           });
+    if (a == b) return true;
+    const std::wstring wa = utf8ToWide(a);
+    const std::wstring wb = utf8ToWide(b);
+    return CompareStringOrdinal(wa.c_str(), static_cast<int>(wa.size()), wb.c_str(),
+                                static_cast<int>(wb.size()), TRUE) == CSTR_EQUAL;
 }
 
 float pctToLin(float pct)

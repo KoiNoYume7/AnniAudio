@@ -16,6 +16,32 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.0] - unreleased
+
+### Added
+- **AnniAudio lives in the tray.** The GUI keeps an icon in the notification
+  area: click opens the window, right-click offers scenes, *Copy diagnostics*
+  and *Quit*. Closing the window only hides it (the mixer keeps playing
+  either way). Hidden, it drops its live connection. One GUI per mixer port:
+  starting it again opens the running one.
+- `install-autostart.bat` also starts the GUI hidden in the tray at logon (run
+  it again once the GUI is built).
+- **Copy diagnostics**: a report with versions, the mixer's health, state,
+  devices, apps and recent log, plus the end of the watchdog log, copied to the
+  clipboard and saved under `%LOCALAPPDATA%\AnniAudio\diagnostics`. Nothing is
+  sent anywhere. In the window, on the "mixer isn't running" warning and in
+  the tray menu.
+- An app icon (`assets/anniaudio.ico`, drawn by `tools/make_icon.py`) for the
+  window, the tray and the exe.
+- GUI options `--background`, `--quit` and `--diagnostics out.md`.
+
+### Fixed
+- Choosing the Automatic output's device by name in another case failed for
+  names with accents or other non-ASCII letters ("MARTÍN" for "Martín"): device
+  names now compare like Windows does (since 0.11.1).
+- A flaky API test (about 1 run in 8): it read the saved config while the
+  engine was swapping the new file in. The test now retries that read.
+
 ## [0.12.0] - unreleased
 
 ### Added

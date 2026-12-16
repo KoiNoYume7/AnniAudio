@@ -28,6 +28,7 @@ import json
 import os
 import subprocess
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -103,6 +104,18 @@ def test_first_run_migrates_the_repository_config(tmp_path):
     assert (legacy / "config" / "mixers" / "main.json").exists(), "originals are left in place"
 
 
+def read_saved(path: Path) -> str:
+    """The config as saved. The engine swaps the file in by renaming a new one
+    over it; a read that lands during the swap gets PermissionError on Windows
+    for a few milliseconds, so try again."""
+    for _ in range(20):
+        try:
+            return path.read_text(encoding="utf-8")
+        except (PermissionError, FileNotFoundError):
+            time.sleep(0.02)
+    return path.read_text(encoding="utf-8")
+
+
 def test_changes_are_saved_to_the_user_config_not_the_repository(tmp_path):
     legacy = tmp_path / "repo"
     make_legacy_repo(legacy, [])
@@ -111,9 +124,9 @@ def test_changes_are_saved_to_the_user_config_not_the_repository(tmp_path):
         httpx.post(base + "/api/groups", json={"name": "New"})
         user_cfg = tmp_path / "appdata" / "mixers" / "main.json"
         deadline = time.monotonic() + 3
-        while time.monotonic() < deadline and "New" not in user_cfg.read_text(encoding="utf-8"):
+        while time.monotonic() < deadline and "New" not in read_saved(user_cfg):
             time.sleep(0.05)
-        assert "New" in user_cfg.read_text(encoding="utf-8")
+        assert "New" in read_saved(user_cfg)
     finally:
         stop(proc, base)
     assert "New" not in (legacy / "config" / "mixers" / "main.json").read_text(encoding="utf-8")

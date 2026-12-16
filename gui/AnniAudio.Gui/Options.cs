@@ -25,6 +25,9 @@ namespace AnniAudio.Gui;
 //   [--screenshot out.png]      render the window once, save it (plus out.json, the
 //                               rows shown) and exit
 //   [--theme light|dark]
+//   [--background]              start hidden in the tray (at logon)
+//   [--quit]                    ask the GUI running for this port to quit
+//   [--diagnostics out.md]      write the diagnostics report and exit (no window)
 public sealed record Options
 {
     public int Port { get; init; } = MixerApi.DefaultPort;
@@ -32,6 +35,13 @@ public sealed record Options
     public string? StateFile { get; init; }
     public string? Screenshot { get; init; }
     public string? Theme { get; init; }
+    public bool Background { get; init; }
+    public bool Quit { get; init; }
+    public string? Diagnostics { get; init; }
+
+    // The everyday app: tray icon, one per port, closing hides. Screenshots and
+    // state files are one-off windows without any of that.
+    public bool Tray => Screenshot is null && StateFile is null;
 
     public static Options Parse(IReadOnlyList<string> args)
     {
@@ -46,6 +56,9 @@ public sealed record Options
                 "--state-file" => o with { StateFile = Next() },
                 "--screenshot" => o with { Screenshot = Next() },
                 "--theme" => o with { Theme = Next() },
+                "--background" => o with { Background = true },
+                "--quit" => o with { Quit = true },
+                "--diagnostics" => o with { Diagnostics = Next() },
                 _ => o,
             };
         }

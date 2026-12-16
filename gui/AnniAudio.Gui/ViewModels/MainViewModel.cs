@@ -38,13 +38,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly DispatcherQueue _ui;
     private readonly Options _options;
     private readonly MixerApi? _api;
-    private readonly StateStream? _stream;
+    private StateStream? _stream;
     private readonly LatestWins _writes = new();
     private readonly Color _accent;
     private readonly DispatcherQueueTimer _scenesTimer;
     private Connection _connection = Connection.Connecting;
     private string _version = "";
     private string _message = "";
+    private string _notice = "";
     private bool _hasState;
     private bool _pending;
     private MixerState? _latest;
@@ -58,11 +59,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _scenesTimer = ui.CreateTimer();
         _scenesTimer.Interval = TimeSpan.FromSeconds(10);
         _scenesTimer.Tick += (_, _) => _ = RefreshScenesAsync();
-        if (options.StateFile is null)
-        {
-            _api = new MixerApi(options.Port, options.ApiKey);
-            _stream = new StateStream(options.Port, options.ApiKey);
-        }
+        if (options.StateFile is null) _api = new MixerApi(options.Port, options.ApiKey);
     }
 
     public ObservableCollection<GroupViewModel> Groups { get; } = [];
@@ -104,6 +101,18 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     public bool HasMessage => Message.Length > 0;
+
+    // Good news for the user (diagnostics copied); empty: none.
+    public string Notice
+    {
+        get => _notice;
+        set
+        {
+            if (SetProperty(ref _notice, value)) OnPropertyChanged(nameof(HasNotice));
+        }
+    }
+
+    public bool HasNotice => Notice.Length > 0;
     public bool HasGroups => Groups.Count > 0;
     public bool HasOutputs => Outputs.Count > 0;
     public bool HasScenes => Scenes.Count > 0;
@@ -124,13 +133,53 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             Apply(state);
             return;
         }
-        _stream!.ConnectionChanged += up => _ui.TryEnqueue(() => _ = OnConnectionAsync(up));
-        _stream.StateReceived += OnStateReceived;
-        _stream.Start();
         _scenesTimer.Start();
+        await ConnectAsync();
+    }
+
+    // Tray mode before the window first shows: scenes for the tray menu.
+    public void StartBackground()
+    {
+        if (_api is null) return;
+        _scenesTimer.Start();
+        _ = RefreshScenesAsync();
+    }
+
+    // The live stream runs only while the window shows: hidden in the tray the
+    // GUI costs nothing.
+    public async Task SetVisibleAsync(bool visible)
+    {
+        if (_api is null) return;
+        if (visible)
+        {
+            if (_stream is null) await ConnectAsync();
+            return;
+        }
+        if (_stream is { } s)
+        {
+            _stream = null;
+            await s.DisposeAsync();
+        }
+    }
+
+    // Scenes for the tray menu: what is known now, refreshed every 10 s.
+    public IReadOnlyList<string> KnownScenes => Scenes.ToList();
+
+    private async Task ConnectAsync()
+    {
+        var stream = new StateStream(_options.Port, _options.ApiKey);
+        _stream = stream;
+        Connection = Connection.Connecting;
+        stream.ConnectionChanged += up => _ui.TryEnqueue(() =>
+        {
+            if (_stream == stream) _ = OnConnectionAsync(up);
+        });
+        stream.StateReceived += OnStateReceived;
+        stream.Start();
+        _ = RefreshScenesAsync();
         // Not up after the first attempts: say so instead of "connecting" forever.
         await Task.Delay(TimeSpan.FromSeconds(2.5));
-        if (Connection == Connection.Connecting) Connection = Connection.Offline;
+        if (_stream == stream && Connection == Connection.Connecting) Connection = Connection.Offline;
     }
 
     public async Task ApplySceneAsync(string name)
@@ -193,7 +242,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private async Task RefreshScenesAsync()
     {
-        if (_api is null || Connection != Connection.Connected) return;
+        if (_api is null) return;
         try
         {
             SetScenes(await _api.ScenesAsync());

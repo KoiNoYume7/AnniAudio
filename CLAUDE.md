@@ -127,7 +127,11 @@ Audio flows one way: **inputs → groups → outputs**.
   unpackaged with the Windows App SDK self-contained. `AnniAudio.Client` is the
   shared C# API client (`MixerApi`, `StateStream` over `/api/ws`, `LatestWins`);
   the Loupedeck plugin references it. `AnniAudio.Gui` is simple mode (groups,
-  outputs, meters, mute, scenes; MVVM in `ViewModels/`, strings in `.resw`).
+  outputs, meters, mute, scenes; MVVM in `ViewModels/`, strings in `.resw`),
+  living in the tray (`Shell/TrayIcon`, close hides, one GUI per port via
+  `Shell/SingleInstance`, `--background`/`--quit`) with a *Copy diagnostics*
+  report (`Diagnostics.cs`, also `--diagnostics out.md`). Tests start it only
+  in the background or off-screen and always end it with `--quit`.
   `--state-file` shows a fixed state, `--screenshot out.png` renders off-screen
   without focus and writes `out.json` (the rows shown): use it to review UI work
   and in tests. See `docs/GUI.md`.

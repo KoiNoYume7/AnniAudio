@@ -101,4 +101,43 @@ SPDX-License-Identifier: GPL-3.0-or-later
   <data name="NoGroupsText.Text" xml:space="preserve">
     <value>No groups yet. Groups are made in the TUI for now (press g there).</value>
   </data>
+  <data name="AppName" xml:space="preserve">
+    <value>AnniAudio</value>
+  </data>
+  <data name="TrayOpen" xml:space="preserve">
+    <value>Open AnniAudio</value>
+  </data>
+  <data name="TrayScenes" xml:space="preserve">
+    <value>Scenes</value>
+  </data>
+  <data name="TrayDiagnostics" xml:space="preserve">
+    <value>Copy diagnostics</value>
+  </data>
+  <data name="TrayQuit" xml:space="preserve">
+    <value>Quit (the mixer keeps running)</value>
+  </data>
+  <data name="TrayHiddenTitle" xml:space="preserve">
+    <value>AnniAudio is still here</value>
+  </data>
+  <data name="TrayHiddenText" xml:space="preserve">
+    <value>It keeps running in the tray. Click the icon to open it; right-click for more.</value>
+  </data>
+  <data name="DiagnosticsCopied" xml:space="preserve">
+    <value>Diagnostics copied to the clipboard ({0} KB), ready to paste into a message. Also saved to {1}. It names your devices and apps; nothing is sent anywhere.</value>
+  </data>
+  <data name="DiagnosticsCopiedTitle" xml:space="preserve">
+    <value>Diagnostics copied</value>
+  </data>
+  <data name="DiagnosticsCopiedShort" xml:space="preserve">
+    <value>{0} KB on the clipboard, ready to paste.</value>
+  </data>
+  <data name="DiagnosticsButtonText.Text" xml:space="preserve">
+    <value>Copy diagnostics</value>
+  </data>
+  <data name="OfflineDiagnostics.Content" xml:space="preserve">
+    <value>Copy diagnostics</value>
+  </data>
+  <data name="OpenFolder.Content" xml:space="preserve">
+    <value>Show the file</value>
+  </data>
 </root>
