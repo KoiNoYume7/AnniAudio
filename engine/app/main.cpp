@@ -49,6 +49,9 @@ void printUsage(const char* argv0)
     std::printf(
         "  %s mixer [config.json] [options]   Run the mixer and its control API (see 'mixer --help')\n",
         prog);
+    std::printf("  %s watch [config.json] [options]   Run the mixer and restart it if it fails (see 'watch "
+                "--help')\n",
+                prog);
     std::printf("  %s midi [list|<device-hint>]       List MIDI inputs or monitor messages\n", prog);
     std::printf("  %s default <render_device>         Set default playback device to the matching endpoint\n",
                 prog);
@@ -144,6 +147,52 @@ int main(int argc, char* argv[])
             }
         }
         return runMixer(opt);
+    } else if (cmd == "watch") {
+        WatchOptions opt;
+        bool headless = false;
+        for (int i = 2; i < argc; ++i) {
+            std::string a = argv[i];
+            std::string al;
+            for (char ch : a) al.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+            const bool hasValue = i + 1 < argc;
+            if (al == "--help" || al == "-h") {
+                printWatchUsage();
+                return 0;
+            } else if (al == "--no-fallback") {
+                opt.fallback = false;
+            } else if (al == "--watch-log") {
+                if (!hasValue) {
+                    std::fprintf(stderr, "Expected a path after %s\n", a.c_str());
+                    return 1;
+                }
+                opt.logFile = argv[++i];
+            } else if ((al == "--port" || al == "-p" || al == "--api-key" || al == "--log-level") &&
+                       hasValue) {
+                const std::string v = argv[++i];
+                if (al == "--api-key") {
+                    opt.apiKey = v;
+                } else if (al == "--log-level") {
+                    if (!anniaudio::log::parseLevel(v, opt.consoleLevel)) {
+                        std::fprintf(stderr, "Log level must be debug, info, warn or error\n");
+                        return 1;
+                    }
+                } else {
+                    const int p = std::atoi(v.c_str());
+                    if (p <= 0 || p > 65535) {
+                        std::fprintf(stderr, "Port must be 1-65535\n");
+                        return 1;
+                    }
+                    opt.port = static_cast<uint16_t>(p);
+                }
+                opt.mixerArgs.push_back(a);
+                opt.mixerArgs.push_back(v);
+            } else {
+                if (al == "--headless") headless = true;
+                opt.mixerArgs.push_back(a);
+            }
+        }
+        if (!headless) opt.mixerArgs.push_back("--headless");
+        return runWatch(opt);
     } else if (cmd == "midi") {
         std::string arg = (argc >= 3) ? argv[2] : "list";
         return runMidi(arg);

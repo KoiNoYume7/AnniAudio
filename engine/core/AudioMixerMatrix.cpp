@@ -316,6 +316,37 @@ struct AudioMixerMatrix::Impl {
     // outside `mtx` (listing audio sessions is slow-ish); scanMtx serialises it.
     SingleCableConfig singleCable;
     MicPathConfig micPath;
+    // What the watchdog does with the Windows defaults while the engine is
+    // down (default_fallback.hpp); worked out by maintainDevices().
+    std::vector<FallbackStep> fallbackPlan;
+    void planDefaults()
+    {
+        if (!ensureEnumerator()) return;
+        FallbackUse use;
+        for (const auto& kv : inputs)
+            if (kv.second.cfg.type == "device") use.recordedOutputs.push_back(kv.second.cfg.source);
+        if (singleCable.enabled()) use.recordedOutputs.push_back(singleCable.device);
+        for (const auto& kv : groups)
+            if (!kv.second.cable.empty()) use.recordedOutputs.push_back(kv.second.cable);
+        for (const auto& kv : outputs)
+            if (kv.second->running()) use.outputs.push_back(kv.first);
+        for (const auto& kv : outputs)
+            if (!kv.second->running()) use.outputs.push_back(kv.first);
+        for (const auto& kv : pendingOutputs) use.outputs.push_back(kv.first);
+        for (const auto& g : groups) {
+            if (!micPath.enabled() || g.second.name != micPath.group) continue;
+            for (InputId id : g.second.inputIds) {
+                auto it = inputs.find(id);
+                if (it != inputs.end() && it->second.cfg.type == "device")
+                    use.microphones.push_back(it->second.cfg.source);
+            }
+        }
+        for (const auto& kv : inputs)
+            if (kv.second.cfg.type == "device") use.microphones.push_back(kv.second.cfg.source);
+        use.restoreOutput = singleCable.restoreDefault;
+        use.restoreRecording = micPath.restoreDefault;
+        fallbackPlan = planFallback(enumEndpoints(enumerator.Get()), use);
+    }
     // Reads the mic cable's recording side while the mic path is on.
     std::unique_ptr<LevelProbe> micProbe;
     // Sound tests: the last good result per output, and the output a running
@@ -2127,6 +2158,13 @@ void AudioMixerMatrix::maintainDevices()
     }
 
     if (changed) m_impl->rebuildLocked();
+    m_impl->planDefaults();
+}
+
+std::vector<FallbackStep> AudioMixerMatrix::defaultFallback() const
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return m_impl->fallbackPlan;
 }
 
 } // namespace anniaudio::core

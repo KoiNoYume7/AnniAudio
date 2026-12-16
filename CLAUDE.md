@@ -94,7 +94,12 @@ Audio flows one way: **inputs → groups → outputs**.
   `dev-mode`, `gaming-mode`, `config`, `status`, `build`, `version`, `restore-default`,
   `tui`). The `tui` subcommand launches `anniaudio.bat`.
 - `engine/app/` — the `anniaudio-engine.exe` entry point (`list`, `default`, `midi`,
-  `mixer`). `AppPaths.cpp` owns the data locations: config in `%APPDATA%\AnniAudio`,
+  `mixer`, `watch`). `WatchCommand.cpp` is the watchdog: runs `mixer` as its child,
+  restarts it on a crash or hang, and while it is down moves a cable that is the
+  Windows default to a real device (plan from `engine/core/default_fallback.*`,
+  served as `defaultFallback` in `/api/health`), taking it back afterwards. Tests
+  run it only with `--no-fallback`. So `anniaudio-engine.exe` usually runs twice
+  (watchdog + engine); the engine's pid is the one in `/api/health`. `AppPaths.cpp` owns the data locations: config in `%APPDATA%\AnniAudio`,
   logs/state in `%LOCALAPPDATA%\AnniAudio` (overridable with `ANNIAUDIO_CONFIG_DIR` /
   `ANNIAUDIO_DATA_DIR`), plus the one-time copy of the pre-0.4.0 repo config.
 - `engine/cli/anniaudioctl.cpp` — Phase 4 standalone CLI client for the mixer API
@@ -145,10 +150,10 @@ cmake --build build --target anniaudio-engine --config Release
 
 ```powershell
 .\dev_setup.bat              # one-time dev env bootstrap (pwsh, toolchain, python pkgs)
-.\start-mixer.bat            # mixer + control API on 8850 (loads %APPDATA%\AnniAudio\mixers\main.json)
+.\start-mixer.bat            # watchdog + mixer + control API on 8850 (loads %APPDATA%\AnniAudio\mixers\main.json)
 .\anniaudio.bat              # Textual TUI (mixer + dev views); `dev` opens on Logs, `check` runs all checks
 .\anniaudioctl.exe state    # standalone CLI: state, groups, outputs, set-volume, mute, etc.
-.\stop-mixer.bat             # stop it (before rebuilding)
+.\stop-mixer.bat             # stop it (before rebuilding): graceful, then force after 10 s; defaults fall back
 .\install-autostart.bat      # hidden-at-logon launcher via Task Scheduler task (user session, not a service; no admin). `uninstall` arg removes it
 ```
 

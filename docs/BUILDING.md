@@ -65,21 +65,40 @@ Our targets compile with `/W4 /WX`, so a warning fails the build.
 
 **A running mixer locks `anniaudio-engine.exe`.** The build then compiles but
 fails to link with `LNK1104`. Stop the mixer first (`.\stop-mixer.bat`; it
-autosaves, so nothing is lost), build, and start it again.
+autosaves, so nothing is lost), build, and start it again. While it is stopped,
+a cable that is the Windows default and only works with the mixer (the mic path's
+cable) is replaced by a real device; it comes back when the mixer starts.
 
 ### Engine commands
 
 ```powershell
 .\build\bin\Release\anniaudio-engine.exe list                 # audio endpoints
 .\build\bin\Release\anniaudio-engine.exe mixer <config.json>  # run a mixer
+.\build\bin\Release\anniaudio-engine.exe watch [config.json]  # run it under the watchdog
 .\build\bin\Release\anniaudio-engine.exe midi list            # MIDI diagnostics
 .\build\bin\Release\anniaudio-engine.exe --version            # also: anniaudioctl --version
 ```
 
 `mixer` options: `--port` (default 8850), `--headless` (no console; stop it with
 `POST /api/shutdown`), `--log-file`, `--log-level`, `--no-windows-volume` (outputs
-keep their own volume instead of following the Windows volume; sandboxes use it). `start-mixer.bat` runs it on
-`%APPDATA%\AnniAudio\mixers\main.json`.
+keep their own volume instead of following the Windows volume; sandboxes use it).
+
+`watch` runs `mixer` (always `--headless`, the other options passed on) and keeps it
+running: a crash, or no answer on `/api/health` for 15 s, restarts it after 1 s
+(doubling up to 60 s while it keeps failing within a minute of starting). An engine
+already answering on the port is followed instead of started; one watchdog per
+port. A clean stop (`POST /api/shutdown`, Ctrl+C, the console closing) ends the
+watchdog too. While the engine is down (5 s, or at once on a clean stop) the
+watchdog makes a real device the Windows default where the default is a cable that
+only works with the mixer: an output cable the mixer records, or a recording cable
+it plays into (the mic path). The engine works the plan out (`defaultFallback` in
+`/api/health`). When the engine answers again, the cable is made the default
+again, but only if the default is still the device the watchdog chose. What was
+changed is kept in `%LOCALAPPDATA%\AnniAudio\state\default-takeover-<port>.json`,
+so a reboot in between is fine. `--no-fallback` leaves the defaults alone (the
+tests use it); the watchdog logs to `%LOCALAPPDATA%\AnniAudio\logs\watchdog.log`
+(`--watch-log`). `start-mixer.bat`, `install-autostart.bat` and the TUI's Engine
+view run the mixer this way on `%APPDATA%\AnniAudio\mixers\main.json`.
 
 ### POCs and manual harnesses
 

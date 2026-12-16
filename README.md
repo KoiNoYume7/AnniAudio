@@ -74,7 +74,7 @@ cmake --build build --config Release
 Run it:
 
 ```powershell
-.\start-mixer.bat            # the mixer and its control API on 127.0.0.1:8850
+.\start-mixer.bat            # the mixer (restarted if it crashes) and its control API on 127.0.0.1:8850
 .\anniaudio.bat              # the TUI (sets up .venv on first run)
 .\install-autostart.bat      # optional: start the mixer at every logon
 ```

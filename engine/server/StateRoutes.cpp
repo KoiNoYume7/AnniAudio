@@ -48,6 +48,9 @@ void MixerControlServer::Impl::registerStateRoutes()
         j["autosavePath"] = autosavePath;
         j["logFile"] = logFile;
         j["logSeq"] = anniaudio::log::lastSeq();
+        // For the watchdog: which Windows defaults it moves to a real device
+        // while the engine is down (see default_fallback.hpp).
+        j["defaultFallback"] = fallbackJson(matrix.defaultFallback());
         sendJson(res, j);
     });
 

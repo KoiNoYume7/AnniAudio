@@ -243,10 +243,13 @@ ones (VB-Cable, VAC) and recommend one; never bundle them.
       laptop
 
 ### 0.11 — Safety and device following
-- [ ] Engine watchdog that restarts the engine fast
-- [ ] Automatic fallback of the Windows default output and recording devices to real
-      devices on a crash, quit or uninstall (in one-cable mode anything else means
-      total silence)
+- [x] Engine watchdog that restarts the engine fast (0.11.0: `anniaudio-engine
+      watch`; crash or 15 s without an answer → restart after 1 s, backing off to
+      60 s while it keeps failing)
+- [x] Automatic fallback of the Windows default output and recording devices to real
+      devices on a crash or quit (in one-cable mode anything else means total
+      silence), taken back when the engine runs again (0.11.0). The uninstall
+      case comes with the installer (0.14)
 - [ ] "Default headphones/speakers" output targets that follow plugging and
       Bluetooth the way Windows does
 - [ ] Per-app volume and mute inside groups (parity with the Windows volume mixer)

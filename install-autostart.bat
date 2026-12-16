@@ -88,7 +88,7 @@ rem and the Run-key entry coexist without ever starting two mixers.
 >> "%VBS%" echo End If
 >> "%VBS%" echo On Error Goto 0
 >> "%VBS%" echo sh.CurrentDirectory = "%ROOT%"
->> "%VBS%" echo sh.Run """%ENGINE%"" mixer --port 8850", 0, False
+>> "%VBS%" echo sh.Run """%ENGINE%"" watch --port 8850", 0, False
 
 if not exist "%VBS%" (
     echo ERROR: failed to write launcher %VBS%

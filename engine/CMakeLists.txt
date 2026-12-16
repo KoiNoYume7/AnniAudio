@@ -146,6 +146,7 @@ anni_strict_warnings(audio_server)
 add_executable(anniaudio-engine
     app/main.cpp
     app/MixerCommand.cpp
+    app/WatchCommand.cpp
     app/DeviceCommands.cpp
     app/AppPaths.cpp)
 target_include_directories(anniaudio-engine PRIVATE app)

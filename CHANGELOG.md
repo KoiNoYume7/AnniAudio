@@ -16,6 +16,28 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.11.0] - unreleased
+
+### Added
+- **Watchdog: `anniaudio-engine watch`.** It runs the mixer and restarts it
+  when it crashes or stops answering for 15 s: after 1 s, backing off to 60 s
+  while it keeps failing. An engine already running on the port is followed
+  instead of started, and a clean stop ends the watchdog too. `start-mixer.bat`,
+  the autostart task and the TUI's Engine view now start the mixer this way.
+  Re-run `install-autostart.bat` once to update the logon task.
+- **Windows defaults fall back while the engine is down.** A cable that only
+  works with the mixer, such as the mic path's cable as the default recording
+  device, is replaced by a real device after 5 s down (at once on a clean
+  stop): the mic group's microphone, or the device it replaced. The watchdog
+  takes it back when the engine answers again, but only if the default is
+  still the device it chose; a change you made meanwhile is left alone. It
+  survives a reboot in between. `--no-fallback` turns it off.
+- `/api/health` reports `defaultFallback`, the engine's plan for the above.
+
+### Changed
+- `stop-mixer.bat` asks the mixer to stop (so the watchdog stops with it and
+  the defaults fall back) and only force-stops what still runs after 10 s.
+
 ## [0.10.2] - unreleased
 
 ### Changed

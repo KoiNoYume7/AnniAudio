@@ -33,8 +33,8 @@ if not exist "%ENGINE%" (
 :: creating it (or migrating the pre-0.4.0 config\mixers\main.json) on first run.
 if "%~1"=="" (
     echo Starting the mixer on port 8850...
-    start "AnniAudio Mixer" "%ENGINE%" mixer --port 8850
+    start "AnniAudio Mixer" "%ENGINE%" watch --port 8850
 ) else (
     echo Starting the mixer with %~1 on port 8850...
-    start "AnniAudio Mixer" "%ENGINE%" mixer "%~1" --port 8850
+    start "AnniAudio Mixer" "%ENGINE%" watch "%~1" --port 8850
 )

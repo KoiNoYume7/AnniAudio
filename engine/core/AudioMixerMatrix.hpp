@@ -19,6 +19,7 @@
 #pragma once
 
 #include "audio_utils.hpp"
+#include "default_fallback.hpp"
 #include "single_cable.hpp"
 
 #include <atomic>
@@ -313,6 +314,9 @@ public:
 
     MixerStateSnapshot snapshot() const;
     std::vector<EndpointInfo> listEndpoints() const;
+    // What the watchdog does with the Windows defaults if the engine stops
+    // (default_fallback.hpp); updated every 2 s by maintainDevices().
+    std::vector<FallbackStep> defaultFallback() const;
     std::vector<ApplicationInfo> listApplications() const;
 
     // -----------------------------------------------------------------------

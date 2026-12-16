@@ -18,17 +18,30 @@
 :: SPDX-License-Identifier: GPL-3.0-or-later
 
 setlocal
-rem Stops the running mixer. Safe to force-kill: the mixer autosaves its
-rem config on every change, so no state is lost. Handy before rebuilding
-rem (a running engine locks the file the linker wants to write).
+rem Stops the running mixer. It first asks it to stop (its watchdog then stops
+rem too and moves a cable that is the Windows default to a real device until
+rem the mixer runs again); what still runs after 10 s is force-killed, which is
+rem safe: the mixer autosaves its config on every change. Handy before
+rem rebuilding (a running engine locks the file the linker wants to write).
 
-set "STOPPED="
-:: anniaudio-engine.exe since 0.4.0; route_cli.exe is the name before that.
-for %%E in (anniaudio-engine.exe route_cli.exe) do (
-    taskkill /IM %%E /F >nul 2>&1 && set "STOPPED=1"
-)
-if defined STOPPED (
-    echo Mixer stopped.
-) else (
+call :running || (
     echo Mixer was not running.
+    exit /b 0
 )
+curl.exe -s -m 3 -X POST http://127.0.0.1:8850/api/shutdown >nul 2>&1
+for /L %%i in (1,1,10) do (
+    call :running || (
+        echo Mixer stopped.
+        exit /b 0
+    )
+    ping -n 2 127.0.0.1 >nul
+)
+:: anniaudio-engine.exe since 0.4.0; route_cli.exe is the name before that.
+for %%E in (anniaudio-engine.exe route_cli.exe) do taskkill /IM %%E /F >nul 2>&1
+echo Mixer stopped (it did not stop by itself within 10 s, so it was ended).
+exit /b 0
+
+:running
+tasklist /FI "IMAGENAME eq anniaudio-engine.exe" /NH 2>nul | findstr /I /C:"anniaudio-engine.exe" >nul && exit /b 0
+tasklist /FI "IMAGENAME eq route_cli.exe" /NH 2>nul | findstr /I /C:"route_cli.exe" >nul && exit /b 0
+exit /b 1

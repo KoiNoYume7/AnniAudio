@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace anniaudio::app {
 
@@ -44,5 +45,18 @@ struct MixerOptions {
 
 int runMixer(const MixerOptions& opt);
 void printMixerUsage();
+
+// The watchdog (WatchCommand.cpp): runs `mixer <mixerArgs>` and keeps it running.
+struct WatchOptions {
+    std::vector<std::string> mixerArgs; // passed on, --headless included
+    uint16_t port = 8850;               // where the engine answers (--port)
+    std::optional<std::string> apiKey;  // --api-key, for its health checks
+    std::optional<std::string> logFile; // the watchdog's own log; "" disables the file
+    anniaudio::log::Level consoleLevel = anniaudio::log::Level::Info;
+    bool fallback = true; // move cable defaults to a real device while the engine is down
+};
+
+int runWatch(const WatchOptions& opt);
+void printWatchUsage();
 
 } // namespace anniaudio::app

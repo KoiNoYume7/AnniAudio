@@ -60,7 +60,8 @@ def find_mixer_processes() -> list[MixerProcess]:
 
 
 def start_mixer(port: int = 8850, config: Path | None = None) -> subprocess.Popen[bytes]:
-    """Launch the mixer detached and headless; it outlives the TUI.
+    """Launch the mixer detached and headless under its watchdog
+    (`anniaudio-engine watch`, which restarts it after a crash); it outlives the TUI.
 
     Without `config` the engine uses the user's main.json (creating or
     migrating it on first run) and logs to %LOCALAPPDATA%/AnniAudio/logs.
@@ -69,7 +70,7 @@ def start_mixer(port: int = 8850, config: Path | None = None) -> subprocess.Pope
     exe = engine_path()
     if not exe.exists():
         raise FileNotFoundError(f"mixer not built: {exe}")
-    args = [str(exe), "mixer"]
+    args = [str(exe), "watch"]
     if config is not None:
         if not config.exists():
             raise FileNotFoundError(f"config not found: {config}")

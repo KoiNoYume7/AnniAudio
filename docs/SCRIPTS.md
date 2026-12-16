@@ -13,8 +13,8 @@ builds, signs or installs the virtual cable driver lives in `driver/tools/`.
 
 | File | What it does |
 |---|---|
-| `start-mixer.bat` | Launch `anniaudio-engine mixer %APPDATA%\AnniAudio\mixers\main.json` on the default control API port (`8850`) |
-| `stop-mixer.bat` | Force-stop any running `anniaudio-engine.exe` (autosave means state is preserved) |
+| `start-mixer.bat` | Launch the mixer under its watchdog (`anniaudio-engine watch`, see [BUILDING.md](BUILDING.md)) on `%APPDATA%\AnniAudio\mixers\main.json` and the default control API port (`8850`) |
+| `stop-mixer.bat` | Ask the mixer to stop (`POST /api/shutdown`; the watchdog stops with it and puts the Windows defaults on real devices), then force-stop any `anniaudio-engine.exe` still running after 10 s (autosave means state is preserved) |
 | `anniaudio.bat` | The Textual TUI (mixer + developer tools); `dev` opens on the Logs tab, `check` runs every check headless. Installs the `anniaudio` Python package on first run |
 | `install-autostart.bat` | Register a Task Scheduler logon task (`AnniAudioMixer`, un-elevated, user session) so the mixer starts at logon ahead of the Run-key throttle; also adds an `HKCU\...\Run` entry for Task Manager visibility. Pass `uninstall` to remove everything |
 | `dev_setup.bat` | One-time developer environment bootstrap (toolchain and Python packages) |

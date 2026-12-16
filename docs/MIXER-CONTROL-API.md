@@ -299,7 +299,7 @@ and nothing is changed.
 
 | Method   | Path                    | Body                                           | Description |
 |----------|-------------------------|-------------------------------------------------|-------------|
-| `GET`    | `/api/health`           | —                                               | `{ ok, version, pid, uptimeSec, autosavePath, logFile, logSeq }`. Cheap liveness probe used by the TUI and the test sandbox |
+| `GET`    | `/api/health`           | —                                               | `{ ok, version, pid, uptimeSec, autosavePath, logFile, logSeq, defaultFallback }`. Cheap liveness probe used by the TUI, the test sandbox and the watchdog. `defaultFallback`: what the watchdog does with the Windows defaults while the engine is down, `[{ capture, cable: { id, name }, real: { id, name } }]` (at most one output and one recording step; empty when the defaults need no help) |
 | `GET`    | `/api/state`            | —                                               | Full snapshot: `{ running, controlPort, inputs, groups, outputs }`. Each input and output carries `status` and `error` (see below) |
 | `GET`    | `/api/logs`             | query `since`, `limit`, `level`                 | Entries from the in-memory log ring (last 4000): `{ entries: [{ seq, time, level, component, message }], lastSeq }`. `since` = last seq you have; `level` = minimum `debug`/`info`/`warn`/`error` |
 | `GET`    | `/api/logs/stream`      | query `since`                                   | Server-Sent Events: one `data:` JSON log entry per line logged after `since`, plus a heartbeat every 5 s |

@@ -47,7 +47,7 @@ bottom, the running engine.
 | `1` | Mixer | Summary cards, groups (virtual cables) and outputs with faders and meters, routing, DSP, scenes |
 | `2` | Logs | Live mixer log with level / component / text filters, follow, pause, export, and reading `%LOCALAPPDATA%\AnniAudio\logs\mixer.log` directly when the mixer is down |
 | `3` | Checks | Run lint, build, unit, DSP, API and TUI checks; per-test failures and full output; rerun failed; cancel |
-| `4` | Engine | Engine process info; build; start / stop / restart (asks first: stopping interrupts audio); start a sandbox mixer |
+| `4` | Engine | Engine process info; build; start (under the watchdog, which restarts it after a crash) / stop / restart (asks first: stopping interrupts audio, and the watchdog moves a cable that is the Windows default to a real device until it is back); start a sandbox mixer |
 | `5` | Events | What changed in the mixer state, event by event (meter-only updates hidden) |
 | `6` | API console | Send any request to the current mixer and read the pretty-printed response; snippets for common calls |
 
