@@ -100,6 +100,8 @@ nlohmann::json toJson(const MixerStateSnapshot& s)
         ij["type"] = in.type;
         ij["source"] = in.source;
         ij["denoise"] = in.denoise;
+        ij["volume"] = in.volume;
+        ij["muted"] = in.muted;
         ij["eqPreset"] = in.eqPreset;
         ij["spatial"] = in.spatial;
         ij["azimuth"] = in.azimuth;
@@ -173,6 +175,8 @@ InputProcessorConfig toInputProcessorConfig(const InputConfig& in)
     ic.azimuth = in.azimuth;
     ic.elevation = in.elevation;
     ic.hrtfPath = in.hrtfPath;
+    ic.volume = in.volume;
+    ic.muted = in.muted;
     return ic;
 }
 
@@ -1017,7 +1021,21 @@ bool AudioMixerMatrix::updateInput(InputId id, const InputConfig& cfg)
     }
 
     it->second.cfg = cfg;
+    if (it->second.processor) it->second.processor->setLevel(cfg.volume, cfg.muted);
     m_impl->rebuildLocked();
+    maybeAutosave();
+    return true;
+}
+
+bool AudioMixerMatrix::setInputLevel(InputId id, std::optional<float> volumePct, std::optional<bool> muted)
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    auto it = m_impl->inputs.find(id);
+    if (it == m_impl->inputs.end()) return false;
+    auto& cfg = it->second.cfg;
+    if (volumePct) cfg.volume = pctToLin(clampPct(*volumePct, kMaxInputPct));
+    if (muted) cfg.muted = *muted;
+    if (it->second.processor) it->second.processor->setLevel(cfg.volume, cfg.muted);
     maybeAutosave();
     return true;
 }
@@ -1323,6 +1341,8 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
         in.type = kv.second.cfg.type;
         in.source = kv.second.cfg.source;
         in.denoise = kv.second.cfg.denoise;
+        in.volume = linToPct(kv.second.cfg.volume);
+        in.muted = kv.second.cfg.muted;
         in.eqPreset = kv.second.cfg.eqPreset;
         in.spatial = kv.second.cfg.spatial;
         in.azimuth = kv.second.cfg.azimuth;
@@ -1448,6 +1468,22 @@ std::vector<EndpointInfo> AudioMixerMatrix::listEndpoints() const
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     if (!m_impl->ensureEnumerator()) return {};
     return enumEndpoints(m_impl->enumerator.Get());
+}
+
+int AudioMixerMatrix::setApplicationLevel(uint32_t pid, std::optional<float> volumePct,
+                                          std::optional<bool> muted, std::string* error)
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    if (!m_impl->ensureEnumerator()) return 0;
+    std::optional<float> vol;
+    if (volumePct) vol = std::clamp(*volumePct, 0.0f, 100.0f) / 100.0f;
+    const int n = core::setApplicationLevel(m_impl->enumerator.Get(), pid, vol, muted, error);
+    if (n > 0)
+        ANNI_LOGD("mixer", "app pid %u: Windows volume%s%s", pid,
+                  volumePct ? (" " + std::to_string(static_cast<int>(*vol * 100.0f + 0.5f)) + "%").c_str()
+                            : "",
+                  muted ? (*muted ? ", muted" : ", unmuted") : "");
+    return n;
 }
 
 std::vector<ApplicationInfo> AudioMixerMatrix::listApplications() const
@@ -1615,6 +1651,8 @@ bool AudioMixerMatrix::load(const std::string& path)
             ic.type = i.value("type", "device");
             ic.source = i.value("source", std::string{});
             ic.denoise = i.value("denoise", false);
+            ic.volume = pctToLin(clampPct(i.value("volume", 100.0f), kMaxInputPct));
+            ic.muted = i.value("muted", false);
             ic.eqPreset = i.value("eqPreset", std::string{});
             ic.spatial = i.value("spatial", false);
             ic.azimuth = i.value("azimuth", 0.0f);

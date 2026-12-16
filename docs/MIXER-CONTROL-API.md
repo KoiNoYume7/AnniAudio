@@ -168,6 +168,8 @@ struct InputSnapshot {
     std::string type;
     std::string source;
     bool denoise = false;
+    float volume = 100.0f;  // its own level into every group, 0-200 % (per-app volume)
+    bool muted = false;
     std::string eqPreset;
     bool spatial = false;
     float azimuth = 0.0f;
@@ -315,7 +317,9 @@ and nothing is changed.
 | `WebSocket` | `/api/ws`            | —                                            | Same live state stream as SSE, delivered as WebSocket text frames (one JSON snapshot per change). Useful for browser/JS clients and future UI |
 
 | `POST`   | `/api/inputs`           | `{ name, type, source, denoise?, eqPreset?, spatial?, azimuth?, elevation?, hrtfPath? }` | Add an input source (type = `device` or `application`). An application's `source` is its executable name (`"spotify.exe"`): the input follows the app across restarts and is `offline` while it is not running. A decimal process id is still accepted and captures exactly that process; anything else (a path, a name without `.exe`) is a 400. `denoise` enables RNNoise suppression (48 kHz captures); `eqPreset` = `"voice"` enables the built-in voice EQ. `spatial` enables HRTF binaural positioning at `azimuth`/`elevation` (degrees; azimuth 0 = front, +90 = left, -90 = right; elevation 0 = ear level, +90 = above) — requires a stereo-or-wider output. `hrtfPath` is a SOFA dataset path; empty means bundled MIT KEMAR. All run engine-side before mixing |
-| `PATCH`  | `/api/inputs/{id}`      | `{ name?, type?, source?, denoise?, eqPreset?, spatial?, azimuth?, elevation?, hrtfPath? }`| Partial update of an input (omitted fields keep their value); re-creates routes for any groups that use it. Use this to toggle `spatial` on/off or change `hrtfPath`; for smooth live direction changes prefer `POST /api/inputs/{id}/direction` |
+| `POST`   | `/api/inputs/{id}/level` | `{ volume?, muted? }` | An input's own volume (0–200 %) and/or mute (at least one), applied in place without rebuilding routes (safe at fader rates, ramped). Per-app volume for application inputs. Returns the input. `POST /api/inputs` and `PATCH` accept `volume` and `muted` too |
+| `POST`   | `/api/applications/volume` | `{ processId, volume?, muted? }` | Windows' own per-app volume (0–100 %) and/or mute of a running app, as the Windows volume mixer sets it: every playback session of the process. For apps that play through a group's cable (they have no input of their own). A system-wide setting of that app that Windows keeps. `404` when the process has no session. Returns the app as in `/api/applications` |
+| `PATCH`  | `/api/inputs/{id}`      | `{ name?, type?, source?, denoise?, eqPreset?, spatial?, azimuth?, elevation?, hrtfPath?, volume?, muted? }`| Partial update of an input (omitted fields keep their value); re-creates routes for any groups that use it. Use this to toggle `spatial` on/off or change `hrtfPath`; for smooth live direction changes prefer `POST /api/inputs/{id}/direction` |
 | `POST`   | `/api/inputs/{id}/direction` | `{ azimuth?, elevation? }`                 | Live HRTF direction change for a spatialized input. Updates the running spatializer in place without rebuilding its routes — glitch-free and safe at knob-turn rates. No-op on the audio if the input isn't spatial (value is still stored) |
 | `DELETE` | `/api/inputs/{id}`      | —                                               | Remove an input and remove it from all groups |
 | `POST`   | `/api/groups`           | `{ name, color?, cable?, inputIds?, outputIds?, volume?, muted?, knobIndex? }` | Add a group (mix bus). Set per-output send gains with `PATCH /api/groups/{id}` after creation |

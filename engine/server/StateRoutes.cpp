@@ -139,6 +139,43 @@ void MixerControlServer::Impl::registerStateRoutes()
         sendJson(res, nlohmann::json{ { "applications", arr } });
     });
 
+    // Windows' own per-app volume and mute (as in the Windows volume mixer):
+    // a system-wide setting of that app. Body: {processId, volume?: 0-100, muted?}.
+    svr.Post("/api/applications/volume", [this](const httplib::Request& req, httplib::Response& res) {
+        EnsureComInitializedOnThisThread();
+        nlohmann::json body;
+        try {
+            body = nlohmann::json::parse(req.body);
+        } catch (const std::exception&) {
+            sendError(res, 400, "invalid JSON body");
+            return;
+        }
+        if (!body.is_object() || !body.contains("processId") || !body["processId"].is_number_unsigned() ||
+            (!body.contains("volume") && !body.contains("muted"))) {
+            sendError(res, 400, "body needs 'processId' plus 'volume' and/or 'muted'");
+            return;
+        }
+        if (!checkPercent(body, "volume", 100.0f, res) || !checkBool(body, "muted", res)) return;
+        const uint32_t pid = body["processId"].get<uint32_t>();
+        std::optional<float> vol;
+        std::optional<bool> muted;
+        if (body.contains("volume")) vol = body["volume"].get<float>();
+        if (body.contains("muted")) muted = body["muted"].get<bool>();
+        std::string why;
+        const int n = matrix.setApplicationLevel(pid, vol, muted, &why);
+        if (n == 0) {
+            sendError(res, why.empty() ? 404 : 500,
+                      why.empty() ? "no playing session for process " + std::to_string(pid) : why);
+            return;
+        }
+        for (const auto& a : matrix.listApplications())
+            if (a.processId == pid) {
+                sendJson(res, toJson(a));
+                return;
+            }
+        sendJson(res, nlohmann::json{ { "processId", pid }, { "sessions", n } });
+    });
+
     svr.Get("/api/events", [this](const httplib::Request&, httplib::Response& res) {
         uint64_t clientId = nextClientId.fetch_add(1);
         auto client = std::make_shared<SseClient>();

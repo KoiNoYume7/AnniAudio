@@ -58,6 +58,8 @@ void MixerControlServer::Impl::registerInputRoutes()
         cfg.azimuth = body.value("azimuth", 0.0f);
         cfg.elevation = body.value("elevation", 0.0f);
         cfg.hrtfPath = body.value("hrtfPath", std::string{});
+        cfg.volume = body.value("volume", 100.0f) / 100.0f;
+        cfg.muted = body.value("muted", false);
         if (cfg.name.empty() || cfg.source.empty()) {
             sendError(res, 400, "missing required fields 'name' and 'source'");
             return;
@@ -129,6 +131,8 @@ void MixerControlServer::Impl::registerInputRoutes()
         cfg.azimuth = body.value("azimuth", cur->azimuth);
         cfg.elevation = body.value("elevation", cur->elevation);
         cfg.hrtfPath = body.value("hrtfPath", cur->hrtfPath);
+        cfg.volume = body.value("volume", cur->volume) / 100.0f;
+        cfg.muted = body.value("muted", cur->muted);
         if (cfg.type == "application" && !isValidApplicationSource(cfg.source)) {
             sendError(res, 400,
                       "an application's 'source' must be an executable name (e.g. \"spotify.exe\") or a "
@@ -159,6 +163,40 @@ void MixerControlServer::Impl::registerInputRoutes()
     // Live HRTF direction change. Unlike PATCH (which rebuilds the input's
     // routes), this updates the running spatializer in place — glitch-free and
     // safe to call at knob-turn rates. Body: {"azimuth": deg, "elevation": deg}.
+    // Live volume and mute of one input (in place, safe at fader rates).
+    // Body: {"volume": 0-200 %, "muted": bool}, at least one.
+    svr.Post(R"(/api/inputs/(\d+)/level)", [this](const httplib::Request& req, httplib::Response& res) {
+        InputId id = 0;
+        if (!parseRouteId(req.matches[1], id, "input id", res)) return;
+        nlohmann::json body;
+        try {
+            body = nlohmann::json::parse(req.body);
+        } catch (const std::exception&) {
+            sendError(res, 400, "invalid JSON body");
+            return;
+        }
+        if (!body.is_object() || (!body.contains("volume") && !body.contains("muted"))) {
+            sendError(res, 400, "body needs 'volume' and/or 'muted'");
+            return;
+        }
+        if (!checkPercent(body, "volume", kMaxInputPct, res) || !checkBool(body, "muted", res)) return;
+        std::optional<float> vol;
+        std::optional<bool> muted;
+        if (body.contains("volume")) vol = body["volume"].get<float>();
+        if (body.contains("muted")) muted = body["muted"].get<bool>();
+        if (!matrix.setInputLevel(id, vol, muted)) {
+            sendError(res, 404, "input not found");
+            return;
+        }
+        markDirty();
+        for (const auto& in : matrix.snapshot().inputs)
+            if (in.id == id) {
+                sendJson(res, toJson(in));
+                return;
+            }
+        sendJson(res, nlohmann::json{ { "id", id } });
+    });
+
     svr.Post(R"(/api/inputs/(\d+)/direction)", [this](const httplib::Request& req, httplib::Response& res) {
         InputId id = 0;
         if (!parseRouteId(req.matches[1], id, "input id", res)) return;

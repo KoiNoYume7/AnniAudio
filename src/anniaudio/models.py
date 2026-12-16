@@ -61,6 +61,8 @@ class Input:
     azimuth: float = 0.0
     elevation: float = 0.0
     hrtf_path: str = ""
+    volume: float = 100.0  # its own level into every group (0-200 %)
+    muted: bool = False
     peak: float = 0.0
     rms: float = 0.0
     status: str = "idle"  # active | idle | offline | error
@@ -87,6 +89,8 @@ class Input:
             azimuth=float(j.get("azimuth", 0.0)),
             elevation=float(j.get("elevation", 0.0)),
             hrtf_path=j.get("hrtfPath", ""),
+            volume=float(j.get("volume", 100.0)),
+            muted=bool(j.get("muted", False)),
             peak=float(j.get("peak", 0.0)),
             rms=float(j.get("rms", 0.0)),
             status=device_status(j),

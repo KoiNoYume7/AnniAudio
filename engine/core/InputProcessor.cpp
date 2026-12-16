@@ -96,6 +96,22 @@ public:
                    : 10.0f;
     }
 
+    void setLevel(float volume, bool muted) { gain_.store(muted ? 0.0f : std::clamp(volume, 0.0f, 2.0f)); }
+    // Ramps from the last packet's gain to the requested one (capture thread).
+    void applyGain(float* data, uint32_t frames)
+    {
+        const float target = gain_.load();
+        if (target == appliedGain_ && target == 1.0f) return;
+        const float step = frames ? (target - appliedGain_) / static_cast<float>(frames) : 0.0f;
+        float g = appliedGain_;
+        for (uint32_t f = 0; f < frames; ++f) {
+            g += step;
+            data[static_cast<size_t>(f) * kProcessingChannels] *= g;
+            data[static_cast<size_t>(f) * kProcessingChannels + 1] *= g;
+        }
+        appliedGain_ = target;
+    }
+
     void setDirection(float az, float el)
     {
         reqAz_.store(az);
@@ -176,6 +192,8 @@ private:
     float appliedAz_ = 0.0f;
     float appliedEl_ = 0.0f;
 
+    std::atomic<float> gain_{ 1.0f }; // requested (0 while muted)
+    float appliedGain_ = 1.0f;        // capture thread only
     std::atomic<float> peak_{ 0.0f };
     std::atomic<float> rms_{ 0.0f };
 
@@ -210,6 +228,10 @@ bool InputProcessor::running() const
 MultiReaderRingBuffer& InputProcessor::outputRing()
 {
     return p->outputRing();
+}
+void InputProcessor::setLevel(float volume, bool muted)
+{
+    p->setLevel(volume, muted);
 }
 void InputProcessor::setDirection(float az, float el)
 {
@@ -271,6 +293,8 @@ bool InputProcessor::Impl::init(const InputProcessorConfig& cfg)
 {
     stop();
     cfg_ = cfg;
+    setLevel(cfg.volume, cfg.muted);
+    appliedGain_ = gain_.load();
     lastError_.clear();
     deviceMissing_ = false;
     capturedPid_ = 0;
@@ -698,6 +722,7 @@ void InputProcessor::Impl::processPacket()
 
         if (dsp_.colorEq) dsp_.colorEq->process(mixTmp_.data(), outFrames, kProcessingChannels);
 
+        applyGain(mixTmp_.data(), outFrames);
         updateLevels(mixTmp_.data(), static_cast<size_t>(outFrames) * kProcessingChannels);
         ring_.write(mixTmp_.data(), static_cast<size_t>(outFrames) * kProcessingChannels);
     } else {
@@ -715,6 +740,7 @@ void InputProcessor::Impl::processPacket()
             }
         }
 
+        applyGain(mixTmp_.data(), outFrames);
         updateLevels(mixTmp_.data(), static_cast<size_t>(outFrames) * kProcessingChannels);
         ring_.write(mixTmp_.data(), static_cast<size_t>(outFrames) * kProcessingChannels);
     }

@@ -207,6 +207,28 @@ class MixerClient:
     async def update_input(self, input_id: int, **fields: Any) -> dict[str, Any]:
         return await self.call("PATCH", f"/api/inputs/{input_id}", fields)
 
+    async def set_input_level(
+        self, input_id: int, volume: float | None = None, muted: bool | None = None
+    ) -> dict[str, Any]:
+        """An input's own volume (0-200 %) and/or mute, applied in place."""
+        body: dict[str, Any] = {}
+        if volume is not None:
+            body["volume"] = volume
+        if muted is not None:
+            body["muted"] = muted
+        return await self.call("POST", f"/api/inputs/{input_id}/level", body)
+
+    async def set_app_level(
+        self, pid: int, volume: float | None = None, muted: bool | None = None
+    ) -> dict[str, Any]:
+        """Windows' own per-app volume (0-100 %) and/or mute of a running app."""
+        body: dict[str, Any] = {"processId": pid}
+        if volume is not None:
+            body["volume"] = volume
+        if muted is not None:
+            body["muted"] = muted
+        return await self.call("POST", "/api/applications/volume", body)
+
     async def set_direction(
         self, input_id: int, azimuth: float | None = None, elevation: float | None = None
     ) -> dict[str, Any]:

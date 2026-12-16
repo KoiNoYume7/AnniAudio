@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <memory>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -78,6 +79,11 @@ std::vector<EndpointInfo> enumEndpoints(IMMDeviceEnumerator* enumerator);
 // Enumerate active audio sessions across all active endpoints and return one
 // ApplicationInfo per distinct process ID. Caller must have COM initialized.
 std::vector<ApplicationInfo> enumAudioSessions(IMMDeviceEnumerator* enumerator);
+// Windows' own per-app volume (0..1) and/or mute, as the volume mixer sets it:
+// every playback session of the process, on every output. A system-wide
+// setting of that app (Windows keeps it). Returns the sessions changed.
+int setApplicationLevel(IMMDeviceEnumerator* enumerator, uint32_t pid, std::optional<float> volume,
+                        std::optional<bool> muted, std::string* error = nullptr);
 
 // Local definitions for KS audio format subtypes; avoids linking against
 // ksuser/ksguid for the standard KSDATAFORMAT_SUBTYPE_* GUIDs.

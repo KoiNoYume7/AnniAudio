@@ -56,6 +56,10 @@ struct InputConfig {
     float elevation = 0.0f; // 0 = ear level, +90 = above
     std::string hrtfPath;   // SOFA file; empty -> bundled MIT KEMAR
     std::string source;
+    // The input's own level into every group it feeds (linear, 1.0 = unity,
+    // up to 2.0) and mute: per-app volume for application inputs.
+    float volume = 1.0f;
+    bool muted = false;
 };
 
 // A mix bus (route / group). It has one fader/mute, one colour, a list of
@@ -94,7 +98,9 @@ struct InputSnapshot {
     float azimuth = 0.0f;
     float elevation = 0.0f;
     std::string hrtfPath;
-    float peak = 0.0f;
+    float volume = 100.0f; // percent, 0-200
+    bool muted = false;
+    float peak = 0.0f; // after volume and mute
     float rms = 0.0f;
     // How old the newest captured audio is when it reaches the mixer (ms,
     // from WASAPI packet timestamps; 0 = unknown).
@@ -229,6 +235,7 @@ struct MixerStateSnapshot {
 constexpr float kMaxGroupVolumePct = 200.0f;
 constexpr float kMaxSendGainPct = 200.0f;
 constexpr float kMaxMasterPct = 200.0f;
+constexpr float kMaxInputPct = 200.0f;
 // Output latency targets (ms) that can be set; 0 is automatic.
 constexpr uint32_t kMinLatencyMs = 10;
 constexpr uint32_t kMaxLatencyMs = 200;
@@ -287,6 +294,8 @@ public:
     // Live HRTF direction change for a spatialized input — updates every group
     // send in place without rebuilding (glitch-free, safe at knob-turn rates).
     // Only meaningful while the input has spatial enabled.
+    // Volume (percent, 0-200) and/or mute of one input; applied in place.
+    bool setInputLevel(InputId id, std::optional<float> volumePct, std::optional<bool> muted);
     bool setInputDirection(InputId id, float azimuth, float elevation);
 
     // -----------------------------------------------------------------------
@@ -322,6 +331,10 @@ public:
 
     MixerStateSnapshot snapshot() const;
     std::vector<EndpointInfo> listEndpoints() const;
+    // Windows' per-app volume (percent, 0-100) and/or mute of a running app
+    // (setApplicationLevel). Returns the sessions changed.
+    int setApplicationLevel(uint32_t pid, std::optional<float> volumePct, std::optional<bool> muted,
+                            std::string* error = nullptr);
     // What the watchdog does with the Windows defaults if the engine stops
     // (default_fallback.hpp); updated every 2 s by maintainDevices().
     std::vector<FallbackStep> defaultFallback() const;

@@ -24,14 +24,10 @@ helper writes *silence* to it, so nothing is ever heard.
 """
 
 import json
-import shutil
-import subprocess
 import uuid
 
 import pytest
 from helpers import find, read_config, state, wait_for
-
-from anniaudio.paths import engine_path
 
 
 @pytest.fixture
@@ -44,32 +40,6 @@ def rules(sandbox):
 
     yield write
     path.unlink(missing_ok=True)
-
-
-@pytest.fixture
-def silent_player(tmp_path):
-    """start(exe name, device): a uniquely named app playing silence on device."""
-    exe = engine_path().parent / "anniaudio-silent-player.exe"
-    if not exe.exists():
-        pytest.skip(f"test helper not built: {exe}")
-    procs = []
-
-    def start(name, device, seconds=60):
-        path = tmp_path / name
-        shutil.copyfile(exe, path)
-        p = subprocess.Popen(
-            [str(path), device, str(seconds)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        procs.append(p)
-        return p
-
-    yield start
-    for p in procs:
-        p.kill()
-        p.wait()
 
 
 def group_id(api, name):

@@ -584,6 +584,53 @@ static std::unordered_map<DWORD, ProcParent> processParentTable()
     return table;
 }
 
+int setApplicationLevel(IMMDeviceEnumerator* enumerator, uint32_t pid, std::optional<float> volume,
+                        std::optional<bool> muted, std::string* error)
+{
+    int changed = 0;
+    if (!enumerator) return 0;
+    ComPtr<IMMDeviceCollection> col;
+    if (FAILED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &col))) return 0;
+    UINT devCount = 0;
+    col->GetCount(&devCount);
+    for (UINT d = 0; d < devCount; ++d) {
+        ComPtr<IMMDevice> dev;
+        if (FAILED(col->Item(d, &dev))) continue;
+        ComPtr<IAudioSessionManager2> mgr;
+        if (FAILED(dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
+                                 reinterpret_cast<void**>(mgr.GetAddressOf()))))
+            continue;
+        ComPtr<IAudioSessionEnumerator> sessions;
+        if (FAILED(mgr->GetSessionEnumerator(&sessions))) continue;
+        int count = 0;
+        sessions->GetCount(&count);
+        for (int s = 0; s < count; ++s) {
+            ComPtr<IAudioSessionControl> ctrl;
+            ComPtr<IAudioSessionControl2> ctrl2;
+            DWORD sessionPid = 0;
+            if (FAILED(sessions->GetSession(s, &ctrl)) || FAILED(ctrl.As(&ctrl2)) ||
+                FAILED(ctrl2->GetProcessId(&sessionPid)) || sessionPid != pid)
+                continue;
+            ComPtr<ISimpleAudioVolume> vol;
+            if (FAILED(ctrl.As(&vol))) continue;
+            HRESULT hr = S_OK;
+            if (volume) hr = vol->SetMasterVolume(std::clamp(*volume, 0.0f, 1.0f), nullptr);
+            if (SUCCEEDED(hr) && muted) hr = vol->SetMute(*muted ? TRUE : FALSE, nullptr);
+            if (FAILED(hr)) {
+                if (error)
+                    *error = "setting the app's volume failed: 0x" + [&] {
+                        char buf[12];
+                        std::snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned>(hr));
+                        return std::string(buf);
+                    }();
+                continue;
+            }
+            ++changed;
+        }
+    }
+    return changed;
+}
+
 std::vector<ApplicationInfo> enumAudioSessions(IMMDeviceEnumerator* enumerator)
 {
     std::vector<ApplicationInfo> out;

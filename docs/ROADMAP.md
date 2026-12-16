@@ -252,7 +252,8 @@ ones (VB-Cable, VAC) and recommend one; never bundle them.
       case comes with the installer (0.14)
 - [x] "Default headphones/speakers" output targets that follow plugging and
       Bluetooth the way Windows does (0.11.1: the `Automatic output`)
-- [ ] Per-app volume and mute inside groups (parity with the Windows volume mixer)
+- [x] Per-app volume and mute inside groups (parity with the Windows volume mixer;
+      0.11.2: an input's own level, or Windows' per-app volume for apps on a cable)
 
 ### 0.12 — GUI technology decision + simple mode
 - [ ] Choose the GUI technology

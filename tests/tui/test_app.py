@@ -772,3 +772,31 @@ async def test_add_output_offers_the_automatic_output(sandbox, clean, tmp_path):
         await pilot.press("D")  # nothing selected: only a warning
         await pilot.pause(0.2)
         assert not isinstance(app.screen, PickScreen)
+
+
+async def test_source_rows_have_their_own_fader(sandbox, clean, tmp_path):
+    """An expanded group's source row: ←/→ and m change that source's level."""
+    iid = (await clean.add_input("Src", "no such device"))["id"]
+    gid = (await clean.add_group("G", inputIds=[iid]))["id"]
+    app = AnniAudioApp(port=sandbox.port, label="sandbox", settings_dir=tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: app.mixer_state and app.mixer_state.group(gid))
+        from textual.widgets import DataTable
+
+        table = app.query_one("#mx-groups", DataTable)
+        await until(pilot, lambda: table.row_count == 1)
+        table.focus()
+        await pilot.press("enter")  # expand
+        await until(pilot, lambda: table.row_count == 2)
+        table.move_cursor(row=1)
+        await pilot.press("left", "left")
+        await until(pilot, lambda: app.mixer_state.input(iid).volume == pytest.approx(90), 5)
+        assert app.mixer_state.group(gid).volume == pytest.approx(100), "the group is untouched"
+        await pilot.press("m")
+        await until(pilot, lambda: app.mixer_state.input(iid).muted, 5)
+
+
+def test_input_level_from_json():
+    i = Input.from_json({"id": 1, "volume": 35, "muted": True})
+    assert i.volume == 35 and i.muted
+    assert Input.from_json({"id": 2}).volume == 100

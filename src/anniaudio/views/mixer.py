@@ -68,6 +68,8 @@ __all__ = ["MixerView", "Overlay", "Row", "build_rows", "level_to_pct"]
 OVERLAY_SECONDS = 1.5
 MISMATCH_GRACE_SECONDS = 8.0
 APPS_REFRESH_SECONDS = 2.5
+# Apps are read every APPS_REFRESH_SECONDS: hold a level just set until then.
+APP_HOLD_SECONDS = 2 * APPS_REFRESH_SECONDS
 
 
 # -- pure helpers ----------------------------------------------------------------
@@ -145,8 +147,11 @@ class Overlay:
         self.seconds = seconds
         self._vals: dict[tuple[str, object, str], tuple[Any, float]] = {}
 
-    def put(self, kind: str, ident: object, field: str, value: object) -> None:
-        self._vals[(kind, ident, field)] = (value, time.monotonic() + self.seconds)
+    def put(
+        self, kind: str, ident: object, field: str, value: object, seconds: float | None = None
+    ) -> None:
+        hold = self.seconds if seconds is None else seconds
+        self._vals[(kind, ident, field)] = (value, time.monotonic() + hold)
 
     def get(self, kind: str, ident: object, field: str, current: Any) -> Any:
         v = self._vals.get((kind, ident, field))
@@ -663,10 +668,10 @@ class MixerView(View):
                 "",
                 "",
                 Text(f" {'└' if last else '├'} {label}", style=t.muted),
-                "",
-                "",
+                fader(t, i.volume, 16, i.muted),
+                Text(f"{i.volume:>3.0f}%", style=t.faint if i.muted else t.muted),
                 meter(t, max(i.peak, i.rms), 12),
-                "",
+                Text(" M ", style=t.on(t.error)) if i.muted else "",
                 info,
             )
         a = r.app
@@ -683,6 +688,7 @@ class MixerView(View):
                 f"  ! still on {routing.short_cable(a.endpoint)}: restart the app to apply",
                 style=f"bold {t.warning}",
             )
+        vol, muted = self.app_level(a)
         return (
             "",
             "",
@@ -690,11 +696,18 @@ class MixerView(View):
                 f" {'└' if last else '├'} {marker} {a.name}",
                 style=t.foreground if a.is_active else t.faint,
             ),
+            fader(t, vol, 16, muted, top=100.0),
+            Text(f"{vol:>3.0f}%", style=t.faint if muted else t.muted),
             "",
-            "",
-            "",
-            "",
+            Text(" M ", style=t.on(t.error)) if muted else "",
             info,
+        )
+
+    def app_level(self, a: Application) -> tuple[float, bool]:
+        """An app's Windows volume (0-100 %) and mute, with what was just set."""
+        return (
+            self.overlay.get("app", a.pid, "volume", a.volume * 100.0),
+            self.overlay.get("app", a.pid, "muted", a.is_muted),
         )
 
     def route_warning(self, i: Input) -> str:
@@ -895,20 +908,59 @@ class MixerView(View):
         )
         self.render_tables()
 
+    def _set_input_volume(self, i: Input, vol: float) -> None:
+        vol = clamp_vol(round(vol))
+        self.overlay.put("input", i.id, "volume", vol)
+        self.writes.submit(
+            ("ivol", i.id), lambda: self.anni.client.set_input_level(i.id, volume=vol)
+        )
+        self.render_tables()
+
+    def _set_app_volume(self, a: Application, vol: float) -> None:
+        vol = clamp_vol(round(vol), 100.0)
+        self.overlay.put("app", a.pid, "volume", vol, APP_HOLD_SECONDS)
+        self.writes.submit(
+            ("avol", a.pid), lambda: self.anni.client.set_app_level(a.pid, volume=vol)
+        )
+        self.render_tables()
+
+    def level_of(self, t: object) -> tuple[float, float] | None:
+        """The selected thing's volume and its top (%), if it has a fader."""
+        if isinstance(t, Output):
+            return t.master, master_top(t)
+        if isinstance(t, Row):
+            if t.kind == "group":
+                return t.group.volume, 200.0
+            if t.kind == "input" and t.input is not None:
+                return t.input.volume, 200.0
+            if t.kind == "app" and t.app is not None:
+                return self.app_level(t.app)[0], 100.0
+        return None
+
+    def set_level(self, t: object, vol: float) -> None:
+        if isinstance(t, Output):
+            self._set_master(t, vol)
+        elif isinstance(t, Row):
+            if t.kind == "group":
+                self._set_group_volume(t.group, vol)
+            elif t.kind == "input" and t.input is not None:
+                self._set_input_volume(t.input, vol)
+            elif t.kind == "app" and t.app is not None:
+                self._set_app_volume(t.app, vol)
+
     def action_nudge(self, delta: int) -> None:
         t = self.selected()
-        if isinstance(t, Output):
-            self._set_master(t, t.master + delta)
-        elif isinstance(t, Row) and t.kind == "group":
-            self._set_group_volume(t.group, t.group.volume + delta)
+        lvl = self.level_of(t)
+        if lvl is not None:
+            self.set_level(t, lvl[0] + delta)
 
     @work(exclusive=True, group="mx-dialog")
     async def action_set_volume(self) -> None:
         t = self.selected()
-        if not (isinstance(t, Output) or (isinstance(t, Row) and t.kind == "group")):
+        lvl = self.level_of(t)
+        if lvl is None:
             return
-        cur = t.master if isinstance(t, Output) else t.group.volume
-        top = master_top(t) if isinstance(t, Output) else 200.0
+        cur, top = lvl
         val = await self.app.push_screen_wait(PromptScreen(f"Volume 0–{top:.0f} %", f"{cur:.0f}"))
         if val is None or not val.strip():
             return
@@ -917,10 +969,7 @@ class MixerView(View):
         except ValueError:
             self.app.notify(f"Not a number: {val}", severity="error")
             return
-        if isinstance(t, Output):
-            self._set_master(t, v)
-        else:
-            self._set_group_volume(t.group, v)
+        self.set_level(t, v)
 
     def action_mute(self) -> None:
         t = self.selected()
@@ -936,6 +985,20 @@ class MixerView(View):
             self.overlay.put("group", g.id, "muted", new)
             self.writes.submit(
                 ("gmute", g.id), lambda: self.anni.client.update_group(g.id, muted=new)
+            )
+        elif isinstance(t, Row) and t.kind == "input" and t.input is not None:
+            i = t.input
+            new = not i.muted
+            self.overlay.put("input", i.id, "muted", new)
+            self.writes.submit(
+                ("imute", i.id), lambda: self.anni.client.set_input_level(i.id, muted=new)
+            )
+        elif isinstance(t, Row) and t.kind == "app" and t.app is not None:
+            a = t.app
+            new = not self.app_level(a)[1]
+            self.overlay.put("app", a.pid, "muted", new, APP_HOLD_SECONDS)
+            self.writes.submit(
+                ("amute", a.pid), lambda: self.anni.client.set_app_level(a.pid, muted=new)
             )
         self.render_tables()
 
@@ -1957,6 +2020,7 @@ class MixerHelp(ModalScreen[None]):
     BINDINGS: ClassVar[list[BindingType]] = [Binding("escape,question_mark,q", "dismiss", "Close")]
     TEXT = """[b]Tab[/b] groups ⇄ outputs    [b]↑↓[/b] move    [b]Enter[/b]/[b]e[/b] expand a group
 [b]← →[/b] / [b]+ -[/b] volume ±5 %   [b]shift+← →[/b] ±1 %   [b]v[/b] exact (0–200)   [b]m[/b] mute
+    on groups, outputs, sources (their own level) and apps (Windows' per-app volume, 0–100)
 [b]c[/b] connect / disconnect: pick an output for the group (or a group for the output)
     [b]●[/b] marks what the selected group feeds (or what feeds the selected output)
 [b]x[/b] send level of a group into one output (e.g. 100 % phones, 15 % speakers)

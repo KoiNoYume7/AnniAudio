@@ -33,6 +33,8 @@ nlohmann::json toJson(const InputSnapshot& in)
     j["type"] = in.type;
     j["source"] = in.source;
     j["denoise"] = in.denoise;
+    j["volume"] = in.volume;
+    j["muted"] = in.muted;
     j["eqPreset"] = in.eqPreset;
     j["spatial"] = in.spatial;
     j["azimuth"] = in.azimuth;
@@ -298,7 +300,8 @@ bool checkInputFields(const nlohmann::json& body, httplib::Response& res)
         !checkString(body, "source", res) || !checkBool(body, "denoise", res) ||
         !checkString(body, "eqPreset", res) || !checkBool(body, "spatial", res) ||
         !checkNumber(body, "azimuth", res) || !checkNumber(body, "elevation", res) ||
-        !checkString(body, "hrtfPath", res))
+        !checkString(body, "hrtfPath", res) || !checkBool(body, "muted", res) ||
+        !checkPercent(body, "volume", kMaxInputPct, res))
         return false;
     if (body.contains("type")) {
         const auto t = body["type"].get<std::string>();

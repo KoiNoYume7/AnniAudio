@@ -16,6 +16,24 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.11.2] - unreleased
+
+### Added
+- **Per-app volume and mute inside groups.** Every source has its own volume
+  (0–200 %) and mute into the groups it feeds: per-app volume for apps the
+  mixer captures. Apps that play through a group's cable get Windows' own
+  per-app volume and mute, the same slider as in the Windows volume mixer
+  (both show the change).
+- TUI: in an expanded group, `←`/`→`, `v` and `m` work on source and app
+  rows, which now show a fader. API: `POST /api/inputs/{id}/level`, `volume`
+  and `muted` on inputs (also in `POST`/`PATCH`), and
+  `POST /api/applications/volume`.
+
+### Fixed
+- The mixer started from the TUI's Engine view (or any launch without a
+  console) opened a console window: the watchdog now starts the engine
+  windowless when it has no console itself (since 0.11.0).
+
 ## [0.11.1] - unreleased
 
 ### Added

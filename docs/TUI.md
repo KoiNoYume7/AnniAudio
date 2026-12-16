@@ -81,9 +81,14 @@ The keys match the original curses TUI, so muscle memory carries over.
 |---|---|
 | `Tab` | Switch between the groups and outputs panes |
 | `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn` | Move |
-| `←`/`→`, `+`/`-` | Volume ±5 % (group, or output master); `Shift+←`/`→` ±1 % |
-| `v` | Type an exact volume (0–200 %) |
-| `m` | Mute / unmute |
+| `←`/`→`, `+`/`-` | Volume ±5 % (group, output master, or in an expanded group a source or app); `Shift+←`/`→` ±1 % |
+| `v` | Type an exact volume (0–200 %; apps 0–100 %) |
+| `m` | Mute / unmute (group, output, source or app) |
+
+A source row's fader is the source's own level into its groups (per-app volume
+for an application source). An app row (an app playing through the group's
+cable) has Windows' own per-app volume: the same slider as in the Windows volume
+mixer, kept by Windows.
 | `Enter`/`e` | Expand / collapse a group (shows its inputs and routed apps) |
 | `c` | Connect / disconnect: pick an output for the selected group (or a group for the selected output); `●` marks the connected ones |
 | `x` | Send level of a group into one output (e.g. 100 % headphones, 15 % speakers) |

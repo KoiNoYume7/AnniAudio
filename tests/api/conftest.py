@@ -26,9 +26,13 @@ added muted at 0% master, so nothing is audible.
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 
 import httpx
 import pytest
+
+from anniaudio.paths import engine_path
 
 CABLE_HINTS = ("virtual audio cable", "vb-audio", "cable input")
 LIVE = "http://127.0.0.1:8850"
@@ -98,3 +102,29 @@ def cable_device(endpoints):
     if not free:
         pytest.skip(f"every virtual cable is in use by the live mixer: {', '.join(names)}")
     return free[0]
+
+
+@pytest.fixture
+def silent_player(tmp_path):
+    """start(exe name, device): a uniquely named app playing silence on device."""
+    exe = engine_path().parent / "anniaudio-silent-player.exe"
+    if not exe.exists():
+        pytest.skip(f"test helper not built: {exe}")
+    procs = []
+
+    def start(name, device, seconds=60):
+        path = tmp_path / name
+        shutil.copyfile(exe, path)
+        p = subprocess.Popen(
+            [str(path), device, str(seconds)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        procs.append(p)
+        return p
+
+    yield start
+    for p in procs:
+        p.kill()
+        p.wait()

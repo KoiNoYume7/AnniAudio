@@ -41,6 +41,8 @@ struct InputProcessorConfig {
     float azimuth = 0.0f;
     float elevation = 0.0f;
     std::string hrtfPath; // "" -> bundled MIT KEMAR SOFA
+    float volume = 1.0f;  // linear gain after the DSP (0..2)
+    bool muted = false;
 };
 
 // Captures one input (device or application loopback), runs the capture-side DSP
@@ -74,6 +76,8 @@ public:
 
     // Live direction change, glitch-free. No-op if spatial is not enabled.
     void setDirection(float azimuthDeg, float elevationDeg);
+    // Live volume (linear, 0..2) and mute, ramped over one packet (no clicks).
+    void setLevel(float volume, bool muted);
 
     // Peak and RMS level from the last processed packet (linear, same scale as
     // the matrix meters).

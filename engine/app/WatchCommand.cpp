@@ -248,7 +248,11 @@ private:
         STARTUPINFOW si{};
         si.cb = sizeof(si);
         PROCESS_INFORMATION pi{};
-        if (!CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        // Started without a console (the TUI, a detached launch), the engine
+        // would get a console window of its own: keep it windowless too.
+        // With a console (start-mixer.bat, the hidden logon task) it shares it.
+        const DWORD flags = GetConsoleWindow() ? 0 : CREATE_NO_WINDOW;
+        if (!CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &si, &pi)) {
             ANNI_LOGE("watchdog", "cannot start the engine (error %lu)", GetLastError());
             return false;
         }

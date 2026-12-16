@@ -91,6 +91,11 @@ Each element is an `InputConfig`:
 - `type` (string) — `"device"` (WASAPI endpoint or loopback) or `"application"` (one app, captured via process loopback).
 - `source` (string) — for a device, the endpoint name. For an application, its executable name (`"spotify.exe"`): the input follows the app across restarts and is offline while it is not running. A decimal process ID still works and captures exactly that process. Configs from before 0.7.0 stored process IDs; they are converted to the exe name on load (from the running process, or from an input named after its exe).
 - `denoise` (bool, default `false`) — RNNoise suppression (only effective at 48 kHz capture).
+- `volume` (float, default `100.0`) and `muted` (bool, default `false`) — the
+  input's own level (0–200 %) into every group it feeds, after its DSP: per-app
+  volume for an application input. The meters show the level after it. (Apps
+  that play through a group's cable instead have Windows' own per-app volume,
+  which Windows keeps; see `POST /api/applications/volume`.)
 - `eqPreset` (string, default `""`) — `"voice"` enables the built-in voice EQ; empty is off.
 - `spatial` (bool, default `false`) — HRTF binaural spatialization.
 - `azimuth` (float, default `0.0`) — 0 = front, +90 = left, -90 = right.

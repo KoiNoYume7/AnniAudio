@@ -129,8 +129,10 @@ Audio flows one way: **inputs → groups → outputs**.
 
 Data model note: DSP is a property of an **input** (`denoise`, `eqPreset`, `spatial`,
 `azimuth`, `elevation`), so the processed signal follows a mic through every route.
-Send gain is a property of a **group→output** pair. Mute exists on groups and on
-outputs. See `docs/CONFIG.md` for the config file reference.
+Send gain is a property of a **group→output** pair. Volume and mute exist on
+inputs (`volume`, `muted`: per-app volume for application inputs), groups and
+outputs; apps that play through a group's cable use Windows' own per-app volume
+(`POST /api/applications/volume`), which tests only set on their own silent player. See `docs/CONFIG.md` for the config file reference.
 
 ## Build
 
