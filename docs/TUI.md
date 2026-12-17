@@ -70,12 +70,16 @@ through `widgets/style.py`.
 A sandbox is a separate `anniaudio-engine mixer` process on a free port with an empty
 temporary config. It never touches `%APPDATA%\AnniAudio\mixers\main.json` and starts with no
 outputs, so nothing is audible until you add one. The API tests use the same
-sandbox (outputs muted at 0 %). Per-app routing is disabled in sandbox mode
-because it changes system-wide Windows settings.
+sandbox (outputs muted at 0 %). Assigning new apps (`n` and app rules) and
+anything that changes Windows settings (default devices) only happen on the
+live mixer.
 
 ## Mixer view keys
 
-The keys match the original curses TUI, so muscle memory carries over.
+`?` shows them grouped by task (move, levels, routing, add and remove, apps,
+input sound, scenes, mic and checks), with what the view's words mean. The
+screen and the view's key bindings come from the same list
+(`views/mixer_keys.py`); a test fails when they differ.
 
 | Key | Action |
 |---|---|
@@ -84,9 +88,6 @@ The keys match the original curses TUI, so muscle memory carries over.
 | `←`/`→`, `+`/`-` | Volume ±5 % (group, output master, or in an expanded group a source or app); `Shift+←`/`→` ±1 % |
 | `v` | Type an exact volume (0–200 %) |
 | `m` | Mute / unmute (group, output or source) |
-
-A source row's fader is the source's own level into its groups (per-app volume
-for an application source).
 | `Enter`/`e` | Expand / collapse a group (shows its inputs) |
 | `c` | Connect / disconnect: pick an output for the selected group (or a group for the selected output); `●` marks the connected ones |
 | `x` | Send level of a group into one output (e.g. 100 % headphones, 15 % speakers) |
@@ -98,7 +99,7 @@ for an application source).
 | `d`/`Del` | Delete a group / input / output, or unroute an app row |
 | `N` / `E` | Denoise (RNNoise) / voice EQ on the selected input row |
 | `H` / `Y` | 3D (HRTF) on / aim it (azimuth, optional elevation) |
-| `n` | Assign newly detected apps to any group (rules in `%APPDATA%\AnniAudio\app-rules.json`): a group with its own cable gets the app routed there, any other captures it by exe name. When the app plays on a real device, it asks first, since you would hear it twice (directly and through the mixer) |
+| `n` | Put newly seen apps in groups (the Groups panel says `N new app(s) · press n`): pick an app, then its group (captured by exe name; the choice is saved as its app rule in `%APPDATA%\AnniAudio\app-rules.json`), or ignore it from now on. When the app plays on a real device, it asks first, since you would hear it twice (directly and through the mixer). Apps that closed or were added with `a` meanwhile leave the list; with nothing waiting it says why |
 | `S` / `s` | Scenes / save preset |
 | `P` | Mic path: pick the cable your processed mic plays into (its recording side is found by name, else asked), the group that carries the mic (or a new `Mic` group) and, for an empty group, the microphone (added with noise removal and voice EQ). On the live mixer it offers to make the cable's recording side the Windows default recording device (and back when turned off) |
 | `L` | Output latency: `0` = automatic (the lowest that works: two device periods, more after glitches), or 10–200 ms (200 is the most robust). The detail line shows the setting and device period, the measured time from a source's recording to the device's playback (what is queued at the device and at the sources) and the clock correction |
@@ -109,15 +110,44 @@ for an application source).
 | `R` | Refresh devices and applications |
 | `?` | Key help |
 
+A source row's fader is the source's own level into its groups (per-app volume
+for an application source).
+
 Groups are listed above outputs. The `●` column shows the connections of the
 selection: with a group (or one of its inputs) selected, `●` marks the outputs
-it feeds; with an output selected, the groups that feed it. Unplugged devices
-show as `offline` (dimmed, not counted as problems); only real failures are
-errors. Warnings and errors from the TUI itself also appear in the Logs view
-under component `tui`.
+it feeds; with an output selected, the groups that feed it. Warnings and
+errors from the TUI itself also appear in the Logs view under component `tui`.
 
-The panel below the tables shows details for the selected row, including why
-an input or output is offline (`'…' is not connected`) or failed.
+### What the rows say
+
+Since 0.13.6 every row says whether it is heard, and if not, why
+(`views/mixer_text.py`, the same words in the `?` screen):
+
+- **Group, ROUTING column:** the outputs it feeds by their short names
+  (`Buds3 Pro`, `Line 2`; the full name when two would look the same), a send
+  level other than 100 %, and `(offline)`, `(failing)` or `(muted)` after an
+  output that does not play it. `plays nowhere →` when every output is offline
+  or failing, `silent →` when every one is muted, `→ not connected (c)` with
+  none. Before it: the input count, with `⚠ n failing`, `n not running` (apps
+  that are closed) and `n unplugged` (devices). A line too long for the column
+  ends in `…`; the details panel has it all.
+- **Input row:** `active`, `not running` (an app), `unplugged` (a device),
+  `failing: …`, or `not captured: …` with the short reason (`in no group`,
+  `no output`, `outputs offline`).
+- **Output, STATE column:** `playing`, `not connected` (unplugged; the
+  Automatic output says `offline`), `failing: …`, a `MUTED` badge, `no group
+  (c)`, and `⚠ mixes 1 of 2 groups` when the engine plays fewer groups than
+  are routed to it (`mixingGroups` in the state; that is a bug to report).
+
+Unplugged devices are dimmed and not counted as problems; only real failures
+are errors. The panel below the tables shows the selected row in full: for a
+group, `not heard anywhere: …` with each output's reason and every input's
+state; for an input or output, why it is offline (`'…' is not connected`) or
+failed.
+
+Problems the engine worked around at startup (`problems` in `/api/health`,
+such as a config it could not read and replaced) show in the sidebar's engine
+box, in the Engine view, and once as a notice.
 
 ## Mic path
 
@@ -162,8 +192,9 @@ New apps that play on the default device are matched against
 when the default device is a cable; otherwise
 (the app is heard directly) they wait for `n`, like unknown apps.
 
-An input the engine is not capturing shows `not captured`; the details panel
-says why (its group plays into no output, or only into offline ones). Elevated processes cannot be routed; that is reported, not retried.
+An input the engine is not capturing shows `not captured: <reason>`; the
+details panel says it as a sentence. Elevated processes cannot be routed; that
+is reported, not retried.
 
 ## Code layout
 
@@ -176,7 +207,7 @@ says why (its group plays into no output, or only into offline ones). Elevated p
 | `sandbox.py` | `SandboxMixer` used by tests and the Engine view |
 | `mixer_process.py` | Find / start / kill the live mixer |
 | `app.py`, `app.tcss` | `AnniAudioApp` shell: top bar, sidebar, view switching, connection |
-| `views/` | One module per view; `base.View` is their common base |
+| `views/` | One module per view; `base.View` is their common base. The Mixer view is split: `mixer.py` (`MixerView`, the dialogs for groups, inputs, apps and scenes), `mixer_modes.py` (one-cable mode, mic path, latency, sound test, the Automatic output's device), `mixer_tables.py` (tables, details panel, data flow, selection, levels), `mixer_text.py` (no widgets: rows, the overlay, and the words for state) and `mixer_keys.py` (the keys and the `?` screen) |
 | `widgets/` | Top bar, sidebar items, metric cards, dialogs; `style.py` holds palette tones, meters and faders |
 
 Tests: `tests/api` (control API against a sandbox) and `tests/tui` (client,

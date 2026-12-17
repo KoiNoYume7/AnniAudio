@@ -78,7 +78,10 @@ python tools/mutation_check.py no-autosave
 that happened, or one that easily could, and names the tests that must fail.
 The tool builds a scratch copy of the engine (never the working tree or
 `build/`), checks that the unbroken copy passes, then applies one breakage at
-a time, builds, runs its tests and undoes it. It reports which tests caught
+a time, builds, runs its tests and undoes it. The Python package is copied
+too: a breakage in a file under `src/` (the TUI, its client and routing)
+needs no build, and the tests import the copy (`PYTHONPATH`), never the
+package the user's TUI runs from. It reports which tests caught
 each one; a breakage that survives is a hole, and the exit code is 1.
 
 **Every bug fix adds its mutation**: the change that brings the bug back,

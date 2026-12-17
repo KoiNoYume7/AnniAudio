@@ -160,6 +160,9 @@ class Output:
     glitches: int = 0  # since it started: the device ran dry (audible gaps)
     underruns: int = 0  # since it started: sources feeding it ran dry
     device: str = ""  # the device it plays on (the automatic output's, "" = none)
+    # Groups the engine really mixes into it; while it plays, equal to
+    # len(group_ids). Fewer means groups routed here are not heard (-1: unknown).
+    mixing_groups: int = -1
 
     @property
     def is_auto(self) -> bool:
@@ -172,6 +175,7 @@ class Output:
             master=float(j.get("master", 100.0)),
             muted=bool(j.get("muted", False)),
             group_ids=tuple(int(g) for g in j.get("groupIds", [])),
+            mixing_groups=int(j.get("mixingGroups", -1)),
             peak=float(j.get("masterPeak", 0.0)),
             rms=float(j.get("masterRms", 0.0)),
             status=device_status(j),

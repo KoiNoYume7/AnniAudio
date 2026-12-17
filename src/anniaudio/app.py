@@ -103,6 +103,7 @@ class AnniAudioApp(AnniApp):
         self._start_view = start_view if start_view in VIEW_IDS else "mixer"
         self.client = MixerClient(port=port, api_key=api_key)
         self.sandbox: SandboxMixer | None = None  # while a sandbox mixer runs
+        self._announced: set[tuple[int, str]] = set()  # (engine pid, problem) said once
         self.live_target = self._initial
 
     # -- layout --------------------------------------------------------------
@@ -167,6 +168,12 @@ class AnniAudioApp(AnniApp):
             out.append(f"v{h.version}\n", style=t.foreground)
             out.append(f"  pid {h.pid}\n", style=t.muted)
             out.append(f"  up {format_uptime(h.uptime_sec)}\n", style=t.muted)
+            if h.problems:
+                # Worked around at startup (a config replaced): stays until
+                # the engine restarts, so it cannot be missed (docs/CONFIG.md).
+                n = len(h.problems)
+                out.append(f"⚠ {n} problem{'s' if n > 1 else ''}\n", style=f"bold {t.warning}")
+                out.append("  see the Engine tab\n", style=t.muted)
         else:
             out.append("○ ", style=t.error)
             out.append("not running\n", style=t.muted)
@@ -241,7 +248,20 @@ class AnniAudioApp(AnniApp):
         except Exception:  # anything else from a half-open connection
             h = None
         if client is self.client:
+            self.announce_problems(h)
             self.health = h
+
+    def announce_problems(self, h: Health | None) -> None:
+        """Say each startup problem once per engine (they repeat in every poll)."""
+        if h is None:
+            return
+        for p in h.problems:
+            key = (h.pid, p)
+            if key not in self._announced:
+                self._announced.add(key)
+                self.notify(
+                    p, title="The engine worked around a problem", severity="warning", timeout=12
+                )
 
     async def switch_target(self, target: Target) -> None:
         """Point every view at another mixer (live or sandbox)."""

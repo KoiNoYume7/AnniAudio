@@ -18,7 +18,8 @@
 
 """Deliberate breakages the tests must notice (run by tools/mutation_check.py).
 
-Each entry breaks the engine in one way that has happened, or easily could:
+Each entry breaks the engine or the TUI (a file under src/) in one way that
+has happened, or easily could:
 `find` must occur exactly once in `file` and is replaced by `replace`. `tests`
 are the pytest arguments to run against the broken engine ("unit" runs the
 C++ unit tests); `caught_by` names the tests expected to fail.
@@ -224,5 +225,61 @@ MUTATIONS: list[Mutation] = [
         replace="""        return;""",
         tests=("unit",),
         caught_by=("group bus: muted is silence",),
+    ),
+    Mutation(
+        id="idle-without-reason",
+        bug="0.13.2: an idle input does not say why it is not captured (Spotify 'idle')",
+        file="src/anniaudio/views/mixer_text.py",
+        find="""    short, _ = idle_reason(st, i)
+    if short:""",
+        replace="""    short, _ = idle_reason(st, i)
+    if False:""",
+        tests=("tests/tui/test_mixer_view.py", "-k", "input_states"),
+        caught_by=("test_input_states_in_words",),
+    ),
+    Mutation(
+        id="plays-nowhere-hidden",
+        bug="0.13.6: a group whose outputs are all offline looks routed and fine",
+        file="src/anniaudio/views/mixer_text.py",
+        find="""    if all(p in ("offline", "failing", "removed") for p in problems):""",
+        replace="""    if False:""",
+        tests=("tests/tui/test_mixer_view.py", "-k", "routing_note"),
+        caught_by=("test_routing_note_says_why_a_group_is_not_heard",),
+    ),
+    Mutation(
+        id="mixing-groups-unread",
+        bug="0.13.4: an output that plays fewer groups than routed to it shows nothing wrong",
+        file="src/anniaudio/models.py",
+        find="""            mixing_groups=int(j.get("mixingGroups", -1)),""",
+        replace="""            mixing_groups=-1,""",
+        tests=("tests/tui/test_mixer_view.py", "-k", "output_note"),
+        caught_by=("test_output_note_flags_missing_groups",),
+    ),
+    Mutation(
+        id="key-missing-from-help",
+        bug="0.13.2: the ? screen leaves out keys the view has",
+        file="src/anniaudio/views/mixer_keys.py",
+        find="""            KeyHelp("Y", "aim the 3D sound", ("aim",), "inputs"),""",
+        replace="",
+        tests=("tests/tui/test_mixer_view.py", "-k", "key_screen"),
+        caught_by=("test_key_screen_matches_the_bindings",),
+    ),
+    Mutation(
+        id="stale-new-apps",
+        bug="0.13.6: n offers apps that have closed or were added by hand meanwhile",
+        file="src/anniaudio/routing.py",
+        find="""        if a.pid in running and a.name.lower() not in followed and not rules.is_ignored(a.name)""",
+        replace="""        if not rules.is_ignored(a.name)""",
+        tests=("tests/tui/test_mixer_view.py", "-k", "still_new"),
+        caught_by=("test_still_new_drops_gone_and_followed_apps",),
+    ),
+    Mutation(
+        id="n-forgets-the-rule",
+        bug="0.13.2: n puts an app in a group but does not remember it for next time",
+        file="src/anniaudio/views/mixer.py",
+        find="""            self.rules.set_rule(a.name, choice.name)""",
+        replace="""            pass""",
+        tests=("tests/tui/test_mixer_view.py", "-k", "n_puts"),
+        caught_by=("test_n_puts_a_waiting_app_in_a_group",),
     ),
 ]

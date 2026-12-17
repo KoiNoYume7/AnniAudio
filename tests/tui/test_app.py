@@ -48,28 +48,6 @@ from anniaudio.views.mixer import Overlay, build_rows, level_to_pct
 SIZE = (160, 45)
 
 
-@pytest.fixture
-async def clean(sandbox):
-    async with MixerClient(port=sandbox.port) as m:
-        await m.set_single_cable(device="", defaultGroup="", restoreDefault="")
-        await m.set_mic_path(group="", restoreDefault="")
-        s = await m.state()
-        for g in s.groups:
-            await m.delete_group(g.id)
-        for i in s.inputs:
-            await m.delete_input(i.id)
-        for o in s.outputs:
-            await m.delete_output(o.name)
-        yield m
-
-
-@pytest.fixture
-async def muted_output(clean, render_device):
-    await clean.add_output(render_device)
-    await clean.set_master(render_device, volume=0, muted=True)
-    return render_device
-
-
 async def until(pilot, cond, timeout=5.0):
     for _ in range(int(timeout / 0.05)):
         if cond():
@@ -213,7 +191,6 @@ async def test_output_master_and_cancelled_delete(sandbox, clean, muted_output):
 
 
 async def test_sound_test_refuses_a_muted_output(sandbox, clean, muted_output, monkeypatch):
-    from anniaudio.client import MixerClient
 
     calls: list[str] = []
 

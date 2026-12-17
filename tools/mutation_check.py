@@ -16,7 +16,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Break the engine on purpose, one way at a time, and check the tests notice.
+"""Break the engine or the TUI on purpose, one way at a time, and check the tests notice.
 
     python tools/mutation_check.py                 # every mutation in tools/mutations.py
     python tools/mutation_check.py no-autosave     # just these
@@ -27,6 +27,11 @@ The engine sources are copied to a work folder (default
 and build/ are never touched and the running mixer is not affected. First the
 unbroken copy is built and its tests must pass; then each mutation is applied,
 built, tested and undone. The tests use sandbox mixers like the API suite.
+
+The Python package (src/anniaudio, the TUI and its client) is copied too, and
+the tests import that copy (PYTHONPATH and pytest's pythonpath; checked before
+the first mutation): a mutation of a file under src/ needs no build and never
+touches the package the user's TUI runs from.
 
 A mutation is *caught* when its tests fail, and the report names the tests
 that did. One that survives is a hole: exit code 1, unless the mutation is
@@ -49,7 +54,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from mutations import MUTATIONS, Mutation  # noqa: E402
 
-SOURCES = ("engine", "CMakeLists.txt", "VERSION")
+SOURCES = ("engine", "CMakeLists.txt", "VERSION", "src")
 
 
 def sync_sources(src: Path) -> None:
@@ -62,6 +67,8 @@ def sync_sources(src: Path) -> None:
         here = ROOT / name
         files = [here] if here.is_file() else [p for p in here.rglob("*") if p.is_file()]
         for f in files:
+            if "__pycache__" in f.parts or ".egg-info" in str(f):
+                continue
             rel = f.relative_to(ROOT)
             dest = src / rel
             data = f.read_bytes()
@@ -100,20 +107,71 @@ def build(src: Path, out: Path, unit: bool) -> tuple[bool, str]:
     return rc == 0, log
 
 
-def run_tests(m_tests: tuple[str, ...], out: Path) -> tuple[bool, list[str], str]:
+def run_tests(m_tests: tuple[str, ...], out: Path, src: Path) -> tuple[bool, list[str], str]:
     """(passed, failed test names, output)."""
     bin_dir = out / "bin" / "Release"
     if m_tests == ("unit",):
         rc, log = run([str(bin_dir / "anniaudio-unit-tests.exe")])
         failed = re.findall(r"FAIL[^\n]*", log)
         return rc == 0, failed, log
-    env = os.environ | {"ANNI_ENGINE": str(bin_dir / "anniaudio-engine.exe")}
-    cmd = [sys.executable, "-m", "pytest", "-q", "-rfE", "-p", "no:cacheprovider", *m_tests]
+    env = os.environ | {
+        "ANNI_ENGINE": str(bin_dir / "anniaudio-engine.exe"),
+        # The copied package first: it is the one a mutation changes.
+        "PYTHONPATH": os.pathsep.join(
+            p for p in (str(src / "src"), os.environ.get("PYTHONPATH", "")) if p
+        ),
+    }
+    # pyproject.toml puts the repo's src first (pythonpath), ahead of PYTHONPATH:
+    # point that setting at the copy too.
+    copy = (src / "src").as_posix()
+    cmd = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        "-rfE",
+        "-p",
+        "no:cacheprovider",
+        "-o",
+        f"pythonpath={copy} tests/api",
+        *m_tests,
+    ]
     rc, log = run(cmd, env=env)
     failed = re.findall(r"^(?:FAILED|ERROR) (\S+)", log, re.M)
     if rc not in (0, 1):  # 5: nothing collected, 2-4: usage/internal errors
         failed = failed or [f"pytest exit {rc}"]
     return rc == 0, failed, log
+
+
+def imports_copy(src: Path) -> bool:
+    """The tests import the copied package (where mutations go), not the repo's."""
+    probe = src / "probe_import_test.py"
+    probe.write_text(
+        "def test_probe():\n    import anniaudio\n    print('PROBE', anniaudio.__file__)\n",
+        encoding="utf-8",
+    )
+    try:
+        env = os.environ | {"PYTHONPATH": str(src / "src")}
+        copy = (src / "src").as_posix()
+        _, log = run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "-s",
+                "-p",
+                "no:cacheprovider",
+                "-o",
+                f"pythonpath={copy} tests/api",
+                str(probe),
+            ],
+            env=env,
+        )
+    finally:
+        probe.unlink(missing_ok=True)
+    found = re.search(r"PROBE (.+)", log)
+    return bool(found) and Path(found.group(1).strip()).is_relative_to(src)
 
 
 def touch_includers(src: Path, rel: str) -> None:
@@ -174,6 +232,9 @@ def main() -> int:
     src, out = args.work / "src", args.work / "build"
     print(f"work folder: {args.work}")
     sync_sources(src)
+    if any(m.file.startswith("src/") for m in chosen) and not imports_copy(src):
+        print("the tests do not import the copied package; Python mutations would all survive")
+        return 2
     unit = any(m.tests == ("unit",) for m in chosen)
 
     if not args.no_baseline:
@@ -183,7 +244,7 @@ def main() -> int:
             print("the unbroken engine does not build")
             return 2
         for tests in dict.fromkeys(m.tests for m in chosen):
-            passed, failed, log = run_tests(tests, out)
+            passed, failed, log = run_tests(tests, out, src)
             if not passed:
                 print(log[-3000:])
                 print(f"the unbroken engine fails {' '.join(tests)}: {failed}; fix that first")
@@ -195,14 +256,15 @@ def main() -> int:
         t0 = time.monotonic()
         original = apply(src, m)
         try:
-            ok, log = build(src, out, unit)
+            # A mutation of the Python package needs no build.
+            ok, log = (True, "") if m.file.startswith("src/") else build(src, out, unit)
             if not ok:
                 result, failed = (
                     "does not build",
                     [log.strip().splitlines()[-1] if log.strip() else "?"],
                 )
             else:
-                passed, failed, _ = run_tests(m.tests, out)
+                passed, failed, _ = run_tests(m.tests, out, src)
                 result = "SURVIVED" if passed else "caught"
         finally:
             (src / m.file).write_bytes(original.encode("utf-8"))

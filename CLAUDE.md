@@ -126,7 +126,9 @@ Audio flows one way: **inputs → groups → outputs**.
   `test_mixer_live_edit` have been removed.
 - `src/anniaudio/` — the Textual app (`anniaudio.bat`), an `anni.tui.AnniApp`:
   Mixer view plus dev views (Logs, Checks, Engine, Events, API console) in
-  `views/`, shared widgets and palette helpers in `widgets/`. `client.py` is the async API
+  `views/` (the Mixer view in `mixer*.py`: the words for state in
+  `mixer_text.py`, the keys and `?` screen in `mixer_keys.py`), shared
+  widgets and palette helpers in `widgets/`. `client.py` is the async API
   client every Python tool should use; `routing.py` holds app rules and assignment (no UI);
   `sandbox.py` runs a throwaway mixer. See `docs/TUI.md`.
 - `gui/` — the GUI, WinUI 3 / C# on .NET 10 (decision in `docs/decisions/0003`),

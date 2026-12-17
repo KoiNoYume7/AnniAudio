@@ -126,6 +126,8 @@ class ProcessView(View):
             )
             row("AUTOSAVE", h.autosave_path)
             row("LOG FILE", h.log_file)
+            for n, p in enumerate(h.problems):
+                row("PROBLEMS" if n == 0 else "", p, tn.warning)
         else:
             row("API", "not reachable", tn.error)
         if procs:

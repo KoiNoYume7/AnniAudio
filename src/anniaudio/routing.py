@@ -185,6 +185,21 @@ def scan_new_apps(
     return res
 
 
+def still_new(
+    pending: list[Application], apps: list[Application], state: MixerState, rules: AppRules
+) -> list[Application]:
+    """The apps waiting for `n` that still wait: running, not followed by an
+    input yet (added with `a` meanwhile) and not ignored. Before 0.13.6 the
+    list kept closed apps, so `n` offered apps that were gone."""
+    running = {a.pid for a in apps}
+    followed = {i.source.lower() for i in state.inputs if i.follows_app}
+    return [
+        a
+        for a in pending
+        if a.pid in running and a.name.lower() not in followed and not rules.is_ignored(a.name)
+    ]
+
+
 def app_source(exe: str, pid: int) -> str:
     """An application input's source: the exe name, so the input follows the app
     across restarts; the pid only if the name is not a usable exe name."""

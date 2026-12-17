@@ -459,5 +459,18 @@ ConfirmScreen, PromptScreen, PickScreen, MixerHelp {
 }
 
 MixerHelp .dialog {
-    width: 90;
+    width: 124;
+    max-width: 96%;
+    max-height: 94%;
 }
+
+#help-columns {
+    height: auto;
+}
+
+.help-column {
+    width: 1fr;
+    height: auto;
+    padding-right: 2;
+}
+

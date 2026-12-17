@@ -16,6 +16,48 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.6] - unreleased
+
+The TUI's Mixer view says what is wrong, and its key screen is readable: no
+new features.
+
+### Fixed
+- **`n` offered apps that were gone.** The list of apps waiting for `n` kept
+  apps that had closed or been added with `a` meanwhile, so `n` offered them
+  and adding failed or did nothing. The list now drops them on every refresh,
+  and with nothing waiting `n` says why (one-cable mode, or every app on the
+  default output is placed). A Pilot test drives `n` end to end against a
+  sandbox with a temporary rules file.
+- **The `?` screen was a wall of wrapped text** that left out keys (`j`/`k`,
+  the views, `Ctrl+T`, `F2`) and still described per-app routing, removed in
+  0.13.3. It is now built from the same list as the key bindings, grouped by
+  task in two columns, with what the view's words mean; a test fails when a
+  key is added, changed or dropped without it.
+- **A group whose outputs were all unplugged looked routed and fine**, and an
+  idle input said `not captured` without the reason (the 0.13.2 Spotify
+  report). Rows now say `plays nowhere`, `silent`, `(offline)`, `(muted)`,
+  `not running`, `unplugged` and `not captured: <reason>`; the details panel
+  says it in full.
+- **The ROUTING and STATE columns ran off the table**, so the end of a line
+  (where an output's state was) could not be seen. They are cut to the room
+  left, ending in `…`, and outputs go by short names (`Buds3 Pro`, `Line 2`).
+- The TUI documentation's `n` entry described per-group cables (removed in
+  0.13.3), and a paragraph in the middle of the key table broke it.
+
+### Added
+- An output that plays fewer groups than are routed to it shows `⚠ mixes 1
+  of 2 groups` (the engine's `mixingGroups`; the 0.13.4 silent-output bug).
+- Problems the engine worked around at startup (`problems` in `/api/health`)
+  show in the sidebar, the Engine view and once as a notice.
+- `tools/mutation_check.py` also breaks the Python package (a copy, imported
+  by the tests through `PYTHONPATH`), with six TUI mutations.
+
+### Changed
+- `views/mixer.py` (1856 lines) is split into `mixer.py`, `mixer_tables.py`,
+  `mixer_modes.py`, `mixer_text.py` and `mixer_keys.py`; imports from
+  `anniaudio.views.mixer` still work. The `clean` and `muted_output` test
+  fixtures moved to `tests/tui/conftest.py`.
+
 ## [0.13.5] - unreleased
 
 Tests over time and faults from outside, and what they found: no new
