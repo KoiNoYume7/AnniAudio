@@ -286,9 +286,16 @@ void AudioMixerMatrix::maintainDevices()
         // Settings that decide how it opens, so it is not opened twice.
         job.out->setLatencyMs(job.latencyMs);
         job.out->setShortPeriodAllowed(job.shortAllowed);
+        if (m_impl->openFaultInjected()) job.out->failNextInit("failed by a test hook");
         job.ok = job.out->init(job.device);
     }
-    for (auto& job : inJobs) job.result = Impl::openInput(job.cfg);
+    for (auto& job : inJobs) {
+        if (m_impl->openFaultInjected()) {
+            job.result.error = "failed by a test hook";
+            continue;
+        }
+        job.result = Impl::openInput(job.cfg);
+    }
     std::unique_ptr<LevelProbe> probe;
     std::string probeWhy;
     if (!probeJob.empty()) {

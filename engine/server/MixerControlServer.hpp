@@ -42,10 +42,16 @@ public:
     MixerControlServer(const MixerControlServer&) = delete;
     MixerControlServer& operator=(const MixerControlServer&) = delete;
 
-    // Starts listening on bindAddress:port. Returns false if the port couldn't
-    // be bound (e.g. already in use or invalid address).
-    // If apiKey is non-empty, every request must carry an "X-API-Key" header
-    // matching it (SSE and WebSocket upgrades included).
+    // Takes bindAddress:port for this server alone. Returns false if it cannot
+    // (another program, or another engine, has it; or an invalid address).
+    // Requests wait until serve(). If apiKey is non-empty, every request must
+    // carry an "X-API-Key" header matching it (SSE and WebSocket upgrades
+    // included).
+    bool bind(uint16_t port, const std::string& bindAddress = "127.0.0.1",
+              const std::string& apiKey = std::string{});
+    // Starts answering requests on the port bind() took.
+    void serve();
+    // bind() then serve().
     bool start(uint16_t port, const std::string& bindAddress = "127.0.0.1",
                const std::string& apiKey = std::string{});
     void stop();

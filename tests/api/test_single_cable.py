@@ -136,3 +136,45 @@ def test_apps_on_the_cable_are_put_in_groups(api, rules, cable_device, silent_pl
     # Assigned once: later passes leave the inputs alone.
     count = len(state(api)["inputs"])
     assert not wait_for(lambda: len(state(api)["inputs"]) != count, 3)
+
+
+def test_an_app_that_quits_and_starts_again_is_captured_once(
+    api, out, rules, cable_device, silent_player
+):
+    """An app closed and opened again (a game restart, a browser update) keeps
+    its one input and group, and its new process is captured: not a second
+    input, not the old process."""
+    exe = f"anni-{uuid.uuid4().hex[:6]}-again.exe"
+    rules({"rules": [], "ignore": []})
+    system = group_id(api, "System")
+    # Routed to an output (muted at 0 %): an input nothing hears is not captured.
+    assert api.patch(f"/api/groups/{system}", json={"outputIds": [out]}).status_code == 200
+    r = api.put("/api/single-cable", json={"device": cable_device, "defaultGroup": "System"})
+    assert r.status_code == 200, r.text
+
+    def mine():
+        return [i for i in state(api)["inputs"] if i["source"] == exe]
+
+    def captured(pid):
+        ins = mine()
+        return (
+            ins if len(ins) == 1 and ins[0]["status"] == "active" and ins[0]["pid"] == pid else None
+        )
+
+    first = silent_player(exe, cable_device)
+    got = wait_for(lambda: captured(first.pid), 10)
+    assert got, mine()
+    input_id = got[0]["id"]
+
+    first.kill()
+    first.wait()
+    assert wait_for(lambda: not captured(first.pid), 10), (
+        "the old process is still shown as captured"
+    )
+
+    again = silent_player(exe, cable_device)
+    got = wait_for(lambda: captured(again.pid), 15)
+    assert got, mine()
+    assert got[0]["id"] == input_id
+    assert input_id in find(state(api)["groups"], id=system)["inputIds"]
+    assert not wait_for(lambda: len(mine()) != 1, 3), "a second input appeared"

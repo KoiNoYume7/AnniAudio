@@ -636,4 +636,6 @@ def test_a_config_with_unreadable_parts_loads_the_rest(render_device, cable_devi
         assert json.loads(kept.read_text(encoding="utf-8"))["groups"][-1]["name"] == "Bad"
         msgs = [e["message"] for e in api.get("/api/logs").json()["entries"]]
         assert any("could not be read and were skipped" in m for m in msgs), msgs[-10:]
+        problems = api.get("/api/health").json()["problems"]
+        assert len(problems) == 1 and "2 part(s)" in problems[0], problems
         assert sb.alive()

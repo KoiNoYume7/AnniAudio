@@ -111,7 +111,13 @@ void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels
 
     std::fill_n(dst, totalSamples, 0.0f);
 
-    if (muted_.load()) return;
+    if (muted_.load()) {
+        // A muted group's meters read silence (they used to keep the last
+        // level, frozen, for as long as the group stayed muted).
+        peak_.store(0.0f);
+        rms_.store(0.0f);
+        return;
+    }
 
     // Hold the source lock for the whole mix. removeInput()/clearInputs() take
     // the same lock, so once they return no mix can still be reading from the

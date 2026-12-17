@@ -36,13 +36,17 @@ things fail, and it is proven by breaking the engine on purpose
 | Invariants | Rules that hold after **any** action: groups name only known outputs and inputs, every open output mixes each group routed to it (`mixingGroups`), the saved config means the same as the state, a group the action did not touch is unchanged, a refused request changes nothing | `check_invariants` and `refused` in `tests/api/test_everyday.py`, run after every everyday test | 0.13.3, `mixingGroups` 0.13.4 |
 | API | Each endpoint's contract: fields, refusals, error messages | `tests/api/test_*.py` (`check api`) | in place |
 | Scenario | Everyday actions in realistic situations (route, levels, mute, add/remove, scenes, one-cable mode, mic path, restart) | `tests/api/test_everyday.py` | 0.13.3 |
-| Audio signal | The sound itself: a signal goes in and comes out at the right level, on the right outputs, without gaps | DSP checks only (`check dsp`, offline) | **gap: 0.13.5**, with fake devices; audible audio through a real cable only with the user's OK |
-| Fault injection | Failures from outside: a device that fails to open, disappears and comes back, an interrupted config write, a malformed config, a port in use | partly: missing devices (`test_device_recovery.py`), a playing output losing its device (`POST /api/test/device-lost`, engine started with `--test-hooks`; 0.13.4), entries of the wrong type in the config (0.13.4), the watchdog (`test_watchdog.py`), `test_robustness.py` | **gap: 0.13.5** (fake devices, slow device opens, faults over time, several clients at once, a config that is not JSON) |
+| Audio signal | The sound itself: a signal goes in and comes out at the right level, on the right outputs, without gaps | the mixing path with fake capture devices (`test_group_bus.cpp`: sum, group level, mute, mono, removed input; 0.13.5), drift and resampling (`test_drift_reader.cpp`), DSP checks (`check dsp`) | in place without devices; audible audio through a real cable only with the user's OK |
+| Fault injection | Failures from outside: a device that fails to open, is slow to open, disappears and comes back; an interrupted config write; a malformed config; a port in use | `tests/api/test_over_time.py` (0.13.5) with the test hooks (`--test-hooks`, `POST /api/test/*`: device lost, open failing or slow, crash in a save), missing devices (`test_device_recovery.py`), entries of the wrong type (`test_everyday.py`), the watchdog (`test_watchdog.py`), `test_robustness.py` | 0.13.4 and 0.13.5 |
+| Over time | Faults that repeat or overlap: a device lost five times in a row, an app that quits and starts again (one-cable mode), several clients at once with a state stream listening | `test_over_time.py`, `test_single_cable.py` | 0.13.5 |
 
 Before releases (and after versions that touch device handling) a guided
 **hardware check** covers what no automatic test can: real Bluetooth, sleep
-and wake, USB unplugging. Its steps and expected results are defined in
-0.13.5, and the guided runner in the TUI comes in 0.13.7.
+and wake, USB unplugging, a call in headset mode, a restart of the Windows
+audio service. Its steps and expected results are data in
+`config/hardware-check.json` (loaded and checked by
+`src/anniaudio/hardware_check.py`, which lists the checks a step can expect);
+the guided runner in the TUI comes in 0.13.7.
 
 ### Deliberately left out
 
@@ -56,9 +60,9 @@ and wake, USB unplugging. Its steps and expected results are defined in
 
 ### Known holes (no test notices these yet)
 
-- **A slow device open holding the mixer lock** (0.13.4 moved device opens in
-  the maintenance pass out of the lock): no test makes a device slow to open.
-  Needs fake devices (0.13.5).
+- **Device opens outside the maintenance pass** (adding an output, changing
+  its latency): they still open under the lock on purpose (see
+  `docs/ARCHITECTURE.md`); the open hooks only cover the maintenance pass.
 - **A change made by the maintenance thread while stopping** (0.13.4 stops it
   before the last save): no test stops the engine in the middle of a pass.
 

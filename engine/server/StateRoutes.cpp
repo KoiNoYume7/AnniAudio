@@ -51,6 +51,8 @@ void MixerControlServer::Impl::registerStateRoutes()
         // For the watchdog: which Windows defaults it moves to a real device
         // while the engine is down (see default_fallback.hpp).
         j["defaultFallback"] = fallbackJson(matrix.defaultFallback());
+        // What went wrong at startup and was worked around (see CONFIG.md).
+        j["problems"] = matrix.problems();
         sendJson(res, j);
     });
 

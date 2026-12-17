@@ -208,7 +208,9 @@ volumes when its output levels change; `SandboxMixer` passes the flag unless
 
 `anniaudio-engine mixer` options: `--port`, `--headless` (no stdin console; stop via
 `/api/shutdown` or Ctrl+C), `--log-file` (default `%LOCALAPPDATA%\AnniAudio\logs\mixer.log`), `--log-level`,
-`--test-hooks` (tests only: `POST /api/test/*` fault injection, e.g. a lost device).
+`--test-hooks` (tests only: `POST /api/test/*` fault injection: a lost device, failing or
+slow opens, a crash in a save). A second engine on a port in use stops with exit code 3
+before opening any device.
 
 ## Checks before committing
 
@@ -270,6 +272,11 @@ volumes when its output levels change; `SandboxMixer` passes the flag unless
 - `%APPDATA%\AnniAudio\scenes\*.json` — named level overlays (gitignored).
 - `config/app-rules.json` — semi-auto assignment: `rules` (`match` → group,
   wildcards ok) and `ignore`. Tracked; seeded as a base template.
+- `config/hardware-check.json` — the hardware check's steps (real Bluetooth,
+  sleep, USB, …) and what each expects; loaded by `anniaudio.hardware_check`.
+- `main.json.bak` (the last save) and `main.json.unreadable.json` (a file the
+  engine could not read, kept): a broken `main.json` starts from the `.bak`;
+  `problems` in `/api/health` says so (`docs/CONFIG.md`).
 
 ## Roadmap / next candidates
 

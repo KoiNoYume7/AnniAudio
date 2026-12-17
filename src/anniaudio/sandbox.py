@@ -86,15 +86,20 @@ class SandboxMixer:
     def scenes_dir(self) -> Path:
         return self.dir / "config" / "scenes"
 
-    def start(self, timeout: float = 15.0) -> SandboxMixer:
+    def start(self, timeout: float = 15.0, fresh: bool = True) -> SandboxMixer:
+        """Start the engine. fresh=False starts it again on the files a
+        previous run left (its config as saved, broken or not): a restart."""
         if not self.exe.exists():
             raise SandboxError(f"mixer binary not found: {self.exe} (build anniaudio-engine first)")
+        if self.alive():
+            raise SandboxError("the sandbox mixer is still running")
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
-        cfg = dict(self._config)
-        cfg["controlPort"] = self.port
-        self.config_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        if fresh:
+            cfg = dict(self._config)
+            cfg["controlPort"] = self.port
+            self.config_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
 
-        self._stdout = self.stdout_path.open("wb")
+        self._stdout = self.stdout_path.open("ab")
         self.proc = subprocess.Popen(
             [
                 str(self.exe),
@@ -147,6 +152,15 @@ class SandboxMixer:
 
     def alive(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
+
+    def kill(self) -> None:
+        """End the engine at once, as a crash or power cut would: nothing is
+        flushed or saved. The files stay for start(fresh=False)."""
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait(timeout=10)
+        with contextlib.suppress(Exception):
+            self._stdout.close()
 
     def stop(self, timeout: float = 10.0) -> int | None:
         """Graceful shutdown via the API, then kill as a fallback. Returns the exit code."""

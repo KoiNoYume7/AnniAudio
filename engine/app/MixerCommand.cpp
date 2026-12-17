@@ -261,6 +261,78 @@ std::string prepareDefaultConfig()
     return target.string();
 }
 
+// Reads a config file as a JSON object; false with the reason when it cannot.
+bool readConfigJson(const std::filesystem::path& path, nlohmann::json& j, std::string& why)
+{
+    std::ifstream f(path, std::ios::binary);
+    if (!f) {
+        why = "it cannot be opened";
+        return false;
+    }
+    try {
+        f >> j;
+    } catch (const std::exception& e) {
+        why = e.what();
+        return false;
+    }
+    if (!j.is_object()) {
+        why = "it is not a JSON object";
+        return false;
+    }
+    return true;
+}
+
+// The engine's own config (the file it autosaves to) that is not readable
+// JSON is kept as <file>.unreadable.json and replaced by the last good copy
+// the autosave kept (<file>.bak), else by an empty mixer, so the engine still
+// starts: refusing it stopped the engine at every start, under the watchdog
+// again and again, with no audio and no API to see why. Returns false only
+// when the file cannot be kept (then it is left alone and the engine stops).
+bool recoverConfig(const std::filesystem::path& file, nlohmann::json& j, const std::string& why,
+                   std::string& problem)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path kept = file;
+    kept += ".unreadable.json";
+    fs::path backup = file;
+    backup += ".bak";
+    if (!fs::copy_file(file, kept, fs::copy_options::overwrite_existing, ec)) {
+        ANNI_LOGE("mixer", "config '%s' cannot be read (%s) and cannot be kept aside (%s)",
+                  file.string().c_str(), why.c_str(), ec.message().c_str());
+        return false;
+    }
+    std::string backupWhy;
+    std::string from = "the last good copy '" + backup.string() + "'";
+    if (!readConfigJson(backup, j, backupWhy)) {
+        j = nlohmann::json{ { "inputs", nlohmann::json::array() },
+                            { "groups", nlohmann::json::array() },
+                            { "outputs", nlohmann::json::array() } };
+        from = "an empty mixer (no good copy: " + backupWhy + ")";
+    }
+    fs::path tmp = file;
+    tmp += ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        f << j.dump(2) << "\n";
+        if (!f) {
+            ANNI_LOGE("mixer", "config '%s' cannot be read (%s) and cannot be replaced",
+                      file.string().c_str(), why.c_str());
+            return false;
+        }
+    }
+    fs::rename(tmp, file, ec);
+    if (ec) {
+        ANNI_LOGE("mixer", "config '%s' cannot be read (%s) and cannot be replaced (%s)",
+                  file.string().c_str(), why.c_str(), ec.message().c_str());
+        return false;
+    }
+    problem = "the config could not be read (" + why + "); it was kept as '" + kept.string() +
+              "' and the mixer started from " + from;
+    ANNI_LOGE("mixer", "%s", problem.c_str());
+    return true;
+}
+
 } // namespace
 
 int runMixer(const MixerOptions& opt)
@@ -282,20 +354,39 @@ int runMixer(const MixerOptions& opt)
               GetCurrentProcessId(), configPath.c_str());
     if (!logPath.empty()) ANNI_LOGI("mixer", "logging to '%s'", logPath.c_str());
 
+    const std::string autosavePath = autosavePathFor(utf8Path(configPath)).string();
     nlohmann::json j;
-    try {
-        std::ifstream f(utf8Path(configPath));
-        if (!f) {
+    std::string configProblem;
+    {
+        std::string why;
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(utf8Path(configPath), ec)) {
             ANNI_LOGE("mixer", "cannot open config '%s'", configPath.c_str());
             return 1;
         }
-        f >> j;
-    } catch (const std::exception& e) {
-        ANNI_LOGE("mixer", "config '%s' is not valid JSON: %s", configPath.c_str(), e.what());
-        return 1;
+        if (!readConfigJson(utf8Path(configPath), j, why)) {
+            // An example config is only read, never written: nothing to recover into.
+            if (autosavePath != configPath) {
+                ANNI_LOGE("mixer", "config '%s' is not valid JSON: %s", configPath.c_str(), why.c_str());
+                return 1;
+            }
+            if (!recoverConfig(utf8Path(configPath), j, why, configProblem)) return 1;
+        }
     }
 
-    uint16_t controlPort = opt.port.value_or(static_cast<uint16_t>(j.value("controlPort", 8850)));
+    uint16_t controlPort = 8850;
+    std::string bindAddress = "127.0.0.1";
+    std::string apiKey;
+    try {
+        controlPort = static_cast<uint16_t>(j.value("controlPort", 8850));
+        bindAddress = j.value("bindAddress", bindAddress);
+        apiKey = j.value("apiKey", apiKey);
+    } catch (const std::exception&) {
+        // A field of the wrong type: load() skips it with a warning.
+    }
+    if (opt.port) controlPort = *opt.port;
+    if (bindAddress.empty()) bindAddress = "127.0.0.1";
+    if (opt.apiKey) apiKey = *opt.apiKey;
 
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) {
@@ -306,7 +397,6 @@ int runMixer(const MixerOptions& opt)
     g_shutdownEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     SetConsoleCtrlHandler(consoleCtrlHandler, TRUE);
 
-    const std::string autosavePath = autosavePathFor(utf8Path(configPath)).string();
     if (autosavePath != configPath) {
         ANNI_LOGI("mixer", "'%s' is an example config; autosaving to '%s'", configPath.c_str(),
                   autosavePath.c_str());
@@ -320,31 +410,9 @@ int runMixer(const MixerOptions& opt)
         matrix.setTestHooksEnabled(opt.testHooks);
         if (opt.testHooks) ANNI_LOGW("mixer", "test hooks are on (--test-hooks): for tests only");
 
-        if (!matrix.load(configPath)) {
-            ANNI_LOGE("mixer", "failed to load config '%s'", configPath.c_str());
-            CoUninitialize();
-            return 1;
-        }
-        // Set after load() so loading never triggers a write of the file it read.
-        matrix.setAutosavePath(autosavePath);
-        matrix.setAppRulesPaths((configDir() / "app-rules.json").string(), appRulesTemplate().string());
-        matrix.setControlPort(controlPort);
-
-        std::string bindAddress = "127.0.0.1";
-        std::string apiKey;
-        {
-            auto snap = matrix.snapshot();
-            if (!snap.bindAddress.empty()) bindAddress = snap.bindAddress;
-            apiKey = snap.apiKey;
-            for (const auto& in : snap.inputs) {
-                if (in.status == "error")
-                    ANNI_LOGW("mixer", "input '%s' unavailable: %s", in.name.c_str(), in.error.c_str());
-            }
-            ANNI_LOGI("mixer", "loaded %zu input(s), %zu group(s), %zu output(s)", snap.inputs.size(),
-                      snap.groups.size(), snap.outputs.size());
-        }
-        if (opt.apiKey) apiKey = *opt.apiKey;
-
+        // The port first, before any device opens: when another engine (or
+        // another program) has it, this one stops here instead of playing a
+        // second time with no API to reach it.
         std::unique_ptr<MixerControlServer> controlServer;
         if (controlPort != 0) {
             controlServer = std::make_unique<MixerControlServer>(matrix);
@@ -353,17 +421,46 @@ int runMixer(const MixerOptions& opt)
             controlServer->setShutdownHandler([] {
                 if (g_shutdownEvent) SetEvent(g_shutdownEvent);
             });
-            if (!controlServer->start(controlPort, bindAddress, apiKey)) {
-                ANNI_LOGE("mixer", "control API could not bind %s:%u; continuing without it",
-                          bindAddress.c_str(), controlPort);
+            if (!controlServer->bind(controlPort, bindAddress, apiKey)) {
+                ANNI_LOGE("mixer",
+                          "port %u on %s is in use (is AnniAudio already running?); stopping without "
+                          "opening any device",
+                          controlPort, bindAddress.c_str());
                 controlServer.reset();
-            } else {
-                ANNI_LOGI("mixer", "control API listening on http://%s:%u", bindAddress.c_str(), controlPort);
-                if (bindAddress != "127.0.0.1" && apiKey.empty()) {
-                    ANNI_LOGW("mixer",
-                              "API is bound to %s with no API key; set apiKey in the config or use --api-key",
-                              bindAddress.c_str());
-                }
+                CoUninitialize();
+                return kExitPortInUse;
+            }
+        }
+
+        if (!matrix.load(configPath)) {
+            ANNI_LOGE("mixer", "failed to load config '%s'", configPath.c_str());
+            controlServer.reset();
+            CoUninitialize();
+            return 1;
+        }
+        if (!configProblem.empty()) matrix.reportProblem(configProblem);
+        // Set after load() so loading never triggers a write of the file it read.
+        matrix.setAutosavePath(autosavePath);
+        matrix.setAppRulesPaths((configDir() / "app-rules.json").string(), appRulesTemplate().string());
+        matrix.setControlPort(controlPort);
+
+        {
+            auto snap = matrix.snapshot();
+            for (const auto& in : snap.inputs) {
+                if (in.status == "error")
+                    ANNI_LOGW("mixer", "input '%s' unavailable: %s", in.name.c_str(), in.error.c_str());
+            }
+            ANNI_LOGI("mixer", "loaded %zu input(s), %zu group(s), %zu output(s)", snap.inputs.size(),
+                      snap.groups.size(), snap.outputs.size());
+        }
+
+        if (controlServer) {
+            controlServer->serve();
+            ANNI_LOGI("mixer", "control API listening on http://%s:%u", bindAddress.c_str(), controlPort);
+            if (bindAddress != "127.0.0.1" && apiKey.empty()) {
+                ANNI_LOGW("mixer",
+                          "API is bound to %s with no API key; set apiKey in the config or use --api-key",
+                          bindAddress.c_str());
             }
         }
 

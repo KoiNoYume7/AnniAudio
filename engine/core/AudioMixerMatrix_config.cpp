@@ -99,10 +99,25 @@ nlohmann::json toJson(const MixerStateSnapshot& s)
     return j;
 }
 
+// Copies the config about to replace <target> (complete, in `written`) to
+// <target>.bak: the copy the engine starts from when the file is broken later
+// (an edit by hand, a disk fault). Made before the rename, so whatever the
+// file holds the copy holds too, even when the engine is killed right after.
+// Best effort: a failed copy only costs that.
+void keepBackupOf(const std::filesystem::path& written, const std::filesystem::path& target)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path backup = target;
+    backup += ".bak";
+    fs::copy_file(written, backup, fs::copy_options::overwrite_existing, ec);
+    if (ec) ANNI_LOGD("matrix", "could not keep '%s': %s", backup.string().c_str(), ec.message().c_str());
+}
+
 } // namespace
 
 bool AudioMixerMatrix::saveSnapshot(const std::string& path, const MixerStateSnapshot& s, bool quiet,
-                                    std::string* error) const
+                                    std::string* error, bool keepBackup) const
 {
     if (path.empty()) return false;
     auto fail = [&](const std::string& why) {
@@ -118,12 +133,19 @@ bool AudioMixerMatrix::saveSnapshot(const std::string& path, const MixerStateSna
         fs::path tmp = target;
         tmp += ".tmp";
         {
+            const std::string text = toJson(s).dump(2);
             std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
             if (!f) return fail("cannot write '" + tmp.string() + "'");
-            f << toJson(s).dump(2);
+            if (m_impl->crashDuringSave.exchange(false)) { // test hook
+                f.write(text.data(), static_cast<std::streamsize>(text.size() / 2));
+                f.close();
+                TerminateProcess(GetCurrentProcess(), 0xDEAD);
+            }
+            f << text;
             f.flush();
             if (!f) return fail("cannot write '" + tmp.string() + "'");
         }
+        if (keepBackup) keepBackupOf(tmp, target);
         // Windows refuses to replace a file another program has open (a test or
         // a virus scanner reading it): that lasts milliseconds, so try again.
         std::error_code ec;
@@ -371,10 +393,13 @@ bool AudioMixerMatrix::load(const std::string& path)
         const auto keep = utf8Path(path + ".unreadable.json");
         std::filesystem::copy_file(utf8Path(path), keep, std::filesystem::copy_options::overwrite_existing,
                                    ec);
-        ANNI_LOGE("mixer",
-                  "config: %d part(s) of '%s' could not be read and were skipped; the file as it was is kept "
-                  "as '%s'",
-                  skipped, path.c_str(), ec ? "(could not copy it)" : (path + ".unreadable.json").c_str());
+        const std::string problem = std::to_string(skipped) +
+                                    " part(s) of the config could not be read and were "
+                                    "skipped; the file as it was is kept as '" +
+                                    (ec ? std::string("(could not copy it)") : path + ".unreadable.json") +
+                                    "'";
+        ANNI_LOGE("mixer", "config: %s", problem.c_str());
+        m_impl->problems.push_back(problem);
     }
 
     m_impl->rebuildLocked();
@@ -428,7 +453,7 @@ void AudioMixerMatrix::flushAutosave()
         m_impl->saveDirty = false;
     }
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    if (!m_autosavePath.empty()) saveSnapshot(m_autosavePath, snapshotNoLock());
+    if (!m_autosavePath.empty()) saveSnapshot(m_autosavePath, snapshotNoLock(), false, nullptr, true);
 }
 
 void AudioMixerMatrix::autosaveLoop()
@@ -456,7 +481,7 @@ void AudioMixerMatrix::autosaveLoop()
             if (!path.empty()) snap = snapshotNoLock();
         }
         std::string why;
-        const bool ok = path.empty() || saveSnapshot(path, snap, true, &why);
+        const bool ok = path.empty() || saveSnapshot(path, snap, true, &why, true);
         lk.lock();
         if (ok) {
             if (m_impl->saveFailing) ANNI_LOGI("matrix", "autosave works again ('%s')", path.c_str());

@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "about": "The hardware check: real-device situations no test can create. A person does each step; the runner (the TUI's Checks view, 0.13.7) watches the live mixer read-only and judges the expectations itself. It never plays a sound and never changes the mixer. Run it before a release, after a version that changes device handling, or when something seems off. The checks a step can expect are listed in src/anniaudio/hardware_check.py.",
+  "steps": [
+    {
+      "id": "bluetooth-off-on",
+      "title": "Bluetooth headphones off and on",
+      "needs": "Bluetooth headphones the mixer plays on (an output, or the Automatic output)",
+      "pick": "output",
+      "instructions": [
+        "Turn the headphones off (or put them in their case).",
+        "Wait until Windows shows them as disconnected.",
+        "Turn them on again and wait until they connect."
+      ],
+      "expect": [
+        { "check": "output-lost", "withinSec": 20 },
+        { "check": "output-back", "withinSec": 30 },
+        { "check": "auto-output-follows", "withinSec": 15 },
+        { "check": "nothing-in-error" },
+        { "check": "engine-not-restarted" }
+      ]
+    },
+    {
+      "id": "bluetooth-call",
+      "title": "A call on Bluetooth headphones (headset mode)",
+      "needs": "Bluetooth headphones with a microphone, and an app that can make a test call",
+      "pick": "output",
+      "instructions": [
+        "Start a call (a test call in Teams, Discord or Zoom) using the headphones' microphone.",
+        "Stay in the call for about ten seconds; Windows switches the headphones to headset mode.",
+        "End the call; Windows switches them back."
+      ],
+      "expect": [
+        { "check": "output-back", "withinSec": 30 },
+        { "check": "auto-output-follows", "withinSec": 15 },
+        { "check": "inputs-back", "withinSec": 30 },
+        { "check": "nothing-in-error" },
+        { "check": "engine-not-restarted" }
+      ]
+    },
+    {
+      "id": "usb-unplug-replug",
+      "title": "Unplug a USB audio device and plug it in again",
+      "needs": "a USB headset, sound card or microphone the mixer uses",
+      "pick": "output",
+      "instructions": [
+        "Unplug the USB device.",
+        "Wait five seconds.",
+        "Plug it into the same port again."
+      ],
+      "expect": [
+        { "check": "output-lost", "withinSec": 10 },
+        { "check": "output-back", "withinSec": 20 },
+        { "check": "inputs-back", "withinSec": 20 },
+        { "check": "nothing-in-error" },
+        { "check": "engine-not-restarted" }
+      ]
+    },
+    {
+      "id": "sleep-wake",
+      "title": "Sleep and wake the computer",
+      "needs": "nothing",
+      "pick": "",
+      "instructions": [
+        "Put the computer to sleep (Start, Power, Sleep).",
+        "Wait at least thirty seconds.",
+        "Wake it and sign in again."
+      ],
+      "expect": [
+        { "check": "engine-answers", "withinSec": 30 },
+        { "check": "outputs-back", "withinSec": 30 },
+        { "check": "inputs-back", "withinSec": 30 },
+        { "check": "nothing-in-error" },
+        { "check": "engine-not-restarted" }
+      ]
+    },
+    {
+      "id": "audio-service-restart",
+      "title": "Restart the Windows audio service",
+      "needs": "an administrator PowerShell",
+      "pick": "",
+      "instructions": [
+        "In an administrator PowerShell run: Restart-Service -Force audiosrv",
+        "Wait until the command returns."
+      ],
+      "expect": [
+        { "check": "engine-answers", "withinSec": 30 },
+        { "check": "outputs-back", "withinSec": 30 },
+        { "check": "inputs-back", "withinSec": 30 },
+        { "check": "nothing-in-error" },
+        { "check": "no-error-logs" }
+      ]
+    }
+  ]
+}

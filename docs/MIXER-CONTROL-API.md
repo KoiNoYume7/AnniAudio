@@ -304,7 +304,7 @@ and nothing is changed.
 
 | Method   | Path                    | Body                                           | Description |
 |----------|-------------------------|-------------------------------------------------|-------------|
-| `GET`    | `/api/health`           | —                                               | `{ ok, version, pid, uptimeSec, autosavePath, logFile, logSeq, defaultFallback }`. Cheap liveness probe used by the TUI, the test sandbox and the watchdog. `defaultFallback`: what the watchdog does with the Windows defaults while the engine is down, `[{ capture, cable: { id, name }, real: { id, name } }]` (at most one output and one recording step; empty when the defaults need no help) |
+| `GET`    | `/api/health`           | —                                               | `{ ok, version, pid, uptimeSec, autosavePath, logFile, logSeq, defaultFallback, problems }`. Cheap liveness probe used by the TUI, the test sandbox and the watchdog. `problems`: what went wrong at startup and was worked around, as sentences (a config that could not be read and was replaced, entries skipped; see `docs/CONFIG.md`); empty normally. `defaultFallback`: what the watchdog does with the Windows defaults while the engine is down, `[{ capture, cable: { id, name }, real: { id, name } }]` (at most one output and one recording step; empty when the defaults need no help) |
 | `GET`    | `/api/state`            | —                                               | Full snapshot: `{ running, controlPort, inputs, groups, outputs }`. Each input and output carries `status` and `error` (see below) |
 | `GET`    | `/api/logs`             | query `since`, `limit`, `level`                 | Entries from the in-memory log ring (last 4000): `{ entries: [{ seq, time, level, component, message }], lastSeq }`. `since` = last seq you have; `level` = minimum `debug`/`info`/`warn`/`error` |
 | `GET`    | `/api/logs/stream`      | query `since`                                   | Server-Sent Events: one `data:` JSON log entry per line logged after `since`, plus a heartbeat every 5 s |
@@ -430,3 +430,5 @@ not part of the API's promise.
 | Method | Path | Body | Description |
 |---|---|---|---|
 | `POST` | `/api/test/device-lost` | `{ output }` | The playing output acts as if its device had disappeared (as on an unplug or a driver reset); the next maintenance pass handles it like the real thing. `409` when the output is not playing |
+| `POST` | `/api/test/device-open` | `{ fail?, delayMs? }` | The next `fail` device opens of the maintenance pass fail (reason `failed by a test hook`; shown as status `error`), and each of its opens first waits `delayMs`, as a slow driver does, until set back to 0. Whole numbers 0 to 60000, else `400` |
+| `POST` | `/api/test/crash-during-save` | — | The next save of the config writes half its temporary file, then the engine ends (exit code `0xDEAD`), as a crash in the middle of a save would |

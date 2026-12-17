@@ -44,6 +44,10 @@ struct MixerOptions {
     bool testHooks = false;    // POST /api/test/* for the tests (--test-hooks)
 };
 
+// runMixer's exit code when the control port is taken (another engine runs):
+// it stopped before opening any device.
+constexpr int kExitPortInUse = 3;
+
 int runMixer(const MixerOptions& opt);
 void printMixerUsage();
 

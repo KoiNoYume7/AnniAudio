@@ -35,6 +35,13 @@ MixerControlServer::~MixerControlServer()
 
 bool MixerControlServer::start(uint16_t port, const std::string& bindAddress, const std::string& apiKey)
 {
+    if (!bind(port, bindAddress, apiKey)) return false;
+    serve();
+    return true;
+}
+
+bool MixerControlServer::bind(uint16_t port, const std::string& bindAddress, const std::string& apiKey)
+{
     m_impl->registerRoutes();
     m_impl->apiKey = apiKey;
 
@@ -54,16 +61,23 @@ bool MixerControlServer::start(uint16_t port, const std::string& bindAddress, co
             });
     }
 
+    // httplib sets SO_REUSEADDR, which on Windows lets a second program bind
+    // a port that is already listening: a second engine then started next to
+    // the first one, both playing. Without it the bind fails instead.
+    m_impl->svr.set_socket_options([](socket_t) {});
     if (!m_impl->svr.bind_to_port(bindAddress, port)) {
         ANNI_LOGE("mixer-api", "could not bind %s:%u (port in use?)", bindAddress.c_str(), port);
         return false;
     }
-
     m_port = port;
+    return true;
+}
+
+void MixerControlServer::serve()
+{
     m_running = true;
     m_impl->listenThread = std::thread([this] { m_impl->svr.listen_after_bind(); });
     m_impl->broadcastThread = std::thread([this] { m_impl->broadcastLoop(); });
-    return true;
 }
 
 void MixerControlServer::stop()

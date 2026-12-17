@@ -276,6 +276,22 @@ struct AudioMixerMatrix::Impl {
     // the pass's own enumerator, used without mtx.
     std::mutex passMtx;
     std::atomic<bool> testHooks{ false };
+    // Test hooks (setOpenFault, armCrashDuringSave).
+    std::atomic<int> failOpens{ 0 };
+    std::atomic<uint32_t> openDelayMs{ 0 };
+    std::atomic<bool> crashDuringSave{ false };
+    // Called before each open of the maintenance pass, without mtx: waits as
+    // a slow driver would and says whether this open is to fail.
+    bool openFaultInjected()
+    {
+        if (!testHooks.load()) return false;
+        if (const uint32_t ms = openDelayMs.load())
+            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        int n = failOpens.load();
+        while (n > 0 && !failOpens.compare_exchange_weak(n, n - 1)) {}
+        return n > 0;
+    }
+    std::vector<std::string> problems; // reportProblem(); under mtx
     ComPtr<IMMDeviceEnumerator> passEnumerator;
 
     // Single-cable mode. The scan runs on the maintenance thread, mostly

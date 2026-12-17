@@ -395,6 +395,18 @@ public:
     void setTestHooksEnabled(bool enabled);
     bool testHooksEnabled() const;
     bool injectOutputLoss(const std::string& outputName, std::string* error = nullptr);
+    // Tests only: the next `failNext` device opens of the maintenance pass
+    // fail as a real failure would (an error, not "not connected"), and each of
+    // its opens first waits `delayMs`, as a slow driver does (0: no wait).
+    bool setOpenFault(int failNext, uint32_t delayMs, std::string* error = nullptr);
+    // Tests only: the next save of the config writes half its temporary file
+    // and then ends the process, as a crash or power cut in the middle would.
+    bool armCrashDuringSave(std::string* error = nullptr);
+
+    // What went wrong at startup and was worked around (a config that could
+    // not be read, entries skipped), for GET /api/health; logged as errors too.
+    void reportProblem(const std::string& problem);
+    std::vector<std::string> problems() const;
 
 private:
     struct Impl;
@@ -407,8 +419,11 @@ private:
     MixerStateSnapshot snapshotNoLock() const;
     // Writes the config file; logs and returns false on failure (unless quiet,
     // then *error receives the reason).
+    // keepBackup: also copy what is written to <path>.bak (before it replaces
+    // <path>), the copy a config broken later is recovered from (the autosave
+    // does).
     bool saveSnapshot(const std::string& path, const MixerStateSnapshot& s, bool quiet = false,
-                      std::string* error = nullptr) const;
+                      std::string* error = nullptr, bool keepBackup = false) const;
     void maybeAutosave() const; // marks the config dirty; written by autosaveLoop()
     void autosaveLoop();
     void maintenanceLoop();

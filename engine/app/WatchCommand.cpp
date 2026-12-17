@@ -147,6 +147,13 @@ public:
                 const auto ran = now - spawnedAt_;
                 closeChild();
                 if (code == 0) return stop("the engine stopped cleanly");
+                if (code == static_cast<DWORD>(kExitPortInUse) && !portWarned_) {
+                    ANNI_LOGE("watchdog",
+                              "the engine stopped: port %u is taken by another program; trying again with "
+                              "growing pauses",
+                              static_cast<unsigned>(opt_.port));
+                    portWarned_ = true;
+                }
                 ANNI_LOGW(
                     "watchdog",
                     "the engine (pid %lu) ended with code 0x%08lX after %lld s; restarting in %d s", pid_,
@@ -197,6 +204,7 @@ private:
     DWORD pid_ = 0;
     bool up_ = false;
     bool foreignWarned_ = false;
+    bool portWarned_ = false; // kExitPortInUse logged once
     Clock::time_point tookBackAt_{};
     Clock::time_point spawnedAt_{};
     Clock::time_point lastAnswer_{};

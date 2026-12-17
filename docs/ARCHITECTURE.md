@@ -255,6 +255,11 @@ them needs a reason written next to it.
 - **Autosave**: mutators only mark the config dirty (`saveMtx`, never while
   waiting on anything); the autosave thread takes a snapshot under `mtx` and
   writes the file without it.
+- **Starting**: the engine takes its API port before it loads the config,
+  so a second engine (a second autostart, a double click) stops there with
+  exit code 3 and never opens a device. The port is taken without
+  `SO_REUSEADDR`: with it Windows let a second engine share the port, and both
+  played. The API answers once the config is loaded.
 - **Stopping**: the maintenance thread stops first (it changes the config
   too), then the autosave thread writes what is pending, then the devices
   close. A change that could not be saved is logged as an error.

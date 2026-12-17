@@ -38,9 +38,23 @@ up to once a minute, and picks it up again when the device returns.
 output, input or group, the mic path or single-cable settings; for example
 `"volume": "loud"`) is skipped with a warning naming it, and the rest loads.
 The next autosave no longer has it, so the file as it was is first copied to
-`main.json.unreadable.json` next to it, and an error in the log says so. A file
-that is not JSON at all still stops the engine (0.13.5 decides what happens
-then).
+`main.json.unreadable.json` next to it, and an error in the log says so.
+
+**A file that cannot be read at all** (not JSON: an edit by hand gone wrong, a
+disk fault). Every autosave also copies the file it wrote to `main.json.bak`.
+When `main.json` is not readable JSON at startup, the engine copies it to
+`main.json.unreadable.json`, starts from `main.json.bak` (the last state it
+saved), or from an empty mixer when there is no good copy, and writes that to
+`main.json`. It used to refuse to start, again and again under the watchdog.
+This only applies to the file the engine autosaves to; an example config
+(`config/mixers/default.json`) that is not JSON still stops it.
+
+Both cases are logged as errors and listed in `problems` of `GET /api/health`
+until the engine restarts, so a client can show that something was replaced.
+
+**Saving.** The engine writes `main.json.tmp` and renames it over `main.json`,
+so a crash or power cut in the middle never leaves a half-written config: the
+last complete save stays.
 
 ## Example mixer configs (`config/mixers/`)
 

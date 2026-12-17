@@ -873,4 +873,40 @@ bool AudioMixerMatrix::injectOutputLoss(const std::string& outputName, std::stri
     return true;
 }
 
+bool AudioMixerMatrix::setOpenFault(int failNext, uint32_t delayMs, std::string* error)
+{
+    if (!m_impl->testHooks.load()) {
+        if (error) *error = "test hooks are off (start the mixer with --test-hooks)";
+        return false;
+    }
+    ANNI_LOGW("mixer", "test hook: the next %d device open(s) fail; each open waits %u ms", failNext,
+              delayMs);
+    m_impl->failOpens.store(std::max(failNext, 0));
+    m_impl->openDelayMs.store(delayMs);
+    return true;
+}
+
+bool AudioMixerMatrix::armCrashDuringSave(std::string* error)
+{
+    if (!m_impl->testHooks.load()) {
+        if (error) *error = "test hooks are off (start the mixer with --test-hooks)";
+        return false;
+    }
+    ANNI_LOGW("mixer", "test hook: the next save of the config ends the process half-way");
+    m_impl->crashDuringSave.store(true);
+    return true;
+}
+
+void AudioMixerMatrix::reportProblem(const std::string& problem)
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    m_impl->problems.push_back(problem);
+}
+
+std::vector<std::string> AudioMixerMatrix::problems() const
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return m_impl->problems;
+}
+
 } // namespace anniaudio::core

@@ -75,6 +75,9 @@ public:
     // Tests only (--test-hooks): the render thread acts as if the device had
     // disappeared, as on a real unplug or driver reset.
     void injectDeviceLoss();
+    // Tests only: the next init() fails with this reason, as a device that is
+    // connected but cannot be opened does.
+    void failNextInit(const std::string& reason);
 
     // The output's level and mute. While the output follows the Windows volume
     // (see setWindowsVolumeLinked) these read and set the device's Windows

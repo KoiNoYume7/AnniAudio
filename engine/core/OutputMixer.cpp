@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <thread>
 
 #include <windows.h>
@@ -189,6 +190,7 @@ public:
         return buses_.size();
     }
     void injectDeviceLoss() { injectLoss_.store(true); }
+    void failNextInit(const std::string& reason) { failInit_ = reason; }
 
     void setMasterVolume(float v);
     void setMasterMuted(bool muted);
@@ -302,6 +304,7 @@ private:
     std::atomic<bool> injectLoss_{ false }; // injectDeviceLoss()
     std::string lastError_;
     bool deviceMissing_ = false;
+    std::string failInit_; // failNextInit(); used by the thread that calls init()
 };
 
 OutputMixer::OutputMixer() : p(std::make_unique<Impl>()) {}
@@ -346,6 +349,10 @@ size_t OutputMixer::groupBusCount() const
 void OutputMixer::injectDeviceLoss()
 {
     p->injectDeviceLoss();
+}
+void OutputMixer::failNextInit(const std::string& reason)
+{
+    p->failNextInit(reason);
 }
 void OutputMixer::setMasterVolume(float v)
 {
@@ -505,6 +512,10 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
     lastError_.clear();
     deviceMissing_ = false;
     deviceLost_.store(false);
+    if (!failInit_.empty()) {
+        lastError_ = std::exchange(failInit_, std::string{});
+        return false;
+    }
 
     EnsureComInitializedOnThisThread();
 

@@ -16,6 +16,45 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.5] - unreleased
+
+Tests over time and faults from outside, and what they found: no new
+features.
+
+### Fixed
+- **A second engine could start on the port of the running one.** The API
+  server let Windows share its port (`SO_REUSEADDR`), so starting the engine
+  while it ran (a second autostart, a double click) gave two mixers playing
+  side by side, with requests going to either. The engine now takes its port
+  alone, and before it loads the config: a second engine stops at once with
+  exit code 3, without opening a device. The watchdog says so in its log.
+- **A config that was not JSON stopped the engine at every start** (under the
+  watchdog, again and again, with no audio and no API). Every autosave now
+  also keeps `main.json.bak`; a broken `main.json` is kept as
+  `main.json.unreadable.json` and the engine starts from the last good copy,
+  else from an empty mixer.
+- **A muted group's meter kept showing its last level** instead of silence.
+
+### Added
+- `problems` in `GET /api/health`: what went wrong at startup and was worked
+  around (a config replaced, entries skipped), until the next restart.
+- Test hooks `POST /api/test/device-open` (device opens that fail or are slow)
+  and `POST /api/test/crash-during-save`; `SandboxMixer.kill()` and
+  `start(fresh=False)` for restarts on the files a run left.
+- Tests over time (`tests/api/test_over_time.py`): an output lost five times
+  in a row, an open that fails and is retried, a slow device that must not
+  hold up the API, a crash in the middle of a save, a broken config with and
+  without a good copy, a second engine and a foreign program on the port,
+  several clients at once with a state stream listening. An app that quits
+  and starts again in one-cable mode keeps its one input.
+- The mixing path checked with fake capture devices (`test_group_bus.cpp`):
+  the sum at the group level, mute, a mono output, a removed input.
+- The hardware check's steps and expected results as data
+  (`config/hardware-check.json`, `anniaudio.hardware_check`), for the guided
+  runner in 0.13.7.
+- Six mutations; the known hole "a slow device open holding the lock" is
+  closed.
+
 ## [0.13.4] - unreleased
 
 A safety patch from a review of the engine's threads, locks and device

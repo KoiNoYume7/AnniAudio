@@ -466,6 +466,8 @@ class Health:
     autosave_path: str = ""
     log_file: str = ""
     log_seq: int = 0
+    # What went wrong at startup and was worked around (a config replaced).
+    problems: tuple[str, ...] = ()
 
     @classmethod
     def from_json(cls, j: dict[str, Any]) -> Health:
@@ -476,4 +478,5 @@ class Health:
             autosave_path=j.get("autosavePath", ""),
             log_file=j.get("logFile", ""),
             log_seq=int(j.get("logSeq", 0)),
+            problems=tuple(str(p) for p in j.get("problems") or ()),
         )

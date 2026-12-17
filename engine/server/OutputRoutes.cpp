@@ -24,6 +24,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -182,6 +183,55 @@ void MixerControlServer::Impl::registerOutputRoutes()
         }
         std::string why;
         if (!matrix.injectOutputLoss(body["output"].get<std::string>(), &why)) {
+            sendError(res, 409, why);
+            return;
+        }
+        sendJson(res, nlohmann::json{ { "ok", true } }, 200);
+    });
+
+    // Tests only: {"fail": n, "delayMs": ms}: the next n device opens of the
+    // maintenance pass fail; each of its opens first waits ms.
+    svr.Post("/api/test/device-open", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!matrix.testHooksEnabled()) {
+            sendError(res, 404, "test hooks are off (start the mixer with --test-hooks)");
+            return;
+        }
+        nlohmann::json body;
+        try {
+            body = nlohmann::json::parse(req.body);
+        } catch (const std::exception&) {
+            sendError(res, 400, "invalid JSON body");
+            return;
+        }
+        const auto count = [&](const char* key) -> std::optional<int64_t> {
+            if (!body.contains(key)) return int64_t{ 0 };
+            const auto& v = body[key];
+            if (!v.is_number_integer() || v.get<int64_t>() < 0 || v.get<int64_t>() > 60000)
+                return std::nullopt;
+            return v.get<int64_t>();
+        };
+        const auto fail = count("fail");
+        const auto delay = count("delayMs");
+        if (!body.is_object() || !fail || !delay) {
+            sendError(res, 400, "'fail' and 'delayMs' must be whole numbers from 0 to 60000");
+            return;
+        }
+        std::string why;
+        if (!matrix.setOpenFault(static_cast<int>(*fail), static_cast<uint32_t>(*delay), &why)) {
+            sendError(res, 409, why);
+            return;
+        }
+        sendJson(res, nlohmann::json{ { "ok", true } }, 200);
+    });
+
+    // Tests only: the next save of the config ends the engine half-way.
+    svr.Post("/api/test/crash-during-save", [this](const httplib::Request&, httplib::Response& res) {
+        if (!matrix.testHooksEnabled()) {
+            sendError(res, 404, "test hooks are off (start the mixer with --test-hooks)");
+            return;
+        }
+        std::string why;
+        if (!matrix.armCrashDuringSave(&why)) {
             sendError(res, 409, why);
             return;
         }
