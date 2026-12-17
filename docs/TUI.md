@@ -44,7 +44,7 @@ bottom, the running engine.
 
 | Key | View | What it is for |
 |---|---|---|
-| `1` | Mixer | Summary cards, groups (virtual cables) and outputs with faders and meters, routing, DSP, scenes |
+| `1` | Mixer | Summary cards, groups and outputs with faders and meters, routing, DSP, scenes |
 | `2` | Logs | Live mixer log with level / component / text filters, follow, pause, export, and reading `%LOCALAPPDATA%\AnniAudio\logs\mixer.log` directly when the mixer is down |
 | `3` | Checks | Run lint, build (engine and GUI), unit, DSP, API, TUI and GUI checks; per-test failures and full output; rerun failed; cancel |
 | `4` | Engine | Engine process info; build; start (under the watchdog, which restarts it after a crash) / stop / restart (asks first: stopping interrupts audio, and the watchdog moves a cable that is the Windows default to a real device until it is back); start a sandbox mixer |
@@ -82,19 +82,16 @@ The keys match the original curses TUI, so muscle memory carries over.
 | `Tab` | Switch between the groups and outputs panes |
 | `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn` | Move |
 | `←`/`→`, `+`/`-` | Volume ±5 % (group, output master, or in an expanded group a source or app); `Shift+←`/`→` ±1 % |
-| `v` | Type an exact volume (0–200 %; apps 0–100 %) |
-| `m` | Mute / unmute (group, output, source or app) |
+| `v` | Type an exact volume (0–200 %) |
+| `m` | Mute / unmute (group, output or source) |
 
 A source row's fader is the source's own level into its groups (per-app volume
-for an application source). An app row (an app playing through the group's
-cable) has Windows' own per-app volume: the same slider as in the Windows volume
-mixer, kept by Windows.
-| `Enter`/`e` | Expand / collapse a group (shows its inputs and routed apps) |
+for an application source).
+| `Enter`/`e` | Expand / collapse a group (shows its inputs) |
 | `c` | Connect / disconnect: pick an output for the selected group (or a group for the selected output); `●` marks the connected ones |
 | `x` | Send level of a group into one output (e.g. 100 % headphones, 15 % speakers) |
 | `g` | New group |
 | `r` | Rename group |
-| `C` | Set the group's cable (VAC) for per-app routing |
 | `i` | Add a device source (microphone, cable, or loopback of a render device) |
 | `a` | Add an application: pick a running one, or type its exe name (it need not be running) or a PID. An app already in another group is moved |
 | `o` | Add an output; the first choice is the `Automatic output`, which plays on the newest connected headphones or speakers (follows plugging and Bluetooth; never a cable) |
@@ -140,24 +137,29 @@ when all is well, else the first problem (the cable is not the Windows default,
 or not connected) or how many apps are in no group. See
 [CONFIG.md](CONFIG.md#single-cable-mode).
 
-## Per-app routing
+## How apps get into groups
 
-When a group has a `cable` set, adding an application with `a` routes that
-application's Windows output to the cable (via `winappaudiorouter`) and the
-mixer captures the cable once. This avoids double audio. Without a cable, the
-application is captured via process loopback and is still heard on its
-original device. Either way the input follows the app by its exe name: when
-the app is closed the input shows `offline`, and it picks the app up again when
-it starts (the details panel shows the process it is capturing).
+The normal way: **one-cable mode** (`O`). Every app plays into one virtual
+cable that nobody hears (the Windows default output), and each app joins a
+group as an *application input* captured by its exe name: by its app rule,
+else the default group. The input follows the app across restarts: when the
+app is closed it shows `offline`, and it picks the app up again when it starts
+(the details panel shows the process it is capturing). `a` and `n` add apps
+the same way. Without one-cable mode an app also keeps playing on its own
+device, so it is heard twice; `n` warns before that.
 
-Windows only applies a per-app route when the app recreates its audio stream.
-The Mixer view says so (`! still on <device>: restart the app to apply`), but only
-after the mismatch has lasted 8 s, because apps briefly report sessions on the
-old device while starting.
+A group can still play *into* a cable as an output: the mic path does, and a
+streamer can record each group's cable as its own track in OBS.
+
+Until 0.13.3 there was a second way: a cable per group, with each app moved
+onto it by Windows' per-app routing (the `C` key). It was removed: apps only
+moved after a restart, apps running as administrator could not be moved, and
+it leaked into the normal way (0.13.2's `n` and `O` bugs). An older config
+still loads; a group's own cable is ignored (the engine logs it once).
 
 New apps that play on the default device are matched against
 `%APPDATA%\AnniAudio\app-rules.json`: a rule puts them in their group automatically
-when the group has its own cable or the default device is a cable; otherwise
+when the default device is a cable; otherwise
 (the app is heard directly) they wait for `n`, like unknown apps.
 
 An input the engine is not capturing shows `not captured`; the details panel
@@ -169,7 +171,7 @@ says why (its group plays into no output, or only into offline ones). Elevated p
 |---|---|
 | `client.py` | `MixerClient` (async httpx, SSE with reconnect), `LatestWins` write coalescing |
 | `models.py` | Typed, tolerant views of the API JSON |
-| `routing.py` | Per-app routing, app rules, tracked routes (no UI) |
+| `routing.py` | App rules and assigning new apps, the normal way (no UI) |
 | `checks.py` | Test/build suites shared by the Checks view and `check` |
 | `sandbox.py` | `SandboxMixer` used by tests and the Engine view |
 | `mixer_process.py` | Find / start / kill the live mixer |

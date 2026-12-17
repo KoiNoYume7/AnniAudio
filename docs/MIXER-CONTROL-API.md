@@ -153,7 +153,6 @@ struct InputConfig {
 struct GroupConfig {
     std::string name;
     std::string color = "#3b82f6";
-    std::string cable;             // optional render VAC for per-app routing
     std::vector<InputId>  inputIds;
     std::vector<std::string> outputIds;
     std::map<std::string, float> outputGains; // output name -> send gain, 1.0 = unity
@@ -365,7 +364,7 @@ every mutation (at debug level) is logged with component `http`.
   `micPath: { group, output, capture, enabled }` and
   `autoOutput: { name, device, order }` (the automatic output: its reserved name,
   the device it plays on now, `""` if none, and its order, newest first).
-- A *group* is a mix bus: one fader/mute, a color, an optional `cable` (a render endpoint used for per-app routing), a list of input IDs, and a list of output names it feeds.
+- A *group* is a mix bus: one fader/mute, a color, (no `cable` since 0.13.3: a non-empty `cable` in a request is a 400; a group plays into a cable by naming it in `outputIds`), a list of input IDs, and a list of output names it feeds.
 - An *output* is a render endpoint with a master fader. `Automatic output` is
   the output that follows the newest connected headphones or speakers (see
   `docs/CONFIG.md`).

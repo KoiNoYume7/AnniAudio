@@ -15,8 +15,9 @@ repository's `config/` folder only holds examples and starter files.
 | `%APPDATA%\AnniAudio\scenes\*.json` | Saved scenes |
 | `%APPDATA%\AnniAudio\hotkeys.json` | Global hotkeys (optional) |
 | `%APPDATA%\AnniAudio\app-rules.json` | Automatic app assignment rules (TUI, and the engine in single-cable mode) |
+| `%APPDATA%\AnniAudio\gui.json` | GUI settings (volume keys) |
 | `%LOCALAPPDATA%\AnniAudio\logs\mixer.log` | Engine log (rotated) |
-| `%LOCALAPPDATA%\AnniAudio\state\` | Machine-local runtime state (per-app route records) |
+| `%LOCALAPPDATA%\AnniAudio\state\` | Machine-local runtime state |
 
 `ANNIAUDIO_CONFIG_DIR` and `ANNIAUDIO_DATA_DIR` override the two roots
 (the test sandbox uses them).
@@ -93,9 +94,7 @@ Each element is an `InputConfig`:
 - `denoise` (bool, default `false`) — RNNoise suppression (only effective at 48 kHz capture).
 - `volume` (float, default `100.0`) and `muted` (bool, default `false`) — the
   input's own level (0–200 %) into every group it feeds, after its DSP: per-app
-  volume for an application input. The meters show the level after it. (Apps
-  that play through a group's cable instead have Windows' own per-app volume,
-  which Windows keeps; see `POST /api/applications/volume`.)
+  volume for an application input. The meters show the level after it.
 - `eqPreset` (string, default `""`) — `"voice"` enables the built-in voice EQ; empty is off.
 - `spatial` (bool, default `false`) — HRTF binaural spatialization.
 - `azimuth` (float, default `0.0`) — 0 = front, +90 = left, -90 = right.
@@ -127,7 +126,11 @@ Each element is a `GroupConfig`:
 - `id` (uint32) — stable group identifier. Auto-assigned if omitted on load.
 - `name` (string) — display name.
 - `color` (string, default `"#3b82f6"`) — UI colour.
-- `cable` (string, default `""`) — optional render VAC for per-app routing.
+- `cable` — removed in 0.13.3 (a group's own cable, apps moved onto it by
+  Windows per-app routing). An older config still loads: the field is ignored,
+  logged once per group and not written back. Apps join groups through
+  [single-cable mode](#single-cable-mode); a group plays into a cable by
+  naming it in `outputIds`.
 - `inputIds` (array of uint32) — inputs summed into this group.
 - `outputIds` (array of string) — render outputs this group feeds.
 - `outputGains` (object, default `{}`) — output-name → send-gain percent. `100` = unity. Missing outputs default to `100`.
@@ -414,7 +417,8 @@ Modifiers: `ctrl`, `alt`, `shift`, `win`. Combine with `+`.
 
 ---
 
-## TUI sidecar (`%LOCALAPPDATA%\AnniAudio\state\routed-apps-<port>.json`)
+## Removed: `routed-apps-<port>.json`
 
-Generated at runtime by the TUI to remember which applications have been routed to
-which cables. Gitignored.
+Until 0.13.3 the TUI kept `%LOCALAPPDATA%\AnniAudio\state\routed-apps-<port>.json`,
+its record of apps moved onto per-group cables. Nothing reads it any more; it
+can be deleted.

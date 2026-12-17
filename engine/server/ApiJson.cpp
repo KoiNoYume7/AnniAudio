@@ -56,7 +56,6 @@ nlohmann::json toJson(const GroupSnapshot& g)
     j["id"] = g.id;
     j["name"] = g.name;
     j["color"] = g.color;
-    j["cable"] = g.cable;
     j["inputIds"] = g.inputIds;
     j["outputIds"] = g.outputIds;
     j["outputGains"] = g.outputGains;
@@ -359,10 +358,17 @@ bool checkStringArray(const nlohmann::json& body, const char* key, httplib::Resp
 bool checkGroupFields(const nlohmann::json& body, const MixerStateSnapshot& snap, httplib::Response& res)
 {
     if (!checkString(body, "name", res) || !checkString(body, "color", res) ||
-        !checkString(body, "cable", res) || !checkBool(body, "muted", res) ||
-        !checkPercent(body, "volume", kMaxGroupVolumePct, res) ||
+        !checkBool(body, "muted", res) || !checkPercent(body, "volume", kMaxGroupVolumePct, res) ||
         !checkInputIds(body, "inputIds", snap, res) || !checkStringArray(body, "outputIds", res))
         return false;
+    // Per-group cables were removed in 0.13.3; an empty one (what an older
+    // client sends for "none") is harmless and ignored.
+    if (body.contains("cable") && !(body["cable"].is_string() && body["cable"].get<std::string>().empty())) {
+        sendError(res, 400,
+                  "'cable' was removed in 0.13.3: apps join groups through single-cable mode, "
+                  "and a group plays into a cable as an output (outputIds)");
+        return false;
+    }
     if (body.contains("outputIds")) {
         // Every output the mixer knows, offline ones included (unplugged).
         for (const auto& v : body["outputIds"]) {

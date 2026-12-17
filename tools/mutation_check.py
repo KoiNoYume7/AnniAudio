@@ -1,0 +1,244 @@
+# AnniAudio - system-wide audio mixer for Windows 11
+# Copyright (C) 2026 KoiNoYume7
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Break the engine on purpose, one way at a time, and check the tests notice.
+
+    python tools/mutation_check.py                 # every mutation in tools/mutations.py
+    python tools/mutation_check.py no-autosave     # just these
+    python tools/mutation_check.py --list
+
+The engine sources are copied to a work folder (default
+%TEMP%\\anniaudio-mutations, or --work) and built there, so the working tree
+and build/ are never touched and the running mixer is not affected. First the
+unbroken copy is built and its tests must pass; then each mutation is applied,
+built, tested and undone. The tests use sandbox mixers like the API suite.
+
+A mutation is *caught* when its tests fail, and the report names the tests
+that did. One that survives is a hole: exit code 1, unless the mutation is
+marked as a known hole. The report is written to <work>/mutation-report.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+
+from mutations import MUTATIONS, Mutation  # noqa: E402
+
+SOURCES = ("engine", "CMakeLists.txt", "VERSION")
+
+
+def sync_sources(src: Path) -> None:
+    """Copy the engine sources that differ from the work copy.
+
+    Compared by content and copied with a fresh time stamp (not copy2, which
+    keeps the repo's older time and can leave the build thinking it is up to
+    date); a changed header also marks the files that include it."""
+    for name in SOURCES:
+        here = ROOT / name
+        files = [here] if here.is_file() else [p for p in here.rglob("*") if p.is_file()]
+        for f in files:
+            rel = f.relative_to(ROOT)
+            dest = src / rel
+            data = f.read_bytes()
+            if dest.exists() and dest.stat().st_size == len(data) and dest.read_bytes() == data:
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+            touch_includers(src, rel.as_posix())
+
+
+def run(cmd: list[str], env: dict[str, str] | None = None, timeout: int = 1800) -> tuple[int, str]:
+    p = subprocess.run(
+        cmd,
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+    )
+    return p.returncode, p.stdout + p.stderr
+
+
+def build(src: Path, out: Path, unit: bool) -> tuple[bool, str]:
+    if not (out / "CMakeCache.txt").exists():
+        rc, log = run(
+            ["cmake", "-S", str(src), "-B", str(out), "-G", "Visual Studio 17 2022", "-A", "x64"]
+        )
+        if rc:
+            return False, log
+    targets = ["anniaudio-engine", "anniaudio-silent-player"] + (
+        ["anniaudio-unit-tests"] if unit else []
+    )
+    rc, log = run(["cmake", "--build", str(out), "--config", "Release", "--target", *targets])
+    return rc == 0, log
+
+
+def run_tests(m_tests: tuple[str, ...], out: Path) -> tuple[bool, list[str], str]:
+    """(passed, failed test names, output)."""
+    bin_dir = out / "bin" / "Release"
+    if m_tests == ("unit",):
+        rc, log = run([str(bin_dir / "anniaudio-unit-tests.exe")])
+        failed = re.findall(r"FAIL[^\n]*", log)
+        return rc == 0, failed, log
+    env = os.environ | {"ANNI_ENGINE": str(bin_dir / "anniaudio-engine.exe")}
+    cmd = [sys.executable, "-m", "pytest", "-q", "-rfE", "-p", "no:cacheprovider", *m_tests]
+    rc, log = run(cmd, env=env)
+    failed = re.findall(r"^(?:FAILED|ERROR) (\S+)", log, re.M)
+    if rc not in (0, 1):  # 5: nothing collected, 2-4: usage/internal errors
+        failed = failed or [f"pytest exit {rc}"]
+    return rc == 0, failed, log
+
+
+def touch_includers(src: Path, rel: str) -> None:
+    """Mark the files that include a changed header as changed too.
+
+    MSBuild did not always recompile them after a header-only change, so a
+    header mutation was tested on a stale build and looked like it survived
+    (it also left a mutated build behind after being undone)."""
+    if not rel.endswith((".hpp", ".h")):
+        return
+    name = Path(rel).name
+    now = time.time()
+    for f in (src / "engine").rglob("*.c*"):
+        if "third_party" in f.parts or f.suffix not in (".cpp", ".cc", ".c"):
+            continue
+        if f'"{name}"' in f.read_text(encoding="utf-8", errors="replace"):
+            os.utime(f, (now, now))
+
+
+def apply(src: Path, m: Mutation) -> str:
+    path = src / m.file
+    original = path.read_bytes().decode("utf-8")
+    text = original.replace("\r\n", "\n")
+    count = text.count(m.find)
+    if count != 1:
+        raise SystemExit(
+            f"{m.id}: the text to break occurs {count} times in {m.file}; update tools/mutations.py"
+        )
+    path.write_text(text.replace(m.find, m.replace), encoding="utf-8", newline="\n")
+    touch_includers(src, m.file)
+    return original
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument("ids", nargs="*", help="mutations to run (default: all)")
+    ap.add_argument(
+        "--work", type=Path, default=Path(tempfile.gettempdir()) / "anniaudio-mutations"
+    )
+    ap.add_argument("--list", action="store_true", help="list the mutations and exit")
+    ap.add_argument(
+        "--no-baseline", action="store_true", help="skip testing the unbroken engine first"
+    )
+    args = ap.parse_args()
+
+    if args.list:
+        for m in MUTATIONS:
+            print(f"{m.id:32} {m.bug}" + (f"  [hole: {m.hole}]" if m.hole else ""))
+        return 0
+    unknown = set(args.ids) - {m.id for m in MUTATIONS}
+    if unknown:
+        print(f"unknown mutation(s): {', '.join(sorted(unknown))}", file=sys.stderr)
+        return 2
+    chosen = [m for m in MUTATIONS if not args.ids or m.id in args.ids]
+
+    src, out = args.work / "src", args.work / "build"
+    print(f"work folder: {args.work}")
+    sync_sources(src)
+    unit = any(m.tests == ("unit",) for m in chosen)
+
+    if not args.no_baseline:
+        ok, log = build(src, out, unit)
+        if not ok:
+            print(log[-3000:])
+            print("the unbroken engine does not build")
+            return 2
+        for tests in dict.fromkeys(m.tests for m in chosen):
+            passed, failed, log = run_tests(tests, out)
+            if not passed:
+                print(log[-3000:])
+                print(f"the unbroken engine fails {' '.join(tests)}: {failed}; fix that first")
+                return 2
+        print("baseline: the unbroken engine passes every test used below")
+
+    rows: list[tuple[Mutation, str, list[str]]] = []
+    for m in chosen:
+        t0 = time.monotonic()
+        original = apply(src, m)
+        try:
+            ok, log = build(src, out, unit)
+            if not ok:
+                result, failed = (
+                    "does not build",
+                    [log.strip().splitlines()[-1] if log.strip() else "?"],
+                )
+            else:
+                passed, failed, _ = run_tests(m.tests, out)
+                result = "SURVIVED" if passed else "caught"
+        finally:
+            (src / m.file).write_bytes(original.encode("utf-8"))
+            touch_includers(src, m.file)
+        if result == "caught":
+            missing = [c for c in m.caught_by if not any(c in f for f in failed)]
+            if missing:
+                result = "caught (by other tests than expected)"
+        rows.append((m, result, failed))
+        print(f"{m.id:32} {result:10} {time.monotonic() - t0:5.0f} s  {', '.join(failed[:4])}")
+
+    # Rebuild the unbroken engine, so the work folder ends in a clean state.
+    build(src, out, unit)
+
+    report = [
+        "# Mutation check",
+        "",
+        "| Mutation | What breaks | Result | Caught by |",
+        "|---|---|---|---|",
+    ]
+    for m, result, failed in rows:
+        caught = ", ".join(f"`{f}`" for f in failed) if result.startswith("caught") else ""
+        if result == "SURVIVED" and m.hole:
+            caught = f"known hole: {m.hole}"
+        report.append(f"| `{m.id}` | {m.bug} | {result} | {caught} |")
+    (args.work / "mutation-report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
+    print(f"report: {args.work / 'mutation-report.md'}")
+
+    holes = [m for m, r, _ in rows if r == "SURVIVED" and not m.hole]
+    broken = [m for m, r, _ in rows if r == "does not build"]
+    for m in holes:
+        print(f"HOLE: {m.id} survived: no test notices '{m.bug}'")
+    for m in broken:
+        print(f"BROKEN: {m.id} does not build; update tools/mutations.py")
+    return 1 if holes or broken else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

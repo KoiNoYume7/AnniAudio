@@ -26,7 +26,6 @@ against the ~200 ms SSE echo.
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import time
 from collections.abc import Awaitable
@@ -66,10 +65,7 @@ from .base import View
 __all__ = ["MixerView", "Overlay", "Row", "build_rows", "level_to_pct"]
 
 OVERLAY_SECONDS = 1.5
-MISMATCH_GRACE_SECONDS = 8.0
 APPS_REFRESH_SECONDS = 2.5
-# Apps are read every APPS_REFRESH_SECONDS: hold a level just set until then.
-APP_HOLD_SECONDS = 2 * APPS_REFRESH_SECONDS
 
 
 # -- pure helpers ----------------------------------------------------------------
@@ -187,15 +183,12 @@ class Overlay:
 @dataclass(frozen=True)
 class Row:
     key: str
-    kind: str  # group | input | app
+    kind: str  # group | input
     group: Group
     input: Input | None = None
-    app: Application | None = None
 
 
-def build_rows(
-    st: MixerState, expanded: set[int], apps_by_dest: dict[str, list[Application]]
-) -> list[Row]:
+def build_rows(st: MixerState, expanded: set[int]) -> list[Row]:
     rows: list[Row] = []
     for g in st.groups:
         rows.append(Row(f"g:{g.id}", "group", g))
@@ -205,9 +198,6 @@ def build_rows(
             inp = st.input(iid)
             if inp:
                 rows.append(Row(f"i:{g.id}:{iid}", "input", g, input=inp))
-        if g.cable:
-            for a in apps_by_dest.get(g.cable, []):
-                rows.append(Row(f"a:{g.id}:{a.pid}", "app", g, app=a))
     return rows
 
 
@@ -278,7 +268,6 @@ class MixerView(View):
         Binding("a", "add_app", "Add app", show=False),
         Binding("g", "add_group", "New group"),
         Binding("o", "add_output", "Add out", show=False),
-        Binding("C", "set_cable", "Cable", show=False),
         Binding("r", "rename", "Rename", show=False),
         Binding("d,delete", "delete", "Delete"),
         Binding("n", "new_apps", "New apps", show=False),
@@ -306,14 +295,11 @@ class MixerView(View):
         self._shown_cells: dict[str, dict[str, tuple[object, ...]]] = {}
         self._detail_edge = ""
         self.apps: list[Application] = []
-        self.configured: dict[int, str] = {}
         self.rules = routing.AppRules()
-        self.tracker: routing.RouteTracker | None = None
         self.handled: set[int] = set()
         self.pending_new: list[Application] = []
         self.cable_status: SingleCableStatus | None = None
         self.mic_status: MicPathStatus | None = None
-        self.mismatch_since: dict[int, float] = {}
         self.rows: list[Row] = []
         self.state: MixerState | None = None
         self.writes = LatestWins(on_error=lambda e: self.anni.report_error(e))
@@ -383,11 +369,9 @@ class MixerView(View):
 
     # -- data flow ---------------------------------------------------------------
     def on_target_changed(self) -> None:
-        self.tracker = routing.RouteTracker(self.anni.target.port)
         self.handled.clear()
         self.pending_new.clear()
         self.expanded.clear()
-        self._tracker_loaded = False
         self.on_state(self.anni.mixer_state)
         self.refresh_endpoints()
 
@@ -397,9 +381,6 @@ class MixerView(View):
         if st is None:
             self.query_one("#mx-offline", Static).update(offline_splash(self.tones))
             return
-        if not self._tracker_loaded and self.tracker is not None and self.routing_enabled:
-            self.tracker.load(st)
-            self._tracker_loaded = True
         self.render_tables()
 
     @property
@@ -430,34 +411,24 @@ class MixerView(View):
                 self.mic_status = await self.anni.client.mic_path()
         else:
             self.mic_status = None
-        pids = [a.pid for a in apps if a.pid and not a.is_input and not a.is_system]
         with contextlib.suppress(MixerError):  # cheap; keeps the names current
             self.endpoints = await self.anni.client.endpoints()
-        names = {e.id: e.name for e in self.endpoints if e.is_render}
-        self.configured = await asyncio.to_thread(routing.configured_routes, pids, names)
         await self.scan_new_apps()
         self.render_tables()
 
-    @property
-    def routing_enabled(self) -> bool:
-        """Windows per-app routing is system-wide, so only the live mixer may change it."""
-        return self.anni.target.label == "live" and routing.router_available()
-
     async def scan_new_apps(self) -> None:
-        if self.state is None or self.tracker is None or not self.routing_enabled:
+        # Live only: assigning adds inputs to the user's mixer.
+        if self.state is None or not self.system_changes_allowed:
             return
         if self.state.single_cable.enabled:
             self.pending_new = []  # the engine assigns apps on the cable itself
             return
-        tracked = {r.pid for r in self.tracker.snapshot().values()}
         res = routing.scan_new_apps(
             self.apps,
             self.endpoints,
             self.state,
             self.rules,
-            self.configured,
             self.handled,
-            tracked,
         )
         for msg in res.problems:
             self.app.notify(msg, severity="warning")
@@ -472,8 +443,7 @@ class MixerView(View):
         st = self.view
         if st is None:
             return
-        apps_by_dest = routing.apps_by_destination(self.apps, self.configured)
-        self.rows = build_rows(st, self.expanded, apps_by_dest)
+        self.rows = build_rows(st, self.expanded)
         rows: list[tuple[str, tuple[object, ...], int]] = []
         for n, r in enumerate(self.rows):
             nxt = self.rows[n + 1] if n + 1 < len(self.rows) else None
@@ -614,8 +584,7 @@ class MixerView(View):
                 o if abs(g.send_gain(o) - 100) < 0.5 else f"{o}@{g.send_gain(o):.0f}%"
                 for o in g.output_ids
             )
-            mode = f"cable {routing.short_cable(g.cable)}" if g.cable else "loopback"
-            info = Text(f"{len(g.input_ids)} in · {mode}", style=t.muted)
+            info = Text(f"{len(g.input_ids)} in", style=t.muted)
             inputs = [st.input(i) for i in g.input_ids]
             bad = [i for i in inputs if i and i.status == "error"]
             offline = [i for i in inputs if i and i.status == "offline"]
@@ -642,11 +611,7 @@ class MixerView(View):
         if r.kind == "input":
             i = r.input
             assert i is not None
-            label = (
-                (routing.short_cable(g.cable) + " VAC")
-                if g.cable and i.source == g.cable
-                else i.name
-            )
+            label = i.name
             fx = []
             if i.denoise:
                 fx.append("NS")
@@ -661,11 +626,6 @@ class MixerView(View):
                 info.append(f"  {i.error}", style=t.error)
             if self.idle_reason(i):  # the details panel says why
                 info.append("  not captured", style=t.warning)
-            warn = self.route_warning(i)
-            if warn:
-                info.append(
-                    f"  {warn}", style=t.faint if warn.startswith("(") else f"bold {t.warning}"
-                )
             return (
                 "",
                 "",
@@ -676,59 +636,7 @@ class MixerView(View):
                 Text(" M ", style=t.on(t.error)) if i.muted else "",
                 info,
             )
-        a = r.app
-        assert a is not None
-        marker = "♪" if a.is_active else "·"
-        info = Text(
-            a.window_title[:40]
-            if a.window_title and a.window_title.lower() != a.name.lower()
-            else "",
-            style=t.faint,
-        )
-        if a.endpoint and g.cable and a.endpoint != g.cable:
-            info.append(
-                f"  ! still on {routing.short_cable(a.endpoint)}: restart the app to apply",
-                style=f"bold {t.warning}",
-            )
-        vol, muted = self.app_level(a)
-        return (
-            "",
-            "",
-            Text(
-                f" {'└' if last else '├'} {marker} {a.name}",
-                style=t.foreground if a.is_active else t.faint,
-            ),
-            fader(t, vol, 16, muted, top=100.0),
-            Text(f"{vol:>3.0f}%", style=t.faint if muted else t.muted),
-            "",
-            Text(" M ", style=t.on(t.error)) if muted else "",
-            info,
-        )
-
-    def app_level(self, a: Application) -> tuple[float, bool]:
-        """An app's Windows volume (0-100 %) and mute, with what was just set."""
-        return (
-            self.overlay.get("app", a.pid, "volume", a.volume * 100.0),
-            self.overlay.get("app", a.pid, "muted", a.is_muted),
-        )
-
-    def route_warning(self, i: Input) -> str:
-        if self.tracker is None:
-            return ""
-        r = self.tracker.snapshot().get(i.id)
-        if not r:
-            return ""
-        live = next((a for a in self.apps if a.pid == r.pid), None)
-        if live is None:
-            self.mismatch_since.pop(i.id, None)
-            return "(app not running)"
-        if r.cable and live.is_active and live.endpoint != r.cable:
-            first = self.mismatch_since.setdefault(i.id, time.monotonic())
-            if time.monotonic() - first > MISMATCH_GRACE_SECONDS:
-                return f"! playing on {live.endpoint}: restart the app"
-            return ""
-        self.mismatch_since.pop(i.id, None)
-        return ""
+        raise AssertionError(f"unknown row kind {r.kind}")
 
     def output_cells(self, o: Output, st: MixerState) -> tuple[object, ...]:
         t = self.tones
@@ -802,7 +710,6 @@ class MixerView(View):
             t.append(f"   id {g.id}", style=tn.faint)
             t.append(f"\nvolume {g.volume:.0f}%", style=tn.foreground)
             t.append("   muted" if g.muted else "", style=tn.error)
-            t.append(f"   cable {g.cable or 'none (loopback capture)'}", style=tn.muted)
             if g.knob_index is not None:
                 t.append(f"   knob {g.knob_index}", style=tn.muted)
             sends = "   ".join(f"{o} {g.send_gain(o):.0f}%" for o in g.output_ids)
@@ -827,19 +734,6 @@ class MixerView(View):
                 edge = tn.error
             elif idle := self.idle_reason(i):
                 t.append(f"\nnot captured: {idle}", style=f"bold {tn.warning}")
-        else:
-            a = target.app
-            assert a is not None
-            t.append("APP  ", style=f"bold {tn.muted}")
-            t.append(a.name, style=f"bold {tn.foreground}")
-            t.append(f"   pid {a.pid}", style=tn.faint)
-            routed = self.configured.get(a.pid, "(default)")
-            t.append(
-                f"\nplaying on {a.endpoint or '?'}   routed to {routed}",
-                style=tn.muted,
-            )
-            if a.window_title:
-                t.append(f"\n{a.window_title}", style=tn.faint)
         if self._detail_edge != edge:  # setting a style repaints, even to the same value
             self._detail_edge = edge
             detail.styles.border_left = ("tall", edge)
@@ -920,14 +814,6 @@ class MixerView(View):
         )
         self.render_tables()
 
-    def _set_app_volume(self, a: Application, vol: float) -> None:
-        vol = clamp_vol(round(vol), 100.0)
-        self.overlay.put("app", a.pid, "volume", vol, APP_HOLD_SECONDS)
-        self.writes.submit(
-            ("avol", a.pid), lambda: self.anni.client.set_app_level(a.pid, volume=vol)
-        )
-        self.render_tables()
-
     def level_of(self, t: object) -> tuple[float, float] | None:
         """The selected thing's volume and its top (%), if it has a fader."""
         if isinstance(t, Output):
@@ -937,8 +823,6 @@ class MixerView(View):
                 return t.group.volume, 200.0
             if t.kind == "input" and t.input is not None:
                 return t.input.volume, 200.0
-            if t.kind == "app" and t.app is not None:
-                return self.app_level(t.app)[0], 100.0
         return None
 
     def set_level(self, t: object, vol: float) -> None:
@@ -949,8 +833,6 @@ class MixerView(View):
                 self._set_group_volume(t.group, vol)
             elif t.kind == "input" and t.input is not None:
                 self._set_input_volume(t.input, vol)
-            elif t.kind == "app" and t.app is not None:
-                self._set_app_volume(t.app, vol)
 
     def action_nudge(self, delta: int) -> None:
         t = self.selected()
@@ -996,13 +878,6 @@ class MixerView(View):
             self.overlay.put("input", i.id, "muted", new)
             self.writes.submit(
                 ("imute", i.id), lambda: self.anni.client.set_input_level(i.id, muted=new)
-            )
-        elif isinstance(t, Row) and t.kind == "app" and t.app is not None:
-            a = t.app
-            new = not self.app_level(a)[1]
-            self.overlay.put("app", a.pid, "muted", new, APP_HOLD_SECONDS)
-            self.writes.submit(
-                ("amute", a.pid), lambda: self.anni.client.set_app_level(a.pid, muted=new)
             )
         self.render_tables()
 
@@ -1166,7 +1041,7 @@ class MixerView(View):
 
     @work(exclusive=True, group="mx-dialog")
     async def action_add_source(self) -> None:
-        r = self.selected_row(("group", "input", "app"), "Select a group first")
+        r = self.selected_row(("group", "input"), "Select a group first")
         if not r:
             return
         if not self.endpoints:
@@ -1210,7 +1085,7 @@ class MixerView(View):
 
     @work(exclusive=True, group="mx-dialog")
     async def action_add_app(self) -> None:
-        r = self.selected_row(("group", "input", "app"), "Select a group first")
+        r = self.selected_row(("group", "input"), "Select a group first")
         if not r:
             return
         apps = [a for a in self.apps if not a.is_input]
@@ -1249,75 +1124,32 @@ class MixerView(View):
         return f"{a.name} ({a.endpoint})"
 
     async def assign_app(self, g: Group, a: Application, quiet: bool = False) -> bool:
-        """Route an app into a group: via its cable if it has one, else loopback."""
-        tracker = self.tracker
-        assert tracker is not None
-        tracker.forget_pid(a.pid)
+        """Put an app in a group: an application input that follows it by exe
+        name (or moves there from another group)."""
         self.handled.add(a.pid)
         st = self.state
-
-        def existing(type_: str, source: str) -> int | None:
-            cur = st.group(g.id) if st else g
-            for iid in (cur or g).input_ids:
-                i = st.input(iid) if st else None
-                if i and i.type == type_ and i.source.lower() == source.lower():
-                    return iid
-            return None
-
-        if g.cable and not a.pid:
-            self.app.notify(
-                f"{a.name} must be running to be routed to {g.cable}", severity="warning"
-            )
-            return False
-        if g.cable and not self.routing_enabled:
-            self.app.notify(
-                "Per-app routing changes Windows settings, "
-                "so it is only available on the live mixer.",
-                severity="warning",
-            )
-            return False
-        if g.cable:
-            try:
-                await asyncio.to_thread(routing.route_app, a.pid, g.cable)
-            except routing.RoutingError as e:
-                self.app.notify(
-                    f"Could not route {a.name} → {g.cable}: {e}", severity="error", timeout=8
-                )
-                return False
-            self.configured[a.pid] = g.cable
-            iid = existing("device", g.cable) or await self.add_input_to_group(
-                g, a.name, "device", g.cable
-            )
-            if iid is None:
-                return False
-            tracker.set(iid, routing.TrackedRoute(a.pid, g.cable, g.id))
-            if not quiet:
-                self.app.notify(
-                    f"Routed {a.name} → {g.cable} (restart the app if it doesn't switch)"
-                )
-        else:
-            # Follow the app by exe name, so the input survives app restarts.
-            source = routing.app_source(a.name, a.pid)
-            if existing("application", source) or existing("application", str(a.pid)):
-                self.app.notify(f"{a.name} is already captured by {g.name}")
+        source = routing.app_source(a.name, a.pid)
+        cur = (st.group(g.id) if st else None) or g
+        for iid in cur.input_ids:
+            i = st.input(iid) if st else None
+            if i and i.type == "application" and i.source.lower() in (source.lower(), str(a.pid)):
+                self.app.notify(f"{a.name} is already in {g.name}")
                 return True
-            # Already followed in another group (in one-cable mode the engine
-            # put it in the default group): move it rather than capture it twice.
-            if await self.move_followed_app(source, g):
-                if not quiet:
-                    self.app.notify(f"Moved {a.name} to {g.name}")
-                return True
-            iid = await self.add_input_to_group(g, a.name, "application", source)
-            if iid is None:
-                return False
-            tracker.set(iid, routing.TrackedRoute(a.pid, "", g.id))
+        # Already followed in another group (in one-cable mode the engine put it
+        # in the default group): move it rather than capture it twice.
+        if await self.move_followed_app(source, g):
             if not quiet:
-                self.app.notify(
-                    f"Capturing {a.name} by loopback (it is also still heard on its own device)",
-                    severity="warning",
-                )
-        if self.state and self.routing_enabled:
-            tracker.save(self.state)
+                self.app.notify(f"Moved {a.name} to {g.name}")
+            return True
+        if await self.add_input_to_group(g, a.name, "application", source) is None:
+            return False
+        if not quiet:
+            heard_directly = a.endpoint and not routing.is_cable(self.endpoints, a.endpoint)
+            self.app.notify(
+                f"{a.name} joined {g.name}"
+                + (f" (it is still heard on {a.endpoint} too)" if heard_directly else ""),
+                severity="warning" if heard_directly else "information",
+            )
         return True
 
     async def move_followed_app(self, source: str, g: Group) -> bool:
@@ -1745,98 +1577,14 @@ class MixerView(View):
         self.app.notify("One-cable mode off")
 
     @work(exclusive=True, group="mx-dialog")
-    async def action_set_cable(self) -> None:
-        r = self.selected_row()
-        if not r:
-            return
-        renders = [e.name for e in self.endpoints if e.is_render]
-        none = "\0none"
-        cable = await self.app.push_screen_wait(
-            PickScreen(
-                f"Cable for {r.group.name}",
-                [("(none: loopback capture)", none)] + [(n, n) for n in renders],
-            )
-        )
-        if cable is None:
-            return
-        cable = "" if cable == none else cable
-        if not await self.call_api(self.anni.client.update_group(r.group.id, cable=cable)):
-            return
-        if not self.routing_enabled:
-            self.app.notify(
-                f"Cable set to {cable or 'none'} (apps not re-routed: not the live mixer)"
-            )
-            return
-        moved, failed = await self.reroute_group_apps(r.group, cable)
-        if failed:
-            self.app.notify(
-                f"Cable set; re-routed {moved} app(s), {failed} failed", severity="warning"
-            )
-        else:
-            self.app.notify(f"Cable set to {cable or 'none'}; {moved} app(s) re-routed")
-
-    async def reroute_group_apps(self, g: Group, cable: str) -> tuple[int, int]:
-        tracker = self.tracker
-        st = self.state
-        if tracker is None or st is None:
-            return 0, 0
-        tracked = tracker.snapshot()
-        moved = failed = 0
-        todo: dict[int, int] = {}
-        for iid in g.input_ids:
-            inp = st.input(iid)
-            if iid in tracked:
-                todo[iid] = tracked[iid].pid
-            elif inp and inp.type == "application" and inp.source.isdigit():
-                todo[iid] = int(inp.source)
-            elif inp and inp.follows_app:
-                pid = inp.pid or next(
-                    (a.pid for a in self.apps if a.name.lower() == inp.source.lower()), 0
-                )
-                if pid:  # not running: nothing to route now
-                    todo[iid] = pid
-        for iid, r in tracked.items():
-            if r.group_id == g.id:
-                todo.setdefault(iid, r.pid)
-        for iid, pid in todo.items():
-            inp = st.input(iid)
-            name = inp.name if inp else str(pid)
-            try:
-                if cable:
-                    await asyncio.to_thread(routing.route_app, pid, cable)
-                    await self.anni.client.update_input(iid, name=name, type="device", source=cable)
-                else:
-                    with contextlib.suppress(routing.RoutingError):
-                        await asyncio.to_thread(routing.clear_app_route, pid)
-                    await self.anni.client.update_input(
-                        iid, name=name, type="application", source=routing.app_source(name, pid)
-                    )
-                tracker.set(iid, routing.TrackedRoute(pid, cable, g.id))
-                moved += 1
-            except (routing.RoutingError, MixerError):
-                failed += 1
-        tracker.save(self.state or st)
-        return moved, failed
-
-    @work(exclusive=True, group="mx-dialog")
     async def action_delete(self) -> None:
         st = self.state
         if st is None:
             return
         t = self.selected()
-        tracker = self.tracker
-        assert tracker is not None
-        tracked = tracker.snapshot()
 
         def used_elsewhere(iid: int, gid: int) -> bool:
             return any(iid in g.input_ids for g in st.groups if g.id != gid)
-
-        async def unroute(iid: int) -> None:
-            r = tracked.get(iid)
-            if r and self.routing_enabled:
-                tracker.forget_pid(r.pid)
-                with contextlib.suppress(routing.RoutingError):
-                    await asyncio.to_thread(routing.clear_app_route, r.pid)
 
         if isinstance(t, Output):
             if await self.app.push_screen_wait(
@@ -1855,46 +1603,21 @@ class MixerView(View):
             ):
                 return
             for iid in g.input_ids:
-                await unroute(iid)
                 if not used_elsewhere(iid, g.id):
                     await self.call_api(self.anni.client.delete_input(iid))
             await self.call_api(self.anni.client.delete_group(g.id), f"Deleted {g.name}")
             self.expanded.discard(g.id)
-        elif t.kind == "app" and t.app is not None:
-            a = t.app
-            if not self.routing_enabled:
-                self.app.notify(
-                    "Unrouting apps is only available on the live mixer.", severity="warning"
-                )
-                return
-            if await self.app.push_screen_wait(
-                ConfirmScreen(
-                    f"Unroute {a.name} from {g.name} (back to the Windows default device)?",
-                    "Unroute",
-                    danger=False,
-                )
-            ):
-                tracker.forget_pid(a.pid)
-                try:
-                    await asyncio.to_thread(routing.clear_app_route, a.pid)
-                    self.configured.pop(a.pid, None)
-                    self.app.notify(f"{a.name} unrouted (restart it if audio doesn't move)")
-                except routing.RoutingError as e:
-                    self.anni.report_error(e, f"Unrouting {a.name}")
         elif t.input is not None:
             i = t.input
             if not await self.app.push_screen_wait(
                 ConfirmScreen(f"Remove input '{i.name}' from {g.name}?", "Remove")
             ):
                 return
-            await unroute(i.id)
             await self.call_api(
                 self.anni.client.update_group(g.id, inputIds=[x for x in g.input_ids if x != i.id])
             )
             if not used_elsewhere(i.id, g.id):
                 await self.call_api(self.anni.client.delete_input(i.id))
-        if self.state and self.routing_enabled:
-            tracker.save(self.state)
 
     # -- actions: input DSP ------------------------------------------------------------
     def _input_row(self) -> Input | None:
@@ -2017,8 +1740,8 @@ class MixerView(View):
         if not self.pending_new:
             self.app.notify(
                 "No new apps waiting."
-                if routing.router_available()
-                else "App auto-assignment needs winappaudiorouter."
+                if self.system_changes_allowed
+                else "New apps are only assigned on the live mixer."
             )
             return
         a = await self.app.push_screen_wait(
@@ -2038,9 +1761,7 @@ class MixerView(View):
                 f"Assign {a.name} to",
                 [
                     (
-                        g.name
-                        + (f"  (cable {routing.short_cable(g.cable)})" if g.cable else "")
-                        + ("  (its app rule)" if rule == g.name else ""),
+                        g.name + ("  (its app rule)" if rule == g.name else ""),
                         g,
                     )
                     for g in groups
@@ -2057,7 +1778,7 @@ class MixerView(View):
             self.rules.add_ignore(a.name)
             self.app.notify(f"{a.name} will be ignored from now on")
         else:
-            if not choice.cable and not await self.confirm_heard_twice(a, choice):
+            if not await self.confirm_heard_twice(a, choice):
                 return
             self.rules.set_rule(a.name, choice.name)
             await self.assign_app(choice, a)
@@ -2110,13 +1831,13 @@ class MixerHelp(ModalScreen[None]):
     BINDINGS: ClassVar[list[BindingType]] = [Binding("escape,question_mark,q", "dismiss", "Close")]
     TEXT = """[b]Tab[/b] groups ⇄ outputs    [b]↑↓[/b] move    [b]Enter[/b]/[b]e[/b] expand a group
 [b]← →[/b] / [b]+ -[/b] volume ±5 %   [b]shift+← →[/b] ±1 %   [b]v[/b] exact (0–200)   [b]m[/b] mute
-    on groups, outputs, sources (their own level) and apps (Windows' per-app volume, 0–100)
+    on groups, outputs and sources (an app's own level)
 [b]c[/b] connect / disconnect: pick an output for the group (or a group for the output)
     [b]●[/b] marks what the selected group feeds (or what feeds the selected output)
 [b]x[/b] send level of a group into one output (e.g. 100 % phones, 15 % speakers)
-[b]g[/b] new group   [b]r[/b] rename   [b]C[/b] set the group's cable (VAC) for per-app routing
+[b]g[/b] new group   [b]r[/b] rename
 [b]i[/b] add a device source   [b]a[/b] add an application   [b]o[/b] add an output
-[b]d[/b] delete: group / input / output, or unroute an app row
+[b]d[/b] delete: group, input or output
 [b]N[/b] denoise   [b]E[/b] voice EQ   [b]H[/b] 3D (HRTF)   [b]Y[/b] aim 3D   (on input rows)
 [b]n[/b] assign newly detected apps (rules in %APPDATA%\\AnniAudio\\app-rules.json)
 [b]S[/b] scenes   [b]s[/b] save preset   [b]R[/b] refresh devices/apps

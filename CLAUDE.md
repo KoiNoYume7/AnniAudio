@@ -121,7 +121,7 @@ Audio flows one way: **inputs → groups → outputs**.
 - `src/anniaudio/` — the Textual app (`anniaudio.bat`), an `anni.tui.AnniApp`:
   Mixer view plus dev views (Logs, Checks, Engine, Events, API console) in
   `views/`, shared widgets and palette helpers in `widgets/`. `client.py` is the async API
-  client every Python tool should use; `routing.py` holds per-app routing (no UI);
+  client every Python tool should use; `routing.py` holds app rules and assignment (no UI);
   `sandbox.py` runs a throwaway mixer. See `docs/TUI.md`.
 - `gui/` — the GUI, WinUI 3 / C# on .NET 10 (decision in `docs/decisions/0003`),
   unpackaged with the Windows App SDK self-contained. `AnniAudio.Client` is the
@@ -190,7 +190,7 @@ inspect live state read-only with `curl -s http://127.0.0.1:8850/api/state` and
 Prefer this over guessing. **Never mutate the live mixer or play audio to test
 something**: use a sandbox (`anniaudio.sandbox.SandboxMixer`, or `anniaudio-engine mixer
 <cfg> --port <free> --headless --no-windows-volume`), add outputs muted at 0 %, and stop it with
-`POST /api/shutdown`. Per-app routing (`winappaudiorouter`) and setting the Windows
+`POST /api/shutdown`. Setting the Windows
 default output (`POST /api/endpoints/default`) change system-wide Windows settings,
 so they are never exercised against a sandbox. Single-cable tests only write
 *silence* (`anniaudio-silent-player`) to a virtual cable.
@@ -208,6 +208,10 @@ volumes when its output levels change; `SandboxMixer` passes the flag unless
 - Everything at once: `.\anniaudio.bat check` (lint, build, GUI build, C++ unit
   tests, DSP checks, API tests, TUI tests, GUI tests; the API tests use a sandbox, never the live mixer). Or `python -m pytest`
   from the repo root (set `ANNI_ENGINE` to test a different `anniaudio-engine.exe`).
+- Tests follow `docs/TESTING.md`: deterministic (wait for conditions, compare
+  meaning, never bytes or fixed delays), a new test passes 20 runs in a row, and
+  **every bug fix adds its mutation** to `tools/mutations.py` (the change that
+  brings the bug back; `python tools/mutation_check.py` proves a test catches it).
 - Python lint alone: `python -m ruff check .`, `python -m ruff format --check .`,
   `python -m mypy` (strict, `src/`); licence headers:
   `python tools/license_headers.py --check`; C++ formatting:
@@ -229,7 +233,7 @@ volumes when its output levels change; `SandboxMixer` passes the flag unless
 - **Commit messages** end with the Co-Authored-By trailer. Work on `dev`, not `main`.
 - Line endings are CRLF on Windows; git warns on LF→CRLF — harmless, ignore.
 - Textual TUI: never block the event loop. Network calls are `await`ed on
-  `MixerClient`; COM (`winappaudiorouter`) goes through `asyncio.to_thread`; long work
+  `MixerClient`; blocking calls go through `asyncio.to_thread`; long work
   runs in `@work` workers. Rapid writes (faders) go through `LatestWins`; optimistic
   values live in the Mixer tab's `Overlay` for 1.5 s.
 - Plugin: actions never touch audio; they call the control API through `MixerClient`,
@@ -242,14 +246,10 @@ volumes when its output levels change; `SandboxMixer` passes the flag unless
 - **The default render device is a catch-all.** The user's default is the "System"
   VAC, so any un-routed app is still audible through the System group. New apps are
   never silent — auto-assignment only *moves* them, it doesn't rescue them.
-- **Per-app routing only takes effect when the app recreates its audio stream.** A
-  running app keeps playing on its old device until restarted; the config can be
-  correct while the audio hasn't moved. The TUI shows a route-mismatch warning for
-  this (only after the app is *actively* playing on the wrong endpoint for a grace
-  period — transient startup sessions must not trigger it).
-- **Elevated processes cannot be routed** by `winappaudiorouter` (e.g. rustdesk.exe →
-  `E_INVALIDARG`/`0x80070057`). The route-repair loop parks a pid after repeated
-  failures and drops dead pids, so it must never spam. Don't reintroduce blind retry.
+- **Windows per-app routing is not used.** It only took effect when an app
+  recreated its stream and failed for elevated processes; the per-group cable
+  model built on it was removed in 0.13.3. Apps join groups through single-cable
+  mode (application inputs captured by exe name). Don't reintroduce it.
 - **RNNoise requires 48 kHz** capture (its training rate). Other rates are skipped
   with a log line, not resampled (yet).
 - Process/session enumeration: one entry per pid, preferring the *actively playing*
@@ -263,8 +263,6 @@ volumes when its output levels change; `SandboxMixer` passes the flag unless
 - `%APPDATA%\AnniAudio\scenes\*.json` — named level overlays (gitignored).
 - `config/app-rules.json` — semi-auto assignment: `rules` (`match` → group,
   wildcards ok) and `ignore`. Tracked; seeded as a base template.
-- `%LOCALAPPDATA%\AnniAudio\state\routed-apps-<port>.json` — TUI record of per-app routes
-  (machine-local state, outside the repo).
 
 ## Roadmap / next candidates
 

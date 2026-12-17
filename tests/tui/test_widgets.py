@@ -19,7 +19,6 @@
 """Widgets and helpers that keep the TUI responsive (0.10.0). No mixer needed."""
 
 import sys
-from typing import ClassVar
 
 import pytest
 from rich.console import Console
@@ -27,7 +26,6 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Vertical
 
-from anniaudio import routing
 from anniaudio.widgets.steady import SteadyStatic
 from anniaudio.widgets.style import Tones, fader, meter
 from anniaudio.widgets.table import RowCachedTable
@@ -170,34 +168,6 @@ def test_fader_spans_are_merged(volume, top, muted):
     assert len(f.spans) <= 6
     styles = [s for _, s in char_styles(f)]
     assert len(styles) == 16
-
-
-class FakeFactory:
-    routes: ClassVar[dict[int, str]] = {
-        11: "packed:{0.0.0.00000000}.{AAAA}",
-        12: "packed:{0.0.0.00000000}.{bbbb}",
-    }
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-    def get_persisted_default_endpoint(self, *, process_id, flow, role):
-        if process_id == 13:
-            raise OSError("E_INVALIDARG")  # a process Windows won't answer for
-        return self.routes.get(process_id, "")
-
-
-@pytest.mark.skipif(routing._war is None, reason="winappaudiorouter not installed")
-def test_configured_routes_reads_policy_config_directly(monkeypatch):
-    monkeypatch.setattr(routing, "_PolicyConfigFactory", FakeFactory)
-    monkeypatch.setattr(routing, "_unpack_device_id", lambda p: p.removeprefix("packed:") or None)
-    names = {"{0.0.0.00000000}.{aaaa}": "Line 1", "{0.0.0.00000000}.{BBBB}": "Speakers"}
-    assert routing.configured_routes([11, 12, 13, 14], names) == {11: "Line 1", 12: "Speakers"}
-    assert routing.configured_routes([11], {}) == {}
-    assert routing.configured_routes([], names) == {}
 
 
 def test_failed_sniffio_import_is_remembered():

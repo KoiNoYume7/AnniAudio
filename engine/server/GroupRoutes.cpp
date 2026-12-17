@@ -53,8 +53,6 @@ void logGroupChanges(const GroupSnapshot& before, const GroupSnapshot& after)
     for (auto i : before.inputIds)
         if (std::find(after.inputIds.begin(), after.inputIds.end(), i) == after.inputIds.end())
             ANNI_LOGI("mixer", "group '%s': input %u removed", name, static_cast<unsigned>(i));
-    if (before.cable != after.cable)
-        ANNI_LOGI("mixer", "group '%s' cable set to '%s'", name, after.cable.c_str());
     if (before.muted != after.muted)
         ANNI_LOGI("mixer", "group '%s' %s", name, after.muted ? "muted" : "unmuted");
     if (before.volume != after.volume)
@@ -83,7 +81,6 @@ void MixerControlServer::Impl::registerGroupRoutes()
         GroupConfig cfg;
         cfg.name = body.value("name", std::string{});
         cfg.color = body.value("color", std::string{ "#3b82f6" });
-        cfg.cable = body.value("cable", std::string{});
         cfg.volume = body.value("volume", 100.0f) / 100.0f;
         cfg.muted = body.value("muted", false);
         if (body.contains("inputIds") && body["inputIds"].is_array())
@@ -160,9 +157,6 @@ void MixerControlServer::Impl::registerGroupRoutes()
         }
         if (body.contains("color") && body["color"].is_string()) {
             if (matrix.setGroupColor(id, body["color"].get<std::string>())) changed = true;
-        }
-        if (body.contains("cable") && body["cable"].is_string()) {
-            if (matrix.setGroupCable(id, body["cable"].get<std::string>())) changed = true;
         }
         if (body.contains("volume") && body["volume"].is_number()) {
             if (matrix.setGroupVolume(id, body["volume"].get<float>())) changed = true;

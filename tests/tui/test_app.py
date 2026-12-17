@@ -104,8 +104,8 @@ def test_build_rows_expanded():
         inputs=(Input(id=5, name="Mic"),),
         groups=(Group(id=1, name="A", input_ids=(5,)), Group(id=2, name="B")),
     )
-    assert [r.key for r in build_rows(st, set(), {})] == ["g:1", "g:2"]
-    assert [r.key for r in build_rows(st, {1}, {})] == ["g:1", "i:1:5", "g:2"]
+    assert [r.key for r in build_rows(st, set())] == ["g:1", "g:2"]
+    assert [r.key for r in build_rows(st, {1})] == ["g:1", "i:1:5", "g:2"]
 
 
 def test_log_filter_and_parse():
@@ -325,13 +325,14 @@ async def test_switch_target_to_sandbox_and_back(sandbox):
         await asyncio.sleep(0)
 
 
-async def test_sandbox_target_never_routes_apps(sandbox, clean):
+async def test_sandbox_target_never_changes_the_system(sandbox, clean):
+    """Only the live mixer may assign new apps or change Windows settings."""
     app = AnniAudioApp(port=sandbox.port, label="sandbox")
     async with app.run_test(size=SIZE) as pilot:
         from anniaudio.views.mixer import MixerView
 
         await until(pilot, lambda: app.connected)
-        assert not app.query_one(MixerView).routing_enabled
+        assert not app.query_one(MixerView).system_changes_allowed
 
 
 async def test_theme_cycles_and_rerenders(sandbox, clean, muted_output, tmp_path):
@@ -367,7 +368,7 @@ def test_engine_is_never_offered_for_routing(tmp_path):
     rules_file = tmp_path / "app-rules.json"
     rules_file.write_text('{"rules": [], "ignore": []}', encoding="utf-8")
     rules = routing.AppRules(rules_file)
-    res = routing.scan_new_apps(apps, endpoints, MixerState(), rules, {}, set(), set())
+    res = routing.scan_new_apps(apps, endpoints, MixerState(), rules, set())
     assert [a.name for a in res.new] == ["spotify.exe"]
     assert [a.name for a in routing.routable_apps(apps)] == ["spotify.exe"]
 
@@ -472,9 +473,7 @@ def test_followed_apps_are_not_offered_again(tmp_path):
     )
     rules_file = tmp_path / "app-rules.json"
     rules_file.write_text('{"rules": [], "ignore": []}', encoding="utf-8")
-    res = routing.scan_new_apps(
-        apps, endpoints, state, routing.AppRules(rules_file), {}, set(), set()
-    )
+    res = routing.scan_new_apps(apps, endpoints, state, routing.AppRules(rules_file), set())
     assert [a.name for a in res.new] == ["discord.exe"]
 
 
@@ -498,9 +497,7 @@ def test_rules_need_no_cable_when_the_default_is_one(tmp_path, default, expected
     rules_file.write_text(
         '{"rules": [{"match": "spotify.exe", "group": "Music"}], "ignore": []}', encoding="utf-8"
     )
-    res = routing.scan_new_apps(
-        apps, endpoints, state, routing.AppRules(rules_file), {}, set(), set()
-    )
+    res = routing.scan_new_apps(apps, endpoints, state, routing.AppRules(rules_file), set())
     assert [a.name for a, _ in res.auto] == expected_auto
     assert [a.name for a in res.new] == ([] if expected_auto else ["spotify.exe"])
     assert res.problems == []

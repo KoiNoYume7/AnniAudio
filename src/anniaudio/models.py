@@ -106,7 +106,6 @@ class Group:
     id: int
     name: str
     color: str = "#3b82f6"
-    cable: str = ""
     input_ids: tuple[int, ...] = ()
     output_ids: tuple[str, ...] = ()
     output_gains: dict[str, float] = field(default_factory=dict)
@@ -125,7 +124,6 @@ class Group:
             id=int(j["id"]),
             name=j.get("name", ""),
             color=j.get("color", "#3b82f6"),
-            cable=j.get("cable", ""),
             input_ids=tuple(int(i) for i in j.get("inputIds", [])),
             output_ids=tuple(j.get("outputIds", [])),
             output_gains={k: float(v) for k, v in (j.get("outputGains") or {}).items()},

@@ -16,6 +16,55 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.3] - unreleased
+
+A safety patch: no new features.
+
+### Added
+- **Everyday actions are tested in realistic situations** (`tests/api/test_everyday.py`):
+  routing a group to outputs and send levels, group and output levels and
+  mute, adding and removing outputs, inputs, apps and groups, scenes,
+  one-cable mode, the mic path and a restart, each in a clean mixer, with an
+  unplugged output and microphone, with an app that is not running, with a
+  cable that is also an output, and from a config shaped like a real one from
+  July 2026. After every action the same rules are checked: the state is
+  consistent, the saved config says the same, a group the action did not
+  touch is unchanged, and a refused request changes nothing, neither the
+  state nor the saved file (compared by meaning, never by bytes or after a
+  fixed wait). Run against the 0.13.1 engine they catch the 0.13.2 routing
+  bug. A request refused for one bad field is checked to apply none of the
+  others.
+- **Mutation check** (`python tools/mutation_check.py`): breaks a scratch copy
+  of the engine on purpose, one way at a time (`tools/mutations.py`: the
+  0.13.2 bug, no autosave, a stuck state stream, an app captured twice, no
+  device recovery, unknown outputs accepted, a refused request that still
+  changes things, the removed group cable accepted), and reports which tests
+  notice. Every bug fix adds its mutation from now on.
+- **`docs/TESTING.md`**: the rules for tests (deterministic, 20 clean runs
+  before a handover, situations chosen by risk), the six layers and what each
+  suite covers, and the gaps 0.13.5 fills (audio signal, fault injection).
+
+### Removed
+- **Per-group cables**: a virtual cable per group with apps moved onto it by
+  Windows' per-app routing (the TUI's `C` key, app rows under a group, the
+  route tracker and `routed-apps-<port>.json`, the "restart the app" warnings,
+  the unused route-repair loop, the `winappaudiorouter` dependency). Apps
+  only moved after a restart, apps running as administrator could not be
+  moved, and the model leaked into the normal way (0.13.2's `n` and `O` bugs).
+  Apps now join groups only through one-cable mode, as application inputs
+  captured by exe name. **Cables as outputs stay**: a group playing into a
+  cable (the mic path, or OBS recording each group as its own track).
+- **Config and API:** a group's `cable` is no longer stored or returned. An
+  older config still loads; the field is ignored, logged once per group and
+  not written back. A request that sets a non-empty `cable` is a 400 that says
+  why; an empty one (an older client's "none") is ignored.
+
+### Changed
+- The TUI's routing code is `routing.py` only (app rules, assigning new apps).
+  The Mixer view's routing column no longer says "loopback". Adding an app
+  says when it will also still be heard on its own device, instead of always
+  warning. New apps are looked at on the live mixer without any extra package.
+
 ## [0.13.2] - unreleased
 
 ### Fixed

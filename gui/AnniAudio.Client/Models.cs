@@ -29,7 +29,6 @@ public sealed record MixerGroup
     public uint Id { get; init; }
     public string Name { get; init; } = "";
     public string Color { get; init; } = "#3b82f6";
-    public string Cable { get; init; } = "";
     public IReadOnlyList<uint> InputIds { get; init; } = [];
     public IReadOnlyList<string> OutputIds { get; init; } = [];
     public IReadOnlyDictionary<string, double> OutputGains { get; init; } = new Dictionary<string, double>();

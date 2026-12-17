@@ -30,8 +30,8 @@ Version: [`VERSION`](VERSION) · [Changelog](CHANGELOG.md) · Part of the
   outputs, with its own level per output. Every change applies live, without
   glitches, and is saved as you go.
 - **Per-app routing.** Send Discord to your headset and the game to your
-  speakers. Apps are captured per process, and new apps can be assigned to a
-  group automatically by rules (`config/app-rules.json`).
+  speakers. In one-cable mode every app plays into one virtual cable and joins
+  its group by name, automatically by rules (`config/app-rules.json`).
 - **Microphone processing.** RNNoise noise suppression and EQ presets run on an
   input, so the cleaned signal follows your mic wherever it is routed.
 - **Spatial audio.** Any input can be positioned around your head (azimuth and

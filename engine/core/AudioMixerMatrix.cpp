@@ -122,7 +122,6 @@ nlohmann::json toJson(const MixerStateSnapshot& s)
         gj["id"] = g.id;
         gj["name"] = g.name;
         gj["color"] = g.color;
-        gj["cable"] = g.cable;
         gj["inputIds"] = g.inputIds;
         gj["outputIds"] = g.outputIds;
         gj["outputGains"] = g.outputGains;
@@ -379,8 +378,6 @@ struct AudioMixerMatrix::Impl {
         for (const auto& kv : inputs)
             if (kv.second.cfg.type == "device") use.recordedOutputs.push_back(kv.second.cfg.source);
         if (singleCable.enabled()) use.recordedOutputs.push_back(singleCable.device);
-        for (const auto& kv : groups)
-            if (!kv.second.cable.empty()) use.recordedOutputs.push_back(kv.second.cable);
         for (const auto& kv : outputs)
             if (kv.second->running()) use.outputs.push_back(kv.first);
         for (const auto& kv : outputs)
@@ -1114,16 +1111,6 @@ bool AudioMixerMatrix::setGroupColor(GroupId id, const std::string& color)
     return true;
 }
 
-bool AudioMixerMatrix::setGroupCable(GroupId id, const std::string& cable)
-{
-    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    auto it = m_impl->groups.find(id);
-    if (it == m_impl->groups.end()) return false;
-    it->second.cable = cable;
-    maybeAutosave();
-    return true;
-}
-
 bool AudioMixerMatrix::setGroupVolume(GroupId id, float vol)
 {
     vol = pctToLin(clampPct(vol, kMaxGroupVolumePct));
@@ -1383,7 +1370,6 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
         g.id = kv.first;
         g.name = kv.second.name;
         g.color = kv.second.color;
-        g.cable = kv.second.cable;
         g.inputIds = kv.second.inputIds;
         g.outputIds = kv.second.outputIds;
         for (const auto& gk : kv.second.outputGains) g.outputGains[gk.first] = linToPct(gk.second);
@@ -1703,7 +1689,14 @@ bool AudioMixerMatrix::load(const std::string& path)
             GroupConfig gc;
             gc.name = g.value("name", std::string{});
             gc.color = g.value("color", std::string{ "#3b82f6" });
-            gc.cable = g.value("cable", std::string{});
+            // Per-group cables (a cable per group, apps moved onto it by Windows
+            // per-app routing) were removed in 0.13.3. An older config keeps
+            // loading; the field is ignored and not written back.
+            if (const auto old = g.value("cable", std::string{}); !old.empty())
+                ANNI_LOGI("mixer",
+                          "group '%s': its own cable '%s' is no longer used (removed in 0.13.3); "
+                          "apps join groups through single-cable mode",
+                          gc.name.c_str(), old.c_str());
             gc.volume = pctToLin(clampPct(g.value("volume", 100.0f), kMaxGroupVolumePct));
             gc.muted = g.value("muted", false);
             if (g.contains("inputIds")) gc.inputIds = g["inputIds"].get<std::vector<InputId>>();

@@ -130,6 +130,7 @@ py -m venv .venv --system-site-packages
 
 ## Checks
 
+What the tests are for, their rules and the gaps: [TESTING.md](TESTING.md).
 `.\anniaudio.bat check` runs every check headless and prints a summary:
 
 | Suite | What runs |

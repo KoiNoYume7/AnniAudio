@@ -66,15 +66,9 @@ struct InputConfig {
 // inputs, and a list of output names it is connected to. All inputs in the
 // group are summed and controlled by the group fader.
 //
-// `cable` is an optional render endpoint name (e.g. "Music (Virtual Audio Cable)").
-// When an application input is added to a group that has a cable, the mixer
-// routes that application's per-app default output to the cable. The mixer then
-// captures the cable as a device input, avoiding double audio. If cable is
-// empty, application inputs fall back to process loopback capture.
 struct GroupConfig {
     std::string name;
     std::string color = "#3b82f6";
-    std::string cable; // optional VAC / render endpoint for app routing
     std::vector<InputId> inputIds;
     std::vector<std::string> outputIds;
     // Per-output send gain (output name -> linear gain, 1.0 = unity). The
@@ -121,7 +115,6 @@ struct GroupSnapshot {
     GroupId id = 0;
     std::string name;
     std::string color;
-    std::string cable;
     std::vector<InputId> inputIds;
     std::vector<std::string> outputIds;
     std::map<std::string, float> outputGains; // output name -> send gain in percent
@@ -306,7 +299,6 @@ public:
 
     bool setGroupName(GroupId id, const std::string& name);
     bool setGroupColor(GroupId id, const std::string& color);
-    bool setGroupCable(GroupId id, const std::string& cable);
     bool setGroupVolume(GroupId id, float vol);
     bool setGroupMuted(GroupId id, bool muted);
     // Send gain (percent, 100 = unity) for one group -> output route.
