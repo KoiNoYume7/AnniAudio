@@ -363,6 +363,18 @@ bool checkGroupFields(const nlohmann::json& body, const MixerStateSnapshot& snap
         !checkPercent(body, "volume", kMaxGroupVolumePct, res) ||
         !checkInputIds(body, "inputIds", snap, res) || !checkStringArray(body, "outputIds", res))
         return false;
+    if (body.contains("outputIds")) {
+        // Every output the mixer knows, offline ones included (unplugged).
+        for (const auto& v : body["outputIds"]) {
+            const auto name = v.get<std::string>();
+            const bool known = std::any_of(snap.outputs.begin(), snap.outputs.end(),
+                                           [&](const OutputSnapshot& o) { return o.name == name; });
+            if (!known) {
+                sendError(res, 400, "unknown output '" + name + "' (add it with POST /api/outputs first)");
+                return false;
+            }
+        }
+    }
     if (body.contains("outputGains")) {
         const auto& g = body["outputGains"];
         if (!g.is_object()) {

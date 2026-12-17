@@ -479,6 +479,35 @@ def test_followed_apps_are_not_offered_again(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("default", "expected_auto"),
+    [("Line 1", ["spotify.exe"]), ("Buds", [])],
+)
+def test_rules_need_no_cable_when_the_default_is_one(tmp_path, default, expected_auto):
+    """0.13.2: a rule's group without its own cable used to be a 'problem' and
+    `n` offered no group at all. Now the app joins the group (captured by exe
+    name) at once when the default device is a cable nobody hears; with a real
+    default device it waits for `n`, which warns that it would be heard twice."""
+    endpoints = [
+        Endpoint(id="c1", name="Line 1", is_render=True, is_default=default == "Line 1"),
+        Endpoint(id="c2", name="Line 1", is_render=False, is_default=False),
+        Endpoint(id="b1", name="Buds", is_render=True, is_default=default == "Buds"),
+    ]
+    apps = [Application(pid=50, name="spotify.exe", endpoint=default)]
+    state = MixerState(groups=(Group(id=7, name="Music"),))
+    rules_file = tmp_path / "app-rules.json"
+    rules_file.write_text(
+        '{"rules": [{"match": "spotify.exe", "group": "Music"}], "ignore": []}', encoding="utf-8"
+    )
+    res = routing.scan_new_apps(
+        apps, endpoints, state, routing.AppRules(rules_file), {}, set(), set()
+    )
+    assert [a.name for a, _ in res.auto] == expected_auto
+    assert [a.name for a in res.new] == ([] if expected_auto else ["spotify.exe"])
+    assert res.problems == []
+    assert routing.is_cable(endpoints, "Line 1") and not routing.is_cable(endpoints, "Buds")
+
+
+@pytest.mark.parametrize(
     ("exe", "expected"),
     [("spotify.exe", "spotify.exe"), ("Ready Or Not.EXE", "Ready Or Not.EXE"), ("weird", "7")],
 )

@@ -101,14 +101,14 @@ mixer, kept by Windows.
 | `d`/`Del` | Delete a group / input / output, or unroute an app row |
 | `N` / `E` | Denoise (RNNoise) / voice EQ on the selected input row |
 | `H` / `Y` | 3D (HRTF) on / aim it (azimuth, optional elevation) |
-| `n` | Assign newly detected apps (rules in `%APPDATA%\AnniAudio\app-rules.json`) |
+| `n` | Assign newly detected apps to any group (rules in `%APPDATA%\AnniAudio\app-rules.json`): a group with its own cable gets the app routed there, any other captures it by exe name. When the app plays on a real device, it asks first, since you would hear it twice (directly and through the mixer) |
 | `S` / `s` | Scenes / save preset |
 | `P` | Mic path: pick the cable your processed mic plays into (its recording side is found by name, else asked), the group that carries the mic (or a new `Mic` group) and, for an empty group, the microphone (added with noise removal and voice EQ). On the live mixer it offers to make the cable's recording side the Windows default recording device (and back when turned off) |
 | `L` | Output latency: `0` = automatic (the lowest that works: two device periods, more after glitches), or 10–200 ms (200 is the most robust). The detail line shows the setting and device period, the measured time from a source's recording to the device's playback (what is queued at the device and at the sources) and the clock correction |
 | `D` | On the `Automatic output`: pick the device it plays on now (it goes to the front of its order; plugging in another device still takes over). Its detail line shows the device it is on |
 | `T` | Sound test on the selected output: pick a mic, confirm, and it plays three short chirps at 30 % and times them. Shows the delay after Windows (Bluetooth, the speaker, the mic's own processing) and the total; the detail line keeps the last result. Makes a sound; refused on a muted output |
 | `W` | Output: follow the device's Windows volume (the default: the slider is the Windows volume, 0–100 %) or keep an own volume (0–200 %, Windows' level stays where it is). The detail line says which |
-| `O` | One-cable (single-cable) mode: pick the cable every app plays into and the default group, or turn it off. On the live mixer it offers to make the cable the Windows default output (and back when turned off); it never changes that without asking |
+| `O` | One-cable (single-cable) mode: pick the cable every app plays into and the default group, or turn it off. Cables come first; a cable that is a mixer output is offered too and its output removed after asking (not the mic path's cable). On the live mixer it offers to make the cable the Windows default output (and back when turned off); it never changes that without asking |
 | `R` | Refresh devices and applications |
 | `?` | Key help |
 
@@ -156,8 +156,12 @@ after the mismatch has lasted 8 s, because apps briefly report sessions on the
 old device while starting.
 
 New apps that play on the default device are matched against
-`%APPDATA%\AnniAudio\app-rules.json`: a rule routes them automatically, unknown apps wait
-for `n`. Elevated processes cannot be routed; that is reported, not retried.
+`%APPDATA%\AnniAudio\app-rules.json`: a rule puts them in their group automatically
+when the group has its own cable or the default device is a cable; otherwise
+(the app is heard directly) they wait for `n`, like unknown apps.
+
+An input the engine is not capturing shows `not captured`; the details panel
+says why (its group plays into no output, or only into offline ones). Elevated processes cannot be routed; that is reported, not retried.
 
 ## Code layout
 

@@ -107,3 +107,29 @@ def test_missing_devices_are_retried_without_spamming_the_log(ghost):
     attempts = [e for e in entries if MISSING_OUT in e.get("message", "")]
     assert len(attempts) <= 4, [e["message"] for e in attempts]
     assert ghost.alive()
+
+
+MISSING_OUT2 = "zz AnniAudio second test output that does not exist"
+
+
+def test_a_group_on_an_offline_output_can_get_another(tmp_path):
+    """A group feeding an unplugged output must still accept a new output.
+
+    0.13.2: the engine checked the new list against the open outputs only, so
+    a list that still named the offline one was refused ("no valid fields to
+    update") and the group could never be routed anywhere else.
+    """
+    config = json.loads(json.dumps(CONFIG))
+    config["outputs"].append({"name": MISSING_OUT2, "master": 0, "muted": True})
+    with SandboxMixer(config=config) as sb:
+        base = sb.base_url
+        r = httpx.patch(base + "/api/groups/1", json={"outputIds": [MISSING_OUT, MISSING_OUT2]})
+        assert r.status_code == 200, r.text
+        assert r.json()["outputIds"] == [MISSING_OUT, MISSING_OUT2]
+        r = httpx.patch(
+            base + "/api/groups/1", json={"outputIds": [MISSING_OUT, "zz no such output"]}
+        )
+        assert r.status_code == 400 and "unknown output 'zz no such output'" in r.json()["error"]
+        r = httpx.patch(base + "/api/groups/1", json={"outputIds": [MISSING_OUT2]})
+        assert r.status_code == 200, r.text
+        assert httpx.get(base + "/api/state").json()["groups"][0]["outputIds"] == [MISSING_OUT2]

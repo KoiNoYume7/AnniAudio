@@ -659,6 +659,8 @@ class MixerView(View):
             info.append(i.status, style=status_style(t, i.status))
             if i.error and i.status == "error":  # offline needs no explanation here
                 info.append(f"  {i.error}", style=t.error)
+            if self.idle_reason(i):  # the details panel says why
+                info.append("  not captured", style=t.warning)
             warn = self.route_warning(i)
             if warn:
                 info.append(
@@ -823,6 +825,8 @@ class MixerView(View):
             if i.error:
                 t.append(f"\n{i.error}", style=f"bold {tn.error}")
                 edge = tn.error
+            elif idle := self.idle_reason(i):
+                t.append(f"\nnot captured: {idle}", style=f"bold {tn.warning}")
         else:
             a = target.app
             assert a is not None
@@ -1355,12 +1359,33 @@ class MixerView(View):
             self.anni.report_error(e)
             return
         outputs = {o.name for o in st.outputs}
+        mic_cable = st.mic_path.output if st.mic_path.enabled else ""
         off = "\0off"
-        opts: list[tuple[str, str]] = [
-            (f"{e.name}{'   (Windows default)' if e.is_default else ''}", e.name)
-            for e in self.endpoints
-            if e.is_render and e.name not in outputs
-        ]
+        opts: list[tuple[str, str]] = []
+        # Cables first; a cable the mixer plays into can still become the one
+        # cable (its output is removed after asking), except the mic path's.
+        # 0.13.2: those were left out, so with every cable an output the list
+        # offered no cable at all.
+        renders = [e for e in self.endpoints if e.is_render and e.name != mic_cable]
+        renders.sort(key=lambda e: not routing.is_cable(self.endpoints, e.name))
+        for ep in renders:
+            notes = []
+            if routing.is_cable(self.endpoints, ep.name):
+                notes.append("cable")
+            if ep.is_default:
+                notes.append("Windows default")
+            if ep.name in outputs:
+                if not routing.is_cable(self.endpoints, ep.name):
+                    continue  # a real device the mixer plays on
+                notes.append("a mixer output now: removed if you pick it")
+            opts.append((ep.name + (f"   ({', '.join(notes)})" if notes else ""), ep.name))
+        if not opts:
+            self.app.notify(
+                "No playback device left for one-cable mode: every cable is in use "
+                "(the mic path uses its own).",
+                severity="warning",
+            )
+            return
         if cs.cable.enabled:
             opts.insert(0, (f"Turn one-cable mode off (now: {cs.cable.device})", off))
         device = await self.app.push_screen_wait(
@@ -1374,6 +1399,23 @@ class MixerView(View):
         if not st.groups:
             self.app.notify("Create a group first (g): new apps join a default group")
             return
+        if device in outputs:
+            feeding = [g.name for g in st.groups if device in g.output_ids]
+            if not await self.app.push_screen_wait(
+                ConfirmScreen(
+                    f"{device} is a mixer output"
+                    + (f" ({', '.join(feeding)} play into it)" if feeding else "")
+                    + ". Apps play into the one cable and the mixer listens to it, so it "
+                    "can't be an output too. Remove the output?",
+                    yes="Remove the output",
+                )
+            ):
+                return
+            try:
+                await self.anni.client.delete_output(device)
+            except MixerError as e:
+                self.anni.report_error(e, f"Removing {device}")
+                return
         group = await self.app.push_screen_wait(
             PickScreen("Group for apps no app rule names", [(g.name, g.name) for g in st.groups])
         )
@@ -1985,12 +2027,24 @@ class MixerView(View):
         if a is None:
             return
         st = self.state
-        cabled = [g for g in (st.groups if st else ()) if g.cable]
+        groups = list(st.groups) if st else []
+        if not groups:
+            self.app.notify("Create a group first (g).", severity="warning")
+            return
         ignore, later = "\0ignore", "\0later"
+        rule = self.rules.group_for(a.name)
         choice = await self.app.push_screen_wait(
             PickScreen[Group | str](
                 f"Assign {a.name} to",
-                [(f"{g.name} (cable {routing.short_cable(g.cable)})", g) for g in cabled]
+                [
+                    (
+                        g.name
+                        + (f"  (cable {routing.short_cable(g.cable)})" if g.cable else "")
+                        + ("  (its app rule)" if rule == g.name else ""),
+                        g,
+                    )
+                    for g in groups
+                ]
                 + [("<ignore this app from now on>", ignore), ("<not now>", later)],
             )
         )
@@ -2003,9 +2057,45 @@ class MixerView(View):
             self.rules.add_ignore(a.name)
             self.app.notify(f"{a.name} will be ignored from now on")
         else:
+            if not choice.cable and not await self.confirm_heard_twice(a, choice):
+                return
             self.rules.set_rule(a.name, choice.name)
             await self.assign_app(choice, a)
         self.render_tables()
+
+    def idle_reason(self, i: Input) -> str:
+        """Why an input is idle: the engine captures an input only while one of
+        its groups plays into an open output (0.13.2: Spotify showed 'idle' with
+        no hint that its group's only output was unplugged)."""
+        st = self.state
+        if st is None or i.status not in ("", "idle"):
+            return ""
+        groups = [g for g in st.groups if i.id in g.input_ids]
+        if not groups:
+            return "in no group"
+        outs = [o for g in groups for name in g.output_ids if (o := st.output(name))]
+        if not outs:
+            return f"{groups[0].name} plays into no output (c connects one)"
+        if all(o.status == "offline" for o in outs):
+            names = ", ".join(sorted({o.name for o in outs}))
+            return f"{groups[0].name} plays only into offline outputs: {names}"
+        return ""
+
+    async def confirm_heard_twice(self, a: Application, g: Group) -> bool:
+        """An app captured by name keeps playing on its own device too: if that
+        is a real device, it is heard there directly and again through the mixer."""
+        if not a.endpoint or routing.is_cable(self.endpoints, a.endpoint):
+            return True
+        ok = await self.app.push_screen_wait(
+            ConfirmScreen(
+                f"{a.name} plays on {a.endpoint} itself, so you would hear it twice: "
+                f"directly and through {g.name}.\n\n"
+                "One-cable mode (O) avoids that: apps play into a cable nobody hears "
+                "and the mixer puts each one in its group. Add it anyway?",
+                yes="Add it anyway",
+            )
+        )
+        return bool(ok)
 
     def action_refresh(self) -> None:
         self.refresh_endpoints()

@@ -16,6 +16,32 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.2] - unreleased
+
+### Fixed
+- **A group feeding an unplugged output could not be routed anywhere else.**
+  The engine checked the new output list against the open outputs only, so a
+  list that still named the offline one was refused with "no valid fields to
+  update". This broke connecting such a group to a new output, to the
+  Automatic output, and (since nothing then played on it) made new devices
+  such as Bluetooth earbuds look unrecognized and their apps look idle. An
+  unknown output name is now a 400 that names it.
+- **Reconnected devices open at once.** An output whose device was missing is
+  tried as soon as the device is listed again, instead of after the back-off
+  (up to a minute). A connected device that fails to open is logged once
+  (it was retried without a word).
+- **`n` (assign new apps) works without per-app cables.** It offered only
+  groups with their own cable, which none have since application inputs
+  exist, so the list was empty. It now offers every group and captures the app
+  by exe name; when the app plays on a real device it asks first, since you
+  would hear it twice. App rules put apps in their group automatically when
+  the default device is a cable, instead of reporting "group has no cable".
+- **`O` (one-cable mode) offered no cable** when every cable was already a
+  mixer output. Cables are listed first, including those that are outputs
+  (their output is removed after asking); the mic path's cable is left out.
+- The Mixer view says why an input is idle (`not captured`; the details panel
+  names the reason: its group plays into no output, or only offline ones).
+
 ## [0.13.1] - unreleased
 
 ### Added

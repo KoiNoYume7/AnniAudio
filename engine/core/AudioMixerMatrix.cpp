@@ -219,6 +219,7 @@ struct AudioMixerMatrix::Impl {
         bool muted = false;
         std::string error;
         bool offline = false; // not connected, rather than failing to open
+        bool listed = false;  // its device was in the last endpoint list
         std::chrono::steady_clock::time_point failedAt{};
         int failures = 0;
     };
@@ -1227,8 +1228,13 @@ bool AudioMixerMatrix::setGroupOutputIds(GroupId id, std::vector<std::string> id
     auto it = m_impl->groups.find(id);
     if (it == m_impl->groups.end()) return false;
 
+    // Offline outputs (unplugged, waiting in pendingOutputs) are outputs too:
+    // a group keeps feeding them, and a list that still names one must be
+    // accepted, or no output could be added to that group (0.13.2).
     for (const auto& n : ids) {
-        if (m_impl->outputs.find(n) == m_impl->outputs.end()) return false;
+        if (m_impl->outputs.find(n) == m_impl->outputs.end() &&
+            m_impl->pendingOutputs.find(n) == m_impl->pendingOutputs.end())
+            return false;
     }
     it->second.outputIds = std::move(ids);
     m_impl->rebuildLocked();
@@ -2253,18 +2259,33 @@ void AudioMixerMatrix::maintainDevices()
     // Pending outputs that are due: try to open them again.
     for (auto it = m_impl->pendingOutputs.begin(); it != m_impl->pendingOutputs.end();) {
         auto& p = it->second;
-        if (!Impl::retryDue(p.failedAt, p.failures)) {
+        // A device that was missing and is now listed (just plugged in or
+        // connected over Bluetooth) is tried at once, not after the back-off
+        // (up to a minute, which looked like the device was not recognized).
+        const std::string device = m_impl->deviceFor(it->first);
+        const bool listed = std::any_of(eps.begin(), eps.end(), [&](const EndpointInfo& e) {
+            return e.isRender && sameNameCi(e.name, device);
+        });
+        const bool arrived = listed && !p.listed; // once, when it appears
+        p.listed = listed;
+        if (!arrived && !Impl::retryDue(p.failedAt, p.failures)) {
             ++it;
             continue;
         }
         auto out = std::make_unique<OutputMixer>();
-        if (!out->init(m_impl->deviceFor(it->first))) {
+        if (!out->init(device)) {
             const bool wasOffline = p.offline;
             if (out->deviceMissing() && !wasOffline) {
                 ANNI_LOGI("mixer", "output '%s' is offline (not connected); waiting for it",
                           it->first.c_str());
             }
             p.offline = out->deviceMissing();
+            // Connected but failing to open (a Bluetooth device still setting up
+            // its profile, a device in exclusive use): say so once per new
+            // reason; it used to be retried without a word.
+            if (!p.offline && out->lastError() != p.error)
+                ANNI_LOGW("mixer", "output '%s' is connected but cannot be opened (%s); trying again",
+                          it->first.c_str(), out->lastError().c_str());
             p.error = out->lastError();
             p.failedAt = std::chrono::steady_clock::now();
             ++p.failures;

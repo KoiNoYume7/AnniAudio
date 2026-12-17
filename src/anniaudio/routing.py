@@ -336,6 +336,14 @@ def default_render(endpoints: list[Endpoint]) -> str | None:
     return next((e.name for e in endpoints if e.is_render and e.is_default), None)
 
 
+def is_cable(endpoints: list[Endpoint], name: str | None) -> bool:
+    """A virtual cable: the same name is a playback and a recording device."""
+    if not name:
+        return False
+    sides = {e.is_render for e in endpoints if e.name == name}
+    return sides == {True, False}
+
+
 def apps_by_destination(
     apps: list[Application], routes: dict[int, str]
 ) -> dict[str, list[Application]]:
@@ -352,7 +360,7 @@ def apps_by_destination(
 
 @dataclass
 class ScanResult:
-    auto: list[tuple[Application, Group]]  # rule matched, group has a cable: route now
+    auto: list[tuple[Application, Group]]  # rule matched and it can be done now
     new: list[Application]  # no rule: ask the user
     problems: list[str]
 
@@ -368,6 +376,11 @@ def scan_new_apps(
 ) -> ScanResult:
     """Classify apps playing on the default device that nobody has routed yet.
 
+    A rule's group takes the app at once when it has its own cable (per-app
+    routing), or when the default device is a cable: then the app is captured
+    by exe name and nobody hears it twice. With a real default device (the
+    app is heard directly) it waits for `n`, which warns first.
+
     Mutates `handled` (pids looked at this run), so each app is considered once.
     """
     res = ScanResult([], [], [])
@@ -376,6 +389,7 @@ def scan_new_apps(
         return res
     # Apps an input already follows by exe name (they keep it across restarts).
     followed = {i.source.lower() for i in state.inputs if i.follows_app}
+    default_is_cable = is_cable(endpoints, dflt)
     for a in apps:
         if not a.pid or a.is_system or a.is_input or a.pid in handled or a.pid in tracked_pids:
             continue
@@ -395,10 +409,12 @@ def scan_new_apps(
             res.new.append(a)
             continue
         g = state.group_named(gname)
-        if g and g.cable:
+        if g is None:
+            res.problems.append(f"app rule for {a.name}: there is no group '{gname}'")
+        elif g.cable or default_is_cable:
             res.auto.append((a, g))
         else:
-            res.problems.append(f"app rule for {a.name}: group '{gname}' missing or has no cable")
+            res.new.append(a)
     return res
 
 
