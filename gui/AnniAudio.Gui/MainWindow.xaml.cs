@@ -43,6 +43,11 @@ public sealed partial class MainWindow : Window
     private bool _quitting;
     private bool _toldAboutTray;
     private string? _lastDiagnostics;
+    private GuiSettings _settings = GuiSettings.Load();
+    private MixerApi? _keysApi;
+    private VolumeKeysController? _keys;
+    private KeyboardHook? _hook;
+    private OverlayWindow? _overlay;
 
     public MainWindow(Options options)
     {
@@ -78,6 +83,7 @@ public sealed partial class MainWindow : Window
             _tray.Activated += ShowFromTray;
             AppWindow.Closing += OnClosing;
             ViewModel.StartBackground();
+            StartVolumeKeys(accent);
         }
 
         ViewModel.PropertyChanged += OnViewModelChanged;
@@ -86,6 +92,10 @@ public sealed partial class MainWindow : Window
         Closed += async (_, _) =>
         {
             _tray?.Dispose();
+            _hook?.Dispose();
+            _overlay?.Close();
+            if (_keys is not null) await _keys.DisposeAsync();
+            _keysApi?.Dispose();
             await ViewModel.DisposeAsync();
         };
     }
@@ -135,9 +145,78 @@ public sealed partial class MainWindow : Window
         HideToTray();
     }
 
+    // Volume keys (0.13.1): the hook takes them while they control a group.
+    private void StartVolumeKeys(Color accent)
+    {
+        _keysApi = new MixerApi(_options.Port, _options.ApiKey);
+        _keys = new VolumeKeysController(_keysApi, _settings.VolumeKeys);
+        _overlay = new OverlayWindow(accent);
+        _keys.Feedback += f => _overlay.DispatcherQueue.TryEnqueue(() => _overlay.Show(f));
+        _keys.SettingsChanged += s => DispatcherQueue.TryEnqueue(() => SaveKeySettings(s));
+        UpdateHook();
+    }
+
+    private void UpdateHook()
+    {
+        var on = _settings.VolumeKeys.Enabled;
+        if (on && _hook is null && _keys is not null) _hook = new KeyboardHook(_keys.OnKey);
+        if (!on && _hook is not null)
+        {
+            _hook.Dispose();
+            _hook = null;
+        }
+    }
+
+    private void SaveKeySettings(VolumeKeySettings keys)
+    {
+        _settings = _settings with { VolumeKeys = keys };
+        if (_keys is not null) _keys.Settings = keys;
+        try
+        {
+            _settings.Save();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            ViewModel.Message = e.Message;
+        }
+        UpdateHook();
+    }
+
+    private TrayIcon.MenuItem VolumeKeysMenu()
+    {
+        var keys = _settings.VolumeKeys;
+        var state = _keys?.KnownState;
+        var groups = state?.Groups.Select(g => g.Name).ToList() ?? [];
+        var current = state is null ? keys.Target : VolumeKeyLogic.CurrentGroup(state, keys with { FollowFocusedApp = false }, null)?.Name
+            ?? VolumeKeySettings.WindowsTarget;
+        var children = new List<TrayIcon.MenuItem>();
+        foreach (var name in groups)
+        {
+            children.Add(new(name, () => SaveKeySettings(keys with { Target = name, Enabled = true }))
+            {
+                Checked = keys.Enabled && current == name,
+            });
+        }
+        children.Add(new(Text.Get("KeysWindows"), () => SaveKeySettings(keys with { Target = VolumeKeySettings.WindowsTarget }))
+        {
+            Checked = keys.Enabled && current == VolumeKeySettings.WindowsTarget,
+        });
+        children.Add(TrayIcon.MenuItem.Line);
+        children.Add(new(Text.Get("KeysFollow"), () => SaveKeySettings(keys with { FollowFocusedApp = !keys.FollowFocusedApp }))
+        {
+            Checked = keys.FollowFocusedApp,
+            Enabled = keys.Enabled,
+        });
+        children.Add(new(Text.Get("KeysOff"), () => SaveKeySettings(keys with { Enabled = !keys.Enabled }))
+        {
+            Checked = !keys.Enabled,
+        });
+        return new(Text.Get("TrayVolumeKeys")) { Children = children };
+    }
+
     private IReadOnlyList<TrayIcon.MenuItem> TrayMenu()
     {
-        var items = new List<TrayIcon.MenuItem> { new(Text.Get("TrayOpen"), ShowFromTray) { Default = true } };
+        var items = new List<TrayIcon.MenuItem> { new(Text.Get("TrayOpen"), ShowFromTray) { Default = true }, VolumeKeysMenu() };
         var scenes = ViewModel.KnownScenes;
         if (scenes.Count > 0)
         {

@@ -140,4 +140,28 @@ SPDX-License-Identifier: GPL-3.0-or-later
   <data name="OpenFolder.Content" xml:space="preserve">
     <value>Show the file</value>
   </data>
+  <data name="TrayVolumeKeys" xml:space="preserve">
+    <value>Volume keys</value>
+  </data>
+  <data name="KeysWindows" xml:space="preserve">
+    <value>Windows (as usual)</value>
+  </data>
+  <data name="KeysFollow" xml:space="preserve">
+    <value>Follow the app in front</value>
+  </data>
+  <data name="KeysOff" xml:space="preserve">
+    <value>Off: keys work as in Windows</value>
+  </data>
+  <data name="OverlaySwitched" xml:space="preserve">
+    <value>Volume keys now control</value>
+  </data>
+  <data name="OverlayVolume" xml:space="preserve">
+    <value>Volume</value>
+  </data>
+  <data name="OverlayWindows" xml:space="preserve">
+    <value>Windows (as usual)</value>
+  </data>
+  <data name="OverlayMuted" xml:space="preserve">
+    <value>Muted</value>
+  </data>
 </root>

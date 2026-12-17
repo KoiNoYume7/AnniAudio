@@ -33,6 +33,23 @@ public static class Screenshot
     public static async Task SaveAsync(MainWindow window, UIElement root, string path)
     {
         await Task.Delay(400); // let layout and the first meters settle
+        await SavePngAsync(root, path);
+
+        var vm = window.ViewModel;
+        var shown = new
+        {
+            connection = vm.Connection.ToString().ToLowerInvariant(),
+            status = vm.ConnectionText,
+            groups = vm.Groups.Select(Row),
+            outputs = vm.Outputs.Select(Row),
+            scenes = vm.Scenes,
+        };
+        await File.WriteAllTextAsync(Path.ChangeExtension(path, ".json"),
+            JsonSerializer.Serialize(shown, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    public static async Task SavePngAsync(UIElement root, string path)
+    {
         var bitmap = new RenderTargetBitmap();
         await bitmap.RenderAsync(root);
         var pixels = await bitmap.GetPixelsAsync();
@@ -46,18 +63,6 @@ public static class Screenshot
         stream.Seek(0);
         await stream.ReadAsync(bytes.AsBuffer(), (uint)bytes.Length, InputStreamOptions.None);
         await File.WriteAllBytesAsync(path, bytes);
-
-        var vm = window.ViewModel;
-        var shown = new
-        {
-            connection = vm.Connection.ToString().ToLowerInvariant(),
-            status = vm.ConnectionText,
-            groups = vm.Groups.Select(Row),
-            outputs = vm.Outputs.Select(Row),
-            scenes = vm.Scenes,
-        };
-        await File.WriteAllTextAsync(Path.ChangeExtension(path, ".json"),
-            JsonSerializer.Serialize(shown, new JsonSerializerOptions { WriteIndented = true }));
     }
 
     private static object Row(ChannelViewModel r) => new

@@ -54,7 +54,7 @@ public sealed partial class GroupViewModel(uint id, MixerApi? api, LatestWins wr
     }
 
     // A fitting icon for the usual group names; a speaker otherwise.
-    private static string GlyphFor(string name)
+    public static string GlyphFor(string name)
     {
         var n = name.ToLowerInvariant();
         if (n.Contains("music") || n.Contains("spotify")) return "";

@@ -37,6 +37,16 @@ public partial class App : Application
             _ = WriteDiagnosticsAsync(options, file);
             return;
         }
+        if (options.SimulateKeys is { } keys)
+        {
+            _ = SimulateKeysAsync(options, keys);
+            return;
+        }
+        if (options.OverlayScreenshot is { } shot)
+        {
+            _ = OverlayScreenshotAsync(options, shot);
+            return;
+        }
         if (options.Tray)
         {
             // Already running for this port: that one shows its window instead
@@ -56,6 +66,48 @@ public partial class App : Application
         _window = new MainWindow(options);
         _window.Closed += (_, _) => _instance?.Dispose();
         if (!options.Background) _window.Show();
+    }
+
+    // --simulate-keys: the keys go through the same controller as real ones,
+    // without the keyboard hook; settings changes are saved as usual.
+    private async Task SimulateKeysAsync(Options options, string keys)
+    {
+        var settings = GuiSettings.Load();
+        using var api = new MixerApi(options.Port, options.ApiKey);
+        await using var keysController = new VolumeKeysController(api, settings.VolumeKeys);
+        keysController.SettingsChanged += s => (settings with { VolumeKeys = s }).Save();
+        foreach (var name in keys.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var ctrl = name.StartsWith("ctrl+", StringComparison.OrdinalIgnoreCase);
+            var key = (ctrl ? name[5..] : name).ToLowerInvariant() switch
+            {
+                "up" => VolumeKey.Up,
+                "down" => VolumeKey.Down,
+                "mute" => VolumeKey.Mute,
+                _ => throw new ArgumentException($"unknown key '{name}' (up, down, mute, with ctrl+)"),
+            };
+            await keysController.PressAsync(new KeyPress(key, ctrl), options.FocusedExe);
+        }
+        Exit();
+    }
+
+    private async Task OverlayScreenshotAsync(Options options, string path)
+    {
+        var state = options.StateFile is { } f ? MixerState.Parse(await File.ReadAllTextAsync(f)) : new MixerState();
+        var accent = Resources.TryGetValue("SystemAccentColor", out var a) && a is Windows.UI.Color c
+            ? c
+            : Windows.UI.Color.FromArgb(0xff, 0x00, 0x67, 0xc0);
+        var overlay = new OverlayWindow(accent, forScreenshot: true);
+        if (options.Theme is "light" or "dark")
+            ((FrameworkElement)overlay.Surface).RequestedTheme = options.Theme == "light" ? ElementTheme.Light : ElementTheme.Dark;
+        var feedback = state.Groups.FirstOrDefault() is { } g
+            ? new KeyFeedback(g.Name, g.Volume, g.Muted, g.Color, false, true)
+            : new KeyFeedback("Windows", 0, false, "", true, true);
+        overlay.Show(feedback, offScreen: true);
+        await Task.Delay(600);
+        await Screenshot.SavePngAsync(overlay.Surface, path);
+        overlay.Close();
+        Exit();
     }
 
     private async Task WriteDiagnosticsAsync(Options options, string file)

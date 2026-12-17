@@ -28,6 +28,11 @@ namespace AnniAudio.Gui;
 //   [--background]              start hidden in the tray (at logon)
 //   [--quit]                    ask the GUI running for this port to quit
 //   [--diagnostics out.md]      write the diagnostics report and exit (no window)
+//   [--simulate-keys up,ctrl+down,mute [--focused-exe app.exe]]
+//                               handle these volume keys as if pressed and exit
+//                               (tests; the keyboard is not touched)
+//   [--screenshot-overlay out.png]  render the volume overlay for the first
+//                               group (with --state-file) and exit
 public sealed record Options
 {
     public int Port { get; init; } = MixerApi.DefaultPort;
@@ -38,10 +43,13 @@ public sealed record Options
     public bool Background { get; init; }
     public bool Quit { get; init; }
     public string? Diagnostics { get; init; }
+    public string? SimulateKeys { get; init; }
+    public string? FocusedExe { get; init; }
+    public string? OverlayScreenshot { get; init; }
 
     // The everyday app: tray icon, one per port, closing hides. Screenshots and
     // state files are one-off windows without any of that.
-    public bool Tray => Screenshot is null && StateFile is null;
+    public bool Tray => Screenshot is null && StateFile is null && OverlayScreenshot is null;
 
     public static Options Parse(IReadOnlyList<string> args)
     {
@@ -59,6 +67,9 @@ public sealed record Options
                 "--background" => o with { Background = true },
                 "--quit" => o with { Quit = true },
                 "--diagnostics" => o with { Diagnostics = Next() },
+                "--simulate-keys" => o with { SimulateKeys = Next() },
+                "--focused-exe" => o with { FocusedExe = Next() },
+                "--screenshot-overlay" => o with { OverlayScreenshot = Next() },
                 _ => o,
             };
         }

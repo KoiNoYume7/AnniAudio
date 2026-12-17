@@ -266,12 +266,14 @@ ones (VB-Cable, VAC) and recommend one; never bundle them.
 ### 0.13 — Tray, background, volume keys, setup wizard
 - [x] Tray icon and background running (0.13.0: close hides, one GUI per port,
       started hidden at logon)
-- [ ] Volume keys: catch the media volume keys system-wide (low-level keyboard
-      hook), with a fallback that watches the one-cable device's endpoint volume,
-      redirects changes to the selected group and resets the cable
-- [ ] Own on-screen overlay
-- [ ] Group selection: modifier + volume key cycles groups, quick buttons, optional
-      "follow the focused app"
+- [x] Volume keys: catch the media volume keys system-wide (low-level keyboard
+      hook) and move the selected group (0.13.1)
+- [ ] Fallback for when the hook gets no keys (an elevated app in front): watch
+      the one-cable device's endpoint volume, redirect changes to the selected
+      group and reset the cable (with single-cable mode in the wizard)
+- [x] Own on-screen overlay (0.13.1)
+- [x] Group selection: Ctrl + volume key cycles groups and Windows, tray
+      submenu, optional "follow the app in front" (0.13.1)
 - [ ] First-run wizard: default groups Game / Chat / Music / Media / System, cable
       detection, one-cable mode, mic path
 - [ ] Automatic app classification: game install paths (`steamapps\common`, Epic,

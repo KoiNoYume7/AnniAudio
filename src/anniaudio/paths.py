@@ -64,7 +64,11 @@ def build_dir() -> Path:
 
 
 def gui_path() -> Path:
-    """The GUI executable (Release build of gui/AnniAudio.Gui); may not exist."""
+    """The GUI executable (Release build of gui/AnniAudio.Gui); may not exist.
+    ANNI_GUI overrides (a GUI built elsewhere, as for ANNI_ENGINE)."""
+    override = os.environ.get("ANNI_GUI")
+    if override:
+        return Path(override)
     return (
         repo_root()
         / "gui"

@@ -38,6 +38,40 @@ AnniAudio keeps an icon in the notification area while it runs:
   built, the GUI hidden in the tray (`--background`). Run it again after
   building the GUI for the first time.
 
+## Volume keys
+
+While the GUI runs (also hidden in the tray), the keyboard's volume keys
+control a **group** instead of the Windows volume, and a small overlay at the
+bottom of the screen shows which group and its level:
+
+- **Volume up / down** move the group in 2 % steps, up to 100 % (a group set
+  higher by hand stays reachable). Turning it up unmutes. **Mute** toggles the
+  group's mute.
+- **Ctrl + volume key** switches what the keys control: the groups in mixer
+  order, then *Windows (as usual)*, then round again (Ctrl + down goes back).
+  The choice is remembered.
+- The tray menu's *Volume keys* submenu picks the group directly, and has
+  *Follow the app in front* (the keys control the group of the app in the
+  foreground, when it is in one; otherwise the chosen group) and *Off*.
+- **Windows keeps the keys** when they are set to Windows or off, when the
+  mixer isn't running, or when it has no groups. Without a choice, the keys
+  control the first group.
+
+The keys are caught with a low-level keyboard hook on its own thread, which
+answers at once from what it knows (the mixer's state, polled every 3 s); the
+change itself happens on a worker. Keys pressed quickly add up. Windows does
+not pass keys to the hook while an app running as administrator is in front;
+the keys then work as in Windows.
+
+The settings are in `%APPDATA%\AnniAudio\gui.json` (`ANNIAUDIO_CONFIG_DIR`
+overrides the folder):
+
+```json
+{ "volumeKeys": { "enabled": true, "target": "Music", "step": 2, "followFocusedApp": false } }
+```
+
+`target` is a group name or `"windows"`; missing means the first group.
+
 ## Copy diagnostics
 
 When something goes wrong, *Copy diagnostics* (top right, on the "mixer isn't
@@ -98,6 +132,8 @@ Windows light/dark theme and accent colour, and uses Mica.
 | `--background` | Start hidden in the tray (the logon start). If a GUI already runs for the port, just exit |
 | `--quit` | Ask the GUI running for the port to quit (tests; later the installer) |
 | `--diagnostics out.md` | Write the diagnostics report and exit, without a window |
+| `--simulate-keys up,ctrl+down,mute` | Handle these volume keys as if pressed, against the port's mixer, and exit; `--focused-exe app.exe` sets the app in front. The keyboard is not touched (tests) |
+| `--screenshot-overlay out.png` | Render the volume overlay for the first group of `--state-file` (Windows without one) off-screen and exit |
 
 ## Tests
 
@@ -112,6 +148,13 @@ muted output at 0 %:
 - `test_shell.py`: one GUI per port, `--quit`, the diagnostics report (with and
   without a mixer) and the icon. Background starts show a tray icon for a
   moment and always end through `--quit`.
+- `test_volume_keys.py`: keys through `--simulate-keys` against the sandbox
+  (steps, mute, Ctrl switching and the saved choice, following an app, no
+  mixer) and the overlay screenshot. Settings go to a temporary
+  `ANNIAUDIO_CONFIG_DIR`. Tests never press real keys. The rules themselves
+  are in `VolumeKeyLogic` (shared client) with offline tests.
+
+`ANNI_GUI` points the tests at a GUI built elsewhere.
 
 Build first: `.\anniaudio.bat check gui` (or `dotnet build gui/AnniAudio.slnx
 -c Release`); the tests skip while the GUI isn't built.

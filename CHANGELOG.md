@@ -16,6 +16,24 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.1] - unreleased
+
+### Added
+- **Volume keys control a group.** While the GUI runs (also in the tray), the
+  keyboard's volume keys move a group in 2 % steps (up to 100 %, turning up
+  unmutes) and mute toggles it; Windows keeps them when set to Windows or
+  off, or when the mixer isn't running. Without a choice they control the
+  first group.
+- **On-screen overlay** at the bottom of the screen: the group, its colour and
+  level, for a moment after each key; never takes the focus.
+- **Choosing the group:** Ctrl + volume key cycles through the groups and
+  *Windows (as usual)*; the tray's *Volume keys* submenu picks one, turns on
+  *Follow the app in front*, or turns the keys off. Saved in
+  `%APPDATA%\AnniAudio\gui.json`.
+- GUI options `--simulate-keys` (with `--focused-exe`) and
+  `--screenshot-overlay` for tests; `ANNI_GUI` points the tests at another GUI
+  build.
+
 ## [0.13.0] - unreleased
 
 ### Added

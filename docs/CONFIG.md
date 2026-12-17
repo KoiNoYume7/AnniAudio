@@ -357,6 +357,20 @@ present in the example but is not currently used by the generator.
 
 ---
 
+## GUI settings (`%APPDATA%\AnniAudio\gui.json`)
+
+The GUI's own settings, written when they change (tray menu, Ctrl + volume
+key). Optional; a missing or broken file means the defaults.
+
+| Key | Default | What |
+|---|---|---|
+| `volumeKeys.enabled` | `true` | The volume keys control a group while the GUI runs |
+| `volumeKeys.target` | first group | The group they control (by name), or `"windows"` |
+| `volumeKeys.step` | `2` | Percent per press |
+| `volumeKeys.followFocusedApp` | `false` | Control the group of the app in front, when it is in one |
+
+See `docs/GUI.md` (Volume keys).
+
 ## Global hotkeys (`%APPDATA%\AnniAudio\hotkeys.json`)
 
 `anniaudio-engine mixer` loads `hotkeys.json` from the config root, next to the `mixers\` folder

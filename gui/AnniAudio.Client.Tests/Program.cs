@@ -149,6 +149,93 @@ await Test("no mixer: a clear error", async () =>
     }
 });
 
+// -- volume keys -----------------------------------------------------------
+
+MixerState KeysState() => MixerState.Parse("""
+    {"inputs": [{"id": 1, "name": "Spotify", "type": "application", "source": "Spotify.exe"},
+                {"id": 2, "name": "Mic", "type": "device", "source": "Microphone"}],
+     "groups": [{"id": 10, "name": "Music", "color": "#22c55e", "inputIds": [1], "volume": 51},
+                {"id": 11, "name": "Game", "inputIds": [], "volume": 100},
+                {"id": 12, "name": "Chat", "inputIds": [2], "volume": 150, "muted": true}]}
+    """);
+
+await Test("keys: the chosen group, the first by default", () =>
+{
+    var s = KeysState();
+    var up = new KeyPress(VolumeKey.Up);
+    Check(VolumeKeyLogic.Decide(up, new VolumeKeySettings(), s, null) is KeyAction.SetGroup { GroupId: 10, Volume: 52 },
+        "the first group, on the 2 % grid");
+    Check(VolumeKeyLogic.Decide(up, new VolumeKeySettings { Target = "Game" }, s, null) is KeyAction.SetGroup { GroupId: 11, Volume: 100 },
+        "keys stop at 100 %");
+    Check(VolumeKeyLogic.Decide(new KeyPress(VolumeKey.Down), new VolumeKeySettings { Target = "Gone" }, s, null)
+        is KeyAction.SetGroup { GroupId: 10, Volume: 50 }, "a missing group: the first");
+    return Task.CompletedTask;
+});
+
+await Test("keys: mute, unmute by turning up, above 100 % stays reachable", () =>
+{
+    var s = KeysState();
+    var chat = new VolumeKeySettings { Target = "Chat" };
+    Check(VolumeKeyLogic.Decide(new KeyPress(VolumeKey.Mute), chat, s, null) is KeyAction.SetGroup { Muted: false, Volume: 150 }, "mute toggles");
+    Check(VolumeKeyLogic.Decide(new KeyPress(VolumeKey.Up), chat, s, null) is KeyAction.SetGroup { Muted: false, Volume: 150 },
+        "up unmutes and keeps 150 % (already above 100)");
+    Check(VolumeKeyLogic.Decide(new KeyPress(VolumeKey.Down), chat, s, null) is KeyAction.SetGroup { Muted: true, Volume: 148 },
+        "down keeps the mute");
+    return Task.CompletedTask;
+});
+
+await Test("keys: Ctrl cycles groups, then Windows, and round", () =>
+{
+    var s = KeysState();
+    KeyAction Next(string? target, VolumeKey key = VolumeKey.Up) =>
+        VolumeKeyLogic.Decide(new KeyPress(key, Ctrl: true), new VolumeKeySettings { Target = target }, s, null);
+    Check(Next(null) is KeyAction.SelectTarget { Target: "Game" }, "first -> second");
+    Check(Next("Chat") is KeyAction.SelectTarget { Target: VolumeKeySettings.WindowsTarget }, "last group -> Windows");
+    Check(Next(VolumeKeySettings.WindowsTarget) is KeyAction.SelectTarget { Target: "Music" }, "Windows -> first");
+    Check(Next("Music", VolumeKey.Down) is KeyAction.SelectTarget { Target: VolumeKeySettings.WindowsTarget }, "back from the first");
+    return Task.CompletedTask;
+});
+
+await Test("keys: Windows keeps them when off, on Windows, or without a mixer", () =>
+{
+    var s = KeysState();
+    var up = new KeyPress(VolumeKey.Up);
+    Check(!VolumeKeyLogic.Takes(up, new VolumeKeySettings { Enabled = false }, s, null), "off");
+    Check(!VolumeKeyLogic.Takes(up, new VolumeKeySettings { Target = VolumeKeySettings.WindowsTarget }, s, null), "on Windows");
+    Check(VolumeKeyLogic.Takes(new KeyPress(VolumeKey.Up, Ctrl: true), new VolumeKeySettings { Target = VolumeKeySettings.WindowsTarget }, s, null),
+        "Ctrl still switches away from Windows");
+    Check(!VolumeKeyLogic.Takes(up, new VolumeKeySettings(), null, null), "no mixer");
+    Check(!VolumeKeyLogic.Takes(up, new VolumeKeySettings(), MixerState.Parse("{}"), null), "no groups");
+    Check(VolumeKeyLogic.Decide(up, new VolumeKeySettings { Enabled = false }, s, null) is KeyAction.PassThrough, "pass through");
+    return Task.CompletedTask;
+});
+
+await Test("keys: following the focused app", () =>
+{
+    var s = KeysState();
+    var follow = new VolumeKeySettings { Target = "Game", FollowFocusedApp = true };
+    var up = new KeyPress(VolumeKey.Up);
+    Check(VolumeKeyLogic.Decide(up, follow, s, "spotify.exe") is KeyAction.SetGroup { GroupId: 10 }, "Spotify's group, any case");
+    Check(VolumeKeyLogic.Decide(up, follow, s, "notepad.exe") is KeyAction.SetGroup { GroupId: 11 }, "an app in no group: the chosen one");
+    Check(VolumeKeyLogic.Decide(up, follow with { Target = VolumeKeySettings.WindowsTarget }, s, "notepad.exe") is KeyAction.PassThrough,
+        "an app in no group with the keys on Windows: Windows");
+    Check(VolumeKeyLogic.Decide(new KeyPress(VolumeKey.Up, Ctrl: true), follow, s, "spotify.exe") is KeyAction.SelectTarget { Target: "Chat" },
+        "Ctrl moves the chosen target, not the followed one");
+    return Task.CompletedTask;
+});
+
+await Test("keys: what the overlay shows", () =>
+{
+    var s = KeysState();
+    var f = VolumeKeyLogic.Feedback(new KeyAction.SetGroup(10, 60, false), s);
+    Check(f is { Title: "Music", Volume: 60, Muted: false, Color: "#22c55e", IsWindows: false, Switched: false }, $"{f}");
+    f = VolumeKeyLogic.Feedback(new KeyAction.SelectTarget(VolumeKeySettings.WindowsTarget), s);
+    Check(f is { IsWindows: true, Switched: true }, $"{f}");
+    f = VolumeKeyLogic.Feedback(new KeyAction.SelectTarget("Chat"), s);
+    Check(f is { Title: "Chat", Volume: 150, Muted: true, Switched: true }, $"{f}");
+    return Task.CompletedTask;
+});
+
 // -- live (sandbox) ------------------------------------------------------
 
 if (Arg("--port") is { } portText)

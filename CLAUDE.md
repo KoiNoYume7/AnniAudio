@@ -130,8 +130,12 @@ Audio flows one way: **inputs → groups → outputs**.
   outputs, meters, mute, scenes; MVVM in `ViewModels/`, strings in `.resw`),
   living in the tray (`Shell/TrayIcon`, close hides, one GUI per port via
   `Shell/SingleInstance`, `--background`/`--quit`) with a *Copy diagnostics*
-  report (`Diagnostics.cs`, also `--diagnostics out.md`). Tests start it only
-  in the background or off-screen and always end it with `--quit`.
+  report (`Diagnostics.cs`, also `--diagnostics out.md`). The volume keys
+  control a group (`VolumeKeysController`, `Shell/KeyboardHook`, rules in the
+  client's `VolumeKeyLogic`; overlay `OverlayWindow`; settings in
+  `%APPDATA%\AnniAudio\gui.json`). Tests start it only in the background or
+  off-screen and always end it with `--quit`; they drive the keys with
+  `--simulate-keys` and a temporary `ANNIAUDIO_CONFIG_DIR`, never real key presses.
   `--state-file` shows a fixed state, `--screenshot out.png` renders off-screen
   without focus and writes `out.json` (the rows shown): use it to review UI work
   and in tests. See `docs/GUI.md`.
