@@ -183,6 +183,9 @@ struct OutputSnapshot {
     bool hasSoundTest = false;
     SoundTestResult soundTest;
     std::vector<GroupId> groupIds;
+    // How many groups the output is mixing right now: one per group routed to
+    // it while it is open, 0 while offline. Fewer means a route is not playing.
+    uint32_t mixingGroups = 0;
     float masterPeak = 0.0f;
     float masterRms = 0.0f;
     // "active" (rendering), "idle" (no group routed here, stream paused),
@@ -246,8 +249,10 @@ public:
     // -----------------------------------------------------------------------
     // Outputs
     // -----------------------------------------------------------------------
-    // On failure, *error (if given) receives the reason.
-    bool addOutput(const std::string& outputHint, std::string* error = nullptr);
+    // On failure, *error (if given) receives the reason; *exists is set when
+    // the device it names is already an output (a part of a name matches a
+    // device: "Line 1" opens "Line 1 (Virtual Audio Cable)").
+    bool addOutput(const std::string& outputHint, std::string* error = nullptr, bool* exists = nullptr);
     bool removeOutput(const std::string& outputName);
     std::vector<std::string> outputNames() const;
 
@@ -383,6 +388,13 @@ public:
     // or could not be opened, with a growing back-off so a device that stays
     // missing is not retried, or logged, more than once a minute.
     void maintainDevices();
+
+    // Tests only, off unless enabled (anniaudio-engine mixer --test-hooks):
+    // the output acts as if its device had disappeared (OutputMixer::
+    // injectDeviceLoss); the next maintenance pass handles it like an unplug.
+    void setTestHooksEnabled(bool enabled);
+    bool testHooksEnabled() const;
+    bool injectOutputLoss(const std::string& outputName, std::string* error = nullptr);
 
 private:
     struct Impl;

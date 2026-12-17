@@ -33,11 +33,11 @@ things fail, and it is proven by breaking the engine on purpose
 | Layer | What it catches | Where | State |
 |---|---|---|---|
 | Unit | Wrong logic in one piece (drift control, ring buffer, follow order, app assignment, JSON checks) | `engine/tests/unit` (`check unit`), `tests/tui` for the Python side, the C# client tests | in place |
-| Invariants | Rules that hold after **any** action: groups name only known outputs and inputs, the saved config means the same as the state, a group the action did not touch is unchanged, a refused request changes nothing | `check_invariants` and `refused` in `tests/api/test_everyday.py`, run after every everyday test | 0.13.3 |
+| Invariants | Rules that hold after **any** action: groups name only known outputs and inputs, every open output mixes each group routed to it (`mixingGroups`), the saved config means the same as the state, a group the action did not touch is unchanged, a refused request changes nothing | `check_invariants` and `refused` in `tests/api/test_everyday.py`, run after every everyday test | 0.13.3, `mixingGroups` 0.13.4 |
 | API | Each endpoint's contract: fields, refusals, error messages | `tests/api/test_*.py` (`check api`) | in place |
 | Scenario | Everyday actions in realistic situations (route, levels, mute, add/remove, scenes, one-cable mode, mic path, restart) | `tests/api/test_everyday.py` | 0.13.3 |
 | Audio signal | The sound itself: a signal goes in and comes out at the right level, on the right outputs, without gaps | DSP checks only (`check dsp`, offline) | **gap: 0.13.5**, with fake devices; audible audio through a real cable only with the user's OK |
-| Fault injection | Failures from outside: a device that fails to open, disappears and comes back, an interrupted config write, a malformed config, a port in use | partly: missing devices (`test_device_recovery.py`), the watchdog (`test_watchdog.py`), `test_robustness.py` | **gap: 0.13.5** (fake devices, faults over time, several clients at once) |
+| Fault injection | Failures from outside: a device that fails to open, disappears and comes back, an interrupted config write, a malformed config, a port in use | partly: missing devices (`test_device_recovery.py`), a playing output losing its device (`POST /api/test/device-lost`, engine started with `--test-hooks`; 0.13.4), entries of the wrong type in the config (0.13.4), the watchdog (`test_watchdog.py`), `test_robustness.py` | **gap: 0.13.5** (fake devices, slow device opens, faults over time, several clients at once, a config that is not JSON) |
 
 Before releases (and after versions that touch device handling) a guided
 **hardware check** covers what no automatic test can: real Bluetooth, sleep
@@ -53,6 +53,14 @@ and wake, USB unplugging. Its steps and expected results are defined in
 - **The sound test** (`runSoundTest`) makes a sound, so tests only check its
   refusals.
 - **The GUI's look** beyond the off-screen screenshots and the rows they show.
+
+### Known holes (no test notices these yet)
+
+- **A slow device open holding the mixer lock** (0.13.4 moved device opens in
+  the maintenance pass out of the lock): no test makes a device slow to open.
+  Needs fake devices (0.13.5).
+- **A change made by the maintenance thread while stopping** (0.13.4 stops it
+  before the last save): no test stops the engine in the middle of a pass.
 
 ## The mutation check
 

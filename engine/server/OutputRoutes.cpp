@@ -58,8 +58,9 @@ void MixerControlServer::Impl::registerOutputRoutes()
         }
 
         std::string why;
-        if (!matrix.addOutput(name, &why)) {
-            sendError(res, 400, why.empty() ? "could not open output endpoint" : why);
+        bool exists = false;
+        if (!matrix.addOutput(name, &why, &exists)) {
+            sendError(res, exists ? 409 : 400, why.empty() ? "could not open output endpoint" : why);
             return;
         }
 
@@ -160,6 +161,31 @@ void MixerControlServer::Impl::registerOutputRoutes()
         markDirty();
         const auto s = matrix.snapshot();
         sendJson(res, nlohmann::json{ { "device", s.autoOutputDevice }, { "order", s.autoOutputOrder } });
+    });
+
+    // Tests only: 404 unless the mixer runs with --test-hooks.
+    svr.Post("/api/test/device-lost", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!matrix.testHooksEnabled()) {
+            sendError(res, 404, "test hooks are off (start the mixer with --test-hooks)");
+            return;
+        }
+        nlohmann::json body;
+        try {
+            body = nlohmann::json::parse(req.body);
+        } catch (const std::exception&) {
+            sendError(res, 400, "invalid JSON body");
+            return;
+        }
+        if (!body.contains("output") || !body["output"].is_string()) {
+            sendError(res, 400, "missing required field 'output'");
+            return;
+        }
+        std::string why;
+        if (!matrix.injectOutputLoss(body["output"].get<std::string>(), &why)) {
+            sendError(res, 409, why);
+            return;
+        }
+        sendJson(res, nlohmann::json{ { "ok", true } }, 200);
     });
 
     svr.Post("/api/outputs/master", [this](const httplib::Request& req, httplib::Response& res) {

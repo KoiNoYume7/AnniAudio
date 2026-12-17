@@ -19,6 +19,10 @@
 add_library(audio_core STATIC
     audio_utils.cpp
     AudioMixerMatrix.cpp
+    AudioMixerMatrix_config.cpp
+    AudioMixerMatrix_devices.cpp
+    AudioMixerMatrix_modes.cpp
+    AudioMixerMatrix_soundtest.cpp
     default_fallback.cpp
     DriftReader.cpp
     global_hotkeys.cpp

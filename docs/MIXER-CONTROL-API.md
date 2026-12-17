@@ -213,6 +213,9 @@ struct OutputSnapshot {
                                       // (Windows timestamps, slowest source; 0 = unknown)
     SoundTestResult* soundTest;       // the last good sound test, or null (see sound-test)
     std::vector<GroupId> groupIds;
+    uint32_t mixingGroups = 0;        // groups it mixes right now: one per groupIds entry
+                                      // while open, 0 while offline (fewer = a route that
+                                      // shows but plays nothing; a bug)
     float masterPeak = 0.0f;
     float masterRms = 0.0f;
 };
@@ -324,7 +327,7 @@ and nothing is changed.
 | `POST`   | `/api/groups`           | `{ name, color?, cable?, inputIds?, outputIds?, volume?, muted?, knobIndex? }` | Add a group (mix bus). Set per-output send gains with `PATCH /api/groups/{id}` after creation |
 | `PATCH`  | `/api/groups/{id}`      | `{ name?, color?, cable?, inputIds?, outputIds?, outputGains?, volume?, muted?, knobIndex? }` | Partial update of a group. `outputGains` is `{ "<output name>": percent }` — the group's send level towards that output (100 = unity); effective route volume is group volume × send gain. `outputIds` may name offline outputs (unplugged devices stay outputs); an unknown name is a 400 naming it |
 | `DELETE` | `/api/groups/{id}`      | —                                               | Remove a group |
-| `POST`   | `/api/outputs`          | `{ name }`                                      | Add a render output by endpoint name |
+| `POST`   | `/api/outputs`          | `{ name }`                                      | Add a render output by endpoint name (a part of the name opens the first device it matches). `409` when that device is already an output |
 | `DELETE` | `/api/outputs`          | `{ name }`                                      | Remove an output and disconnect every group from it |
 | `POST`   | `/api/outputs/sound-test` | `{ name, input?, level? }` | **Makes a sound.** Plays a short sweep (400 Hz–7 kHz, 120 ms) three times, 0.8 s apart, on the output at `level` % of full scale (default 30; the master volume does not apply, the device's Windows volume does) and records it with `input` (a recording device; default: the Windows default recording device, captured raw, without noise suppression). Blocks for about 4 s, one test at a time. An output with no group is started for the test. Refused with `409` when the output is muted, offline or in error. Returns `{ ok, error?, output, input, afterWindowsMs, queueMs, pathMs, spreadMs, heard, repeats, snr, at }`: `afterWindowsMs` is from the moment Windows plays the sound (the device's play position) to the moment the mic records it (its packet timestamps), so what Windows cannot see: a Bluetooth link, the speaker, the air (about 3 ms per metre) and the mic's own processing; `queueMs` is from the mixer writing it to Windows playing it; `pathMs` is the output's measured path at the time (0 when nothing played). The median of the repeats heard counts; it needs two that agree within 2 ms (`spreadMs`), else `ok` is false with the reason (not heard, too noisy, too much echo). A good result is kept as the output's `soundTest` until the mixer restarts |
 | `POST`   | `/api/outputs/auto`     | `{ device }` | The automatic output (`"Automatic output"`, added like any output with `POST /api/outputs`) plays on this connected device now: it moves to the front of the order the output follows. `400` for a device that is not connected, a virtual cable or a hands-free endpoint. Works whether or not the automatic output exists. Returns `{ device, order }` |
@@ -417,3 +420,13 @@ Plugin Service and hot-reloads it. See `integrations/loupedeck/README.md` for de
   (one per input), `GroupBus` (one per group+output pair), and `OutputMixer` (one
   per output). The interactive text commands resolve position → group/output at the
   point of use.
+
+## Test hooks
+
+Off unless the mixer runs with `--test-hooks` (the API tests' sandboxes do;
+`SandboxMixer(test_hooks=True)`); `404` otherwise. They inject faults and are
+not part of the API's promise.
+
+| Method | Path | Body | Description |
+|---|---|---|---|
+| `POST` | `/api/test/device-lost` | `{ output }` | The playing output acts as if its device had disappeared (as on an unplug or a driver reset); the next maintenance pass handles it like the real thing. `409` when the output is not playing |

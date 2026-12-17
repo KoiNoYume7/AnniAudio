@@ -62,7 +62,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         id="no-autosave",
         bug="a change is not saved: it is gone after a restart",
-        file="engine/core/AudioMixerMatrix.cpp",
+        file="engine/core/AudioMixerMatrix_config.cpp",
         find="""        m_impl->saveDirty = true;
     }
     m_impl->saveCv.notify_all();""",
@@ -83,7 +83,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         id="app-captured-twice",
         bug="one-cable mode adds an app again on every scan: it is heard several times",
-        file="engine/core/AudioMixerMatrix.cpp",
+        file="engine/core/AudioMixerMatrix_devices.cpp",
         find="""        if (Impl::followsApp(kv.second.cfg)) followed.insert(lowerAscii(kv.second.cfg.source));""",
         replace="""        (void)kv;""",
         tests=("tests/api/test_single_cable.py", "-k", "put_in_groups"),
@@ -92,11 +92,11 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         id="no-device-recovery",
         bug="an unplugged output never comes back when it is plugged in again",
-        file="engine/core/AudioMixerMatrix.cpp",
-        find="""        if (!arrived && !Impl::retryDue(p.failedAt, p.failures)) {""",
-        replace="""        if (arrived || !arrived) {""",  # never retried; keeps `arrived` used (/WX)
-        tests=("tests/api/test_device_recovery.py",),
-        hole="a test needs a device that disappears and comes back: fake devices, 0.13.5",
+        file="engine/core/AudioMixerMatrix_devices.cpp",
+        find="""            if (!arrived && !Impl::retryDue(p.failedAt, p.failures)) continue;""",
+        replace="""            if (arrived || !arrived) continue;""",  # never retried; keeps `arrived` used (/WX)
+        tests=("tests/api/test_everyday.py", "-k", "lost_output"),
+        caught_by=("a_lost_output_comes_back_with_its_groups[clean]",),
     ),
     Mutation(
         id="unknown-output-accepted",
@@ -126,5 +126,44 @@ MUTATIONS: list[Mutation] = [
         replace="""    if (false) {""",
         tests=("tests/api/test_everyday.py", "-k", "group_cable"),
         caught_by=("test_setting_a_group_cable_is_refused[clean]",),
+    ),
+    Mutation(
+        id="output-back-plays-silence",
+        bug="0.13.4: an output whose device comes back (driver reset, sleep/resume) or the automatic output moving to another device plays silence: its groups are no longer mixed into it",
+        file="engine/core/AudioMixerMatrix.cpp",
+        find="""        if (!desired.count(it->first) || !attached) {""",
+        replace="""        if (!desired.count(it->first)) {""",
+        tests=("tests/api/test_everyday.py", "-k", "lost_output"),
+        caught_by=("a_lost_output_comes_back_with_its_groups[clean]",),
+    ),
+    Mutation(
+        id="volume-link-resets-latency",
+        bug="0.13.4: turning the Windows volume link on silently resets the output's latency to automatic",
+        file="engine/core/AudioMixerMatrix.cpp",
+        find="""            m_impl->ownVolumeOutputs.erase(outputName);
+        } else {""",
+        replace="""            m_impl->ownVolumeOutputs.erase(outputName);
+            m_impl->outputLatency.erase(outputName);
+        } else {""",
+        tests=("tests/api/test_everyday.py", "-k", "volume_link"),
+        caught_by=("the_volume_link_leaves_the_latency_alone[clean]",),
+    ),
+    Mutation(
+        id="output-added-twice",
+        bug="0.13.4: adding an output by part of its name when it is already an output replaces it, and the groups feeding it go silent",
+        file="engine/core/AudioMixerMatrix.cpp",
+        find="""        if (m_impl->outputs.count(key)) {""",
+        replace="""        if (m_impl->outputs.count(key) && key.empty()) {""",
+        tests=("tests/api/test_everyday.py", "-k", "twice"),
+        caught_by=("adding_an_output_twice_by_part_of_its_name_is_refused[cable_output]",),
+    ),
+    Mutation(
+        id="bad-config-entry-stops-engine",
+        bug="0.13.4: one field of the wrong type in the config stops the engine at startup",
+        file="engine/core/AudioMixerMatrix_config.cpp",
+        find="""            ++skipped;""",
+        replace="""            if (e.what()) throw;""",
+        tests=("tests/api/test_everyday.py", "-k", "unreadable"),
+        caught_by=("a_config_with_unreadable_parts_loads_the_rest",),
     ),
 ]

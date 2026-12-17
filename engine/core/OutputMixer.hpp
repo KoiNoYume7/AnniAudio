@@ -66,6 +66,15 @@ public:
     void addGroupBus(std::shared_ptr<GroupBus> bus);
     void removeGroupBus(const GroupBus* bus);
     void clearGroupBuses();
+    // Whether this output mixes `bus`, and how many buses it mixes: the
+    // matrix checks it after a rebuild (an output replaced by a new object
+    // starts with none).
+    bool hasGroupBus(const GroupBus* bus) const;
+    size_t groupBusCount() const;
+
+    // Tests only (--test-hooks): the render thread acts as if the device had
+    // disappeared, as on a real unplug or driver reset.
+    void injectDeviceLoss();
 
     // The output's level and mute. While the output follows the Windows volume
     // (see setWindowsVolumeLinked) these read and set the device's Windows

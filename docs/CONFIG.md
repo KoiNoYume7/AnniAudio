@@ -34,6 +34,14 @@ status `offline`. That is a normal state, not an error: it is logged once and
 not reported as a problem. The engine retries it after 5 s, then with a growing back-off
 up to once a minute, and picks it up again when the device returns.
 
+**Parts that cannot be read.** An entry with a field of the wrong type (an
+output, input or group, the mic path or single-cable settings; for example
+`"volume": "loud"`) is skipped with a warning naming it, and the rest loads.
+The next autosave no longer has it, so the file as it was is first copied to
+`main.json.unreadable.json` next to it, and an error in the log says so. A file
+that is not JSON at all still stops the engine (0.13.5 decides what happens
+then).
+
 ## Example mixer configs (`config/mixers/`)
 
 | File | Purpose |

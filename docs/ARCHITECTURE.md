@@ -203,13 +203,64 @@ The server runs a thread pool for HTTP handlers and a dedicated broadcast thread
 
 | Thread | Responsibility |
 |---|---|
-| Main / CLI thread | Parses config, creates `AudioMixerMatrix`, calls `start()`, runs the blocking HTTP server |
+| Main thread | Parses options, loads the config (`AudioMixerMatrix::load`), starts the control server, waits for the stop signal, then flushes the autosave |
 | Capture thread (one per `InputProcessor`) | WASAPI capture, per-input DSP, writes to `MultiReaderRingBuffer` |
-| Render thread (one per `OutputMixer` output) | Calls `GroupBus::mix()`, sums group signals, applies master volume/mute, writes to render device |
-| HTTP worker pool | cpp-httplib request handlers (call into `AudioMixerMatrix` under its mutex) |
-| SSE broadcast thread | Pushes state events to connected clients |
+| Render thread (one per `OutputMixer`) | Calls `GroupBus::mix()`, sums group signals, applies master volume/mute, writes to the render device; notices a lost device |
+| Maintenance thread (`maintenanceLoop`, every 2 s) | `maintainDevices()`: single-cable app assignment, lost and returning devices, the automatic output, the mic path check, the watchdog's fallback plan |
+| Autosave thread (`autosaveLoop`) | Writes the config 250 ms after the last change; retries every 2 s while the file cannot be written |
+| HTTP worker pool | cpp-httplib request handlers; they call into `AudioMixerMatrix` |
+| Broadcast thread | Pushes the state to SSE and WebSocket clients on a change, at most every 200 ms |
 
-Each audio thread calls `AvSetMmThreadCharacteristics(L"Pro Audio", ...)` (and `SetThreadPriority` where appropriate). The DSP hot path is allocation-free: all DSP state, ring buffers, and mix buffers are allocated before the thread starts. Structural changes in `AudioMixerMatrix` are applied on the control thread under one mutex; `OutputMixer` and `GroupBus` snapshot their source/bus lists under short locks on each render pass.
+Each audio thread calls `AvSetMmThreadCharacteristics(L"Pro Audio", ...)`. The DSP hot path is allocation-free: all DSP state, ring buffers, and mix buffers are allocated before the thread starts.
+
+### Who owns what, and which lock guards it
+
+The rules the engine keeps (reviewed in 0.13.4). A change that breaks one of
+them needs a reason written next to it.
+
+- **`AudioMixerMatrix::Impl::mtx`** (recursive) guards everything the matrix
+  holds: inputs, groups, outputs, pending outputs, group buses, per-output
+  settings, single-cable and mic path settings, the automatic output's order.
+  Every public method takes it; `*Locked` methods expect it held. It is
+  recursive because single-cable assignment calls public methods while
+  holding it.
+- **Slow work never holds `mtx` when it can be avoided.** Opening a device can
+  take seconds (a Bluetooth headset still connecting); listing endpoints and
+  audio sessions asks Windows. While `mtx` is held, the control API and the
+  state stream wait. So:
+  - `maintainDevices()` works in three steps: under `mtx` it notices lost
+    devices and decides what to open; without it, it lists endpoints and
+    processes and opens the devices; under `mtx` again it takes each result
+    only if it still fits (the output was not removed or added meanwhile, the
+    input's config did not change) and rebuilds the routes once.
+  - The API's lists (`listEndpoints`, `listApplications`,
+    `setApplicationLevel`, `setAutoOutputDevice`'s endpoint list) use their own
+    enumerator without `mtx`.
+  - Still under `mtx`, on purpose: a device a request asks for (adding an input
+    to a group opens it; changing an output's latency reopens it; the mic path
+    adds its cable), loading the config at startup, and reopening an output
+    whose short periods failed. These are answers to an explicit action.
+- **Routes belong to the matrix; the output mixes what it is given.**
+  `rebuildLocked()` makes the `groupBuses` map match the config: one bus per
+  (group, open output). A bus counts only if its output is actually mixing it
+  (`OutputMixer::hasGroupBus`): an output object that was replaced (its device
+  back after a loss, the automatic output moved) starts with none and gets
+  fresh buses. The state reports `mixingGroups` per output; the tests check it
+  equals the groups routed there.
+- **An input processor is destroyed only after every bus let go of it**
+  (`destroyProcessorLocked`), so a render thread never mixes a freed source.
+- **`OutputMixer` and `GroupBus`** guard their own lists with short private
+  locks the render thread takes once per pass; they never call back into the
+  matrix.
+- **Autosave**: mutators only mark the config dirty (`saveMtx`, never while
+  waiting on anything); the autosave thread takes a snapshot under `mtx` and
+  writes the file without it.
+- **Stopping**: the maintenance thread stops first (it changes the config
+  too), then the autosave thread writes what is pending, then the devices
+  close. A change that could not be saved is logged as an error.
+- **Lock order**: `passMtx` (one maintenance pass at a time) → `scanMtx`
+  (single-cable scan) → `mtx` → `saveMtx` / an object's own lock. Never the
+  other way round.
 
 ---
 

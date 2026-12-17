@@ -104,6 +104,7 @@ nlohmann::json toJson(const OutputSnapshot& o)
     j["underruns"] = o.underruns;
     j["soundTest"] = o.hasSoundTest ? toJson(o.soundTest) : nlohmann::json(nullptr);
     j["groupIds"] = o.groupIds;
+    j["mixingGroups"] = o.mixingGroups;
     j["masterPeak"] = o.masterPeak;
     j["masterRms"] = o.masterRms;
     j["status"] = o.status;

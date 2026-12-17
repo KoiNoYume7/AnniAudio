@@ -196,7 +196,10 @@ class Mix:
 @pytest.fixture(params=SITUATIONS)
 def mix(request, render_device, cable_device):
     cfg = situation_config(request.param, render_device, cable_device)
-    with SandboxMixer(config=cfg) as sb, httpx.Client(base_url=sb.base_url, timeout=10) as api:
+    with (
+        SandboxMixer(config=cfg, test_hooks=True) as sb,
+        httpx.Client(base_url=sb.base_url, timeout=10) as api,
+    ):
         m = Mix(request.param, sb, api, render_device, cable_device)
         side = m.group("Side")
         # The engine only saves after a change, so the file still holds our
@@ -283,6 +286,14 @@ def check_invariants(m: Mix) -> None:
     for g in st["groups"]:
         assert set(g["outputIds"]) <= outputs, f"{g['name']} names unknown outputs"
         assert set(g["inputIds"]) <= inputs, f"{g['name']} names unknown inputs"
+    # Every open output mixes each group routed to it: fewer is a route that
+    # shows in the state but plays nothing (0.13.4).
+    for o in st["outputs"]:
+        if o["status"] in ("offline", "error"):
+            continue
+        assert o["mixingGroups"] == len(o["groupIds"]), (
+            f"output {o['name']} mixes {o['mixingGroups']} of its {len(o['groupIds'])} groups"
+        )
 
 
 def refused(m: Mix, method: str, path: str, body) -> httpx.Response:
@@ -548,3 +559,81 @@ def test_a_group_plays_into_a_cable_as_an_output(mix):
     assert r.status_code == 200, r.text
     r = mix.api.patch(f"/api/groups/{rec['id']}", json={"outputIds": [mix.cable]})
     assert r.status_code == 200, r.text
+
+
+# -- devices coming and going (0.13.4) -----------------------------------------------
+
+
+def logged(m: Mix, text: str) -> bool:
+    return any(text in e.get("message", "") for e in m.api.get("/api/logs").json()["entries"])
+
+
+def test_a_lost_output_comes_back_with_its_groups(mix):
+    """The device of a playing output disappears and is back at once (a
+    driver reset, sleep/resume): the output reopens and still mixes every group
+    routed to it. It used to come back playing silence."""
+    r = mix.api.post("/api/test/device-lost", json={"output": mix.out})
+    assert r.status_code == 200, r.text
+    assert wait_for(lambda: logged(mix, f"output '{mix.out}' is available again"), timeout=10), (
+        "the output did not come back"
+    )
+    o = wait_for(lambda: find(mix.state()["outputs"], name=mix.out, status="active"), timeout=5)
+    assert o, "the output is not playing again"
+    assert o["mixingGroups"] == len(o["groupIds"]) > 0, o
+    # What the user set survives it.
+    assert o["muted"] and round(o["master"]) == 0
+
+
+def test_the_volume_link_leaves_the_latency_alone(mix):
+    if mix.situation != "clean":
+        pytest.skip("one situation is enough")
+    name = mix.out
+    r = mix.api.post("/api/outputs/master", json={"name": name, "latencyMs": 60})
+    assert r.status_code == 200, r.text
+    for follow in (False, True):
+        r = mix.api.post("/api/outputs/master", json={"name": name, "windowsVolume": follow})
+        assert r.status_code == 200, r.text
+        assert find(mix.state()["outputs"], name=name)["latencyMs"] == 60, (
+            f"windowsVolume {follow} changed the latency"
+        )
+    assert find(synced(mix)["outputs"], name=name)["latencyMs"] == 60
+
+
+def test_adding_an_output_twice_by_part_of_its_name_is_refused(mix):
+    if mix.situation != "cable_output":
+        pytest.skip("only the cable situation has the cable as an output")
+    # A part of a name opens the device it matches: here the cable, which is
+    # already an output feeding Rec. Replacing it dropped Rec's route.
+    refused(mix, "POST", "/api/outputs", {"name": mix.cable[:-1]})
+    assert find(mix.state()["outputs"], name=mix.cable)["mixingGroups"] == 1
+
+
+def test_test_hooks_are_off_unless_asked_for(render_device):
+    with (
+        SandboxMixer(config={"outputs": [], "inputs": [], "groups": []}) as sb,
+        httpx.Client(base_url=sb.base_url, timeout=10) as api,
+    ):
+        r = api.post("/api/test/device-lost", json={"output": render_device})
+        assert r.status_code == 404, r.text
+
+
+def test_a_config_with_unreadable_parts_loads_the_rest(render_device, cable_device):
+    """Wrong types in one entry skip that entry, with a log line and a copy of
+    the file as it was; the engine used to stop on it."""
+    cfg = situation_config("clean", render_device, cable_device)
+    cfg["inputs"] = [
+        {"id": 7, "name": "Fine", "type": "device", "source": MISSING_MIC},
+        {"id": 8, "name": "Broken", "type": "device", "source": MISSING_MIC, "volume": "loud"},
+    ]
+    cfg["groups"].append({"id": 4, "name": "Bad", "inputIds": "all"})
+    cfg["groups"][0]["inputIds"] = [7]
+    with SandboxMixer(config=cfg) as sb, httpx.Client(base_url=sb.base_url, timeout=10) as api:
+        st = api.get("/api/state").json()
+        assert [i["name"] for i in st["inputs"]] == ["Fine"]
+        assert [g["name"] for g in st["groups"]] == ["Main", "Side"]
+        kept = Path(str(sb.config_path) + ".unreadable.json")
+        assert kept.exists(), "the file as it was is kept"
+        assert json.loads(kept.read_text(encoding="utf-8"))["groups"][-1]["name"] == "Bad"
+        msgs = [e["message"] for e in api.get("/api/logs").json()["entries"]]
+        assert any("could not be read and were skipped" in m for m in msgs), msgs[-10:]
+        assert sb.alive()

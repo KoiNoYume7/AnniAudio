@@ -61,13 +61,19 @@ Audio flows one way: **inputs → groups → outputs**.
   maps ring positions to recording times, and the output's play position gives
   `pathMs`. The sound test (`runSoundTest`, `dsp/sweep_finder.cpp`) plays a chirp and
   times it with a mic: it **makes a sound**, so tests never run it (only its refusals).
-- `engine/core/AudioMixerMatrix.cpp` — orchestrates the above. Holds `inputs`,
+- `engine/core/AudioMixerMatrix*.cpp` — orchestrates the above (split in 0.13.4:
+  routes and state in `AudioMixerMatrix.cpp`, `_config` load/save/autosave,
+  `_devices` the maintenance pass, `_modes` single-cable and mic path, `_soundtest`;
+  shared inside in `AudioMixerMatrixImpl.hpp`). Holds `inputs`,
   `groups`, `outputs`, and the `groupBuses` map. A group's effective volume into an
   output = `group.volume × outputGains[output]`. Structural changes are guarded by
   one `mtx`; `maybeAutosave()` writes after every mutation. A maintenance thread
   (`maintainDevices()`, every 2 s) re-opens lost or missing devices with back-off
-  (5 s doubling to 60 s); a missing output stays in the config as status `offline`
+  (5 s doubling to 60 s), opening them **without** holding `mtx`; a missing output stays in the config as status `offline`
   (unplugged is normal: logged once at info, retries at debug; `error` is for real failures).
+  Thread and lock rules: `docs/ARCHITECTURE.md` ("Who owns what"); keep them when
+  you touch the engine. Each output reports `mixingGroups`; tests check it equals
+  the groups routed there.
 - `GroupBus` reads each source through a `DriftReader` (`engine/core/DriftReader.cpp`):
   a PI controller plus a 32-tap sinc resampler keep the audio waiting per source on
   target (`kKeepLagMs`, 10 ms on low-latency outputs) across clock drift; a source
@@ -201,7 +207,8 @@ volumes when its output levels change; `SandboxMixer` passes the flag unless
 `windows_volume=True`.
 
 `anniaudio-engine mixer` options: `--port`, `--headless` (no stdin console; stop via
-`/api/shutdown` or Ctrl+C), `--log-file` (default `%LOCALAPPDATA%\AnniAudio\logs\mixer.log`), `--log-level`.
+`/api/shutdown` or Ctrl+C), `--log-file` (default `%LOCALAPPDATA%\AnniAudio\logs\mixer.log`), `--log-level`,
+`--test-hooks` (tests only: `POST /api/test/*` fault injection, e.g. a lost device).
 
 ## Checks before committing
 

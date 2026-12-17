@@ -16,6 +16,54 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.4] - unreleased
+
+A safety patch from a review of the engine's threads, locks and device
+handling: no new features.
+
+### Fixed
+- **An output whose device came back could play silence.** When a playing
+  output's device disappeared and returned within one maintenance pass (a
+  driver reset, sleep and resume, a format change), the output reopened but no
+  group was mixed into it any more, while the state still showed the routes.
+  The automatic output moving to another device had the same flaw. A route now
+  counts only if the output really mixes it, and a replaced output gets fresh
+  routes.
+- **Adding an output by part of its name twice replaced it.** `POST
+  /api/outputs` with `"Line 1"` opens the first device it matches; when that
+  device was already an output, the running output was replaced and its groups
+  went silent. Now `409`.
+- **Turning the Windows volume link on reset the latency.** `windowsVolume:
+  true` also cleared the output's latency target, without a word and without
+  reopening the device, so the state and the device disagreed until a
+  restart.
+- **One wrong field in the config stopped the engine.** A value of the wrong
+  type (`"volume": "loud"`, `"inputIds": "all"`) threw out of loading. Now that
+  entry is skipped with a warning, the rest loads, and the file as it was is
+  kept as `main.json.unreadable.json` before the next autosave drops the entry
+  (error in the log).
+- **A slow device froze the API.** The 2-second maintenance pass opened
+  returning devices (a Bluetooth headset still connecting can take seconds),
+  listed endpoints and processes, and restarted the mic path check while
+  holding the mixer's lock: requests and the state stream waited. It now opens
+  them without the lock and takes each result only if it still fits. The API's
+  device and app lists no longer hold the lock either.
+- **A change made while stopping could be lost.** The autosave thread stopped
+  before the maintenance thread, which also changes the config. Now the
+  maintenance thread stops first, and changes that could not be saved are
+  logged as an error.
+
+### Added
+- `mixingGroups` on each output in the state: the groups it mixes right now.
+  It must equal the groups routed there; the everyday tests check it after
+  every action.
+- Test hooks for fault injection, off unless the engine runs with
+  `--test-hooks`: `POST /api/test/device-lost` makes a playing output act as if
+  its device had disappeared. `SandboxMixer(test_hooks=True)`.
+- Tests and mutations for each fix; the "no device recovery" mutation is no
+  longer a hole. The engine's thread and lock rules are written down in
+  `docs/ARCHITECTURE.md` ("Who owns what").
+
 ## [0.13.3] - unreleased
 
 A safety patch: no new features.

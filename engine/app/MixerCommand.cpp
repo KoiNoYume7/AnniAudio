@@ -317,6 +317,8 @@ int runMixer(const MixerOptions& opt)
         // Before load(), so a sandbox never touches a device's Windows volume.
         matrix.setWindowsVolumeEnabled(opt.windowsVolume);
         if (!opt.windowsVolume) ANNI_LOGI("mixer", "outputs keep their own volume (--no-windows-volume)");
+        matrix.setTestHooksEnabled(opt.testHooks);
+        if (opt.testHooks) ANNI_LOGW("mixer", "test hooks are on (--test-hooks): for tests only");
 
         if (!matrix.load(configPath)) {
             ANNI_LOGE("mixer", "failed to load config '%s'", configPath.c_str());
@@ -426,7 +428,8 @@ void printMixerUsage()
                "  --log-level <level>   console level: debug, info, warn, error (default info)\n"
                "  --headless            ignore stdin; stop via Ctrl+C or POST /api/shutdown\n"
                "  --no-windows-volume   outputs keep their own volume instead of following the\n"
-               "                        device's Windows volume (test and sandbox mixers)\n",
+               "                        device's Windows volume (test and sandbox mixers)\n"
+               "  --test-hooks          enable POST /api/test/* (fault injection for the tests)\n",
                stderr);
 }
 

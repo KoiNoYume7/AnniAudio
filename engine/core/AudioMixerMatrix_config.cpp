@@ -1,0 +1,484 @@
+// AnniAudio - system-wide audio mixer for Windows 11
+// Copyright (C) 2026 KoiNoYume7
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "AudioMixerMatrixImpl.hpp"
+
+#include <nlohmann/json.hpp>
+
+namespace anniaudio::core {
+
+namespace {
+
+// Debounce window for autosave: a knob sweep produces one write, not fifty.
+constexpr auto kAutosaveDelay = std::chrono::milliseconds(250);
+// After a failed autosave (the file held open by another program), try again.
+constexpr auto kAutosaveRetry = std::chrono::seconds(2);
+
+nlohmann::json toJson(const MixerStateSnapshot& s)
+{
+    nlohmann::json j;
+    j["running"] = s.running;
+    j["controlPort"] = s.controlPort;
+    j["bindAddress"] = s.bindAddress;
+    j["apiKey"] = s.apiKey;
+    j["inputs"] = nlohmann::json::array();
+    for (const auto& in : s.inputs) {
+        nlohmann::json ij;
+        ij["id"] = in.id;
+        ij["name"] = in.name;
+        ij["type"] = in.type;
+        ij["source"] = in.source;
+        ij["denoise"] = in.denoise;
+        ij["volume"] = in.volume;
+        ij["muted"] = in.muted;
+        ij["eqPreset"] = in.eqPreset;
+        ij["spatial"] = in.spatial;
+        ij["azimuth"] = in.azimuth;
+        ij["elevation"] = in.elevation;
+        ij["hrtfPath"] = in.hrtfPath;
+        ij["peak"] = in.peak;
+        ij["rms"] = in.rms;
+        ij["status"] = in.status;
+        ij["error"] = in.error;
+        j["inputs"].push_back(ij);
+    }
+    j["groups"] = nlohmann::json::array();
+    for (const auto& g : s.groups) {
+        nlohmann::json gj;
+        gj["id"] = g.id;
+        gj["name"] = g.name;
+        gj["color"] = g.color;
+        gj["inputIds"] = g.inputIds;
+        gj["outputIds"] = g.outputIds;
+        gj["outputGains"] = g.outputGains;
+        gj["volume"] = g.volume;
+        gj["muted"] = g.muted;
+        gj["peak"] = g.peak;
+        gj["rms"] = g.rms;
+        gj["knobIndex"] = g.knobIndex.has_value() ? nlohmann::json(*g.knobIndex) : nlohmann::json(nullptr);
+        j["groups"].push_back(gj);
+    }
+    j["outputs"] = nlohmann::json::array();
+    for (const auto& o : s.outputs) {
+        nlohmann::json oj;
+        oj["name"] = o.name;
+        oj["master"] = o.master;
+        oj["muted"] = o.muted;
+        oj["windowsVolume"] = o.windowsVolume;
+        oj["latencyMs"] = o.latencyMs;
+        oj["groupIds"] = o.groupIds;
+        oj["masterPeak"] = o.masterPeak;
+        oj["masterRms"] = o.masterRms;
+        oj["status"] = o.status;
+        oj["error"] = o.error;
+        j["outputs"].push_back(oj);
+    }
+    j["singleCable"] = { { "device", s.singleCable.device },
+                         { "defaultGroup", s.singleCable.defaultGroup },
+                         { "restoreDefault", s.singleCable.restoreDefault } };
+    j["micPath"] = { { "group", s.micPath.group },
+                     { "output", s.micPath.output },
+                     { "capture", s.micPath.capture },
+                     { "restoreDefault", s.micPath.restoreDefault } };
+    j["autoOutput"] = { { "order", s.autoOutputOrder } };
+    return j;
+}
+
+} // namespace
+
+bool AudioMixerMatrix::saveSnapshot(const std::string& path, const MixerStateSnapshot& s, bool quiet,
+                                    std::string* error) const
+{
+    if (path.empty()) return false;
+    auto fail = [&](const std::string& why) {
+        if (error) *error = why;
+        if (!quiet) ANNI_LOGE("matrix", "save to '%s' failed: %s", path.c_str(), why.c_str());
+        return false;
+    };
+    // Write to a temp file and rename over the target, so a crash or kill
+    // mid-write can never leave a truncated config behind.
+    namespace fs = std::filesystem;
+    try {
+        const fs::path target = utf8Path(path);
+        fs::path tmp = target;
+        tmp += ".tmp";
+        {
+            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+            if (!f) return fail("cannot write '" + tmp.string() + "'");
+            f << toJson(s).dump(2);
+            f.flush();
+            if (!f) return fail("cannot write '" + tmp.string() + "'");
+        }
+        // Windows refuses to replace a file another program has open (a test or
+        // a virus scanner reading it): that lasts milliseconds, so try again.
+        std::error_code ec;
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            if (attempt > 0) std::this_thread::sleep_for(std::chrono::milliseconds(20 << attempt));
+            fs::rename(tmp, target, ec);
+            if (!ec) return true;
+        }
+        const std::string why = ec.message();
+        fs::remove(tmp, ec);
+        return fail(why);
+    } catch (const std::exception& e) {
+        return fail(e.what());
+    }
+}
+
+bool AudioMixerMatrix::save(const std::string& path) const
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return saveSnapshot(path, snapshotNoLock());
+}
+
+bool AudioMixerMatrix::load(const std::string& path)
+{
+    std::ifstream f(path);
+    if (!f) return false;
+
+    nlohmann::json j;
+    try {
+        f >> j;
+    } catch (...) {
+        return false;
+    }
+    if (!j.is_object()) return false;
+
+    stop();
+
+    // An entry with a field of the wrong type ("volume": "loud") is skipped
+    // with a warning; it used to throw out of load() and stop the engine.
+    int skipped = 0;
+    auto tolerant = [&skipped](const std::string& what, const auto& fn) {
+        try {
+            fn();
+        } catch (const std::exception& e) {
+            ++skipped;
+            ANNI_LOGW("mixer", "config: skipped %s: it could not be read (%s)", what.c_str(), e.what());
+        }
+    };
+
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    tolerant("controlPort", [&] { m_controlPort = j.value("controlPort", m_controlPort); });
+    tolerant("bindAddress", [&] { m_bindAddress = j.value("bindAddress", m_bindAddress); });
+    tolerant("apiKey", [&] { m_apiKey = j.value("apiKey", m_apiKey); });
+    m_impl->inputs.clear();
+    m_impl->groups.clear();
+    m_impl->groupBuses.clear();
+    m_impl->outputs.clear();
+    m_impl->pendingOutputs.clear();
+    m_impl->ownVolumeOutputs.clear();
+    m_impl->outputLatency.clear();
+    m_impl->singleCable = {};
+    m_impl->micPath = {};
+    if (j.contains("micPath") && j["micPath"].is_object()) {
+        tolerant("micPath", [&] {
+            const auto& mp = j["micPath"];
+            MicPathConfig m;
+            m.group = mp.value("group", std::string{});
+            m.output = mp.value("output", std::string{});
+            m.capture = mp.value("capture", std::string{});
+            m.restoreDefault = mp.value("restoreDefault", std::string{});
+            m_impl->micPath = m;
+        });
+    }
+    if (j.contains("singleCable") && j["singleCable"].is_object()) {
+        tolerant("singleCable", [&] {
+            const auto& sc = j["singleCable"];
+            SingleCableConfig c;
+            c.device = sc.value("device", std::string{});
+            c.defaultGroup = sc.value("defaultGroup", std::string{});
+            c.restoreDefault = sc.value("restoreDefault", std::string{});
+            m_impl->singleCable = c;
+        });
+    }
+    // The automatic output's order, then where it plays now (before the
+    // outputs open, so it opens there).
+    {
+        std::vector<std::string> order;
+        if (j.contains("autoOutput") && j["autoOutput"].is_object() && j["autoOutput"].contains("order") &&
+            j["autoOutput"]["order"].is_array()) {
+            for (const auto& n : j["autoOutput"]["order"])
+                if (n.is_string()) order.push_back(n.get<std::string>());
+        }
+        m_impl->follow.load(std::move(order));
+        m_impl->autoDevice.clear();
+        bool orderChanged = false;
+        if (m_impl->ensureEnumerator())
+            m_impl->updateFollow(enumEndpoints(m_impl->enumerator.Get()), orderChanged);
+    }
+
+    // Load the current matrix format: inputs + groups + outputs.
+    if (j.contains("outputs") && j["outputs"].is_array()) {
+        size_t index = 0;
+        for (const auto& o : j["outputs"]) {
+            tolerant("output #" + std::to_string(++index), [&] {
+                std::string name = o.is_string() ? o.get<std::string>() : o.value("name", std::string{});
+                float master =
+                    o.is_object() ? pctToLin(clampPct(o.value("master", 100.0f), kMaxMasterPct)) : 1.0f;
+                bool muted = o.is_object() && o.value("muted", false);
+                if (name.empty()) return;
+                if (o.is_object() && !o.value("windowsVolume", true)) m_impl->ownVolumeOutputs.insert(name);
+                if (o.is_object()) {
+                    const auto v = o.value("latencyMs", 0.0);
+                    if (std::isfinite(v) && v > 0) {
+                        m_impl->outputLatency[name] =
+                            std::clamp(static_cast<uint32_t>(v), kMinLatencyMs, kMaxLatencyMs);
+                    }
+                }
+                std::string error;
+                bool missing = false;
+                if (addOutputLocked(name, &error, &missing)) {
+                    auto* m = m_impl->findOutputMixer(name);
+                    if (m) {
+                        // Saved levels are the engine's own gain. An output that
+                        // follows Windows takes Windows' level instead: loading a
+                        // config never changes the Windows volume.
+                        m->setSoftwareLevels(master, muted);
+                        m_impl->applyOutputSettings(name, *m);
+                    }
+                } else {
+                    // Keep it: it may be unplugged right now. Dropping it here
+                    // used to delete it (and its settings) on the next autosave.
+                    if (missing) {
+                        ANNI_LOGI("mixer", "output '%s' is offline (not connected); waiting for it",
+                                  name.c_str());
+                    } else {
+                        ANNI_LOGW("mixer", "output '%s' is not available (%s); will retry", name.c_str(),
+                                  error.empty() ? "failed to open" : error.c_str());
+                    }
+                    auto& p = m_impl->pendingOutputs[name];
+                    p.master = master;
+                    p.muted = muted;
+                    p.error = error;
+                    p.offline = missing;
+                    p.failedAt = std::chrono::steady_clock::now();
+                    p.failures = 1;
+                }
+            });
+        }
+    }
+
+    if (j.contains("inputs") && j["inputs"].is_array()) {
+        std::vector<ProcessEntry> procs; // filled on first use
+        bool procsLoaded = false;
+        size_t index = 0;
+        for (const auto& i : j["inputs"]) {
+            tolerant("input #" + std::to_string(++index), [&] {
+                InputConfig ic;
+                ic.name = i.value("name", std::string{});
+                ic.type = i.value("type", "device");
+                ic.source = i.value("source", std::string{});
+                ic.denoise = i.value("denoise", false);
+                ic.volume = pctToLin(clampPct(i.value("volume", 100.0f), kMaxInputPct));
+                ic.muted = i.value("muted", false);
+                ic.eqPreset = i.value("eqPreset", std::string{});
+                ic.spatial = i.value("spatial", false);
+                ic.azimuth = i.value("azimuth", 0.0f);
+                ic.elevation = i.value("elevation", 0.0f);
+                ic.hrtfPath = i.value("hrtfPath", std::string{});
+                if (ic.source.empty()) return;
+                if (ic.name.empty()) ic.name = ic.source;
+                if (ic.type == "application" && !isExecutableName(ic.source)) {
+                    // Configs before 0.7.0 stored application inputs by process ID,
+                    // which is stale after the app restarts. Follow the app by name
+                    // instead: the running process's exe, else an input named
+                    // after its exe ("brave.exe", as the TUI named them).
+                    if (!procsLoaded) {
+                        procs = listProcesses();
+                        procsLoaded = true;
+                    }
+                    std::string exe =
+                        exeOfPid(procs, static_cast<uint32_t>(std::strtoul(ic.source.c_str(), nullptr, 10)));
+                    const std::string lname = lowerAscii(ic.name);
+                    if (exe.empty() && lname.size() > 4 && lname.compare(lname.size() - 4, 4, ".exe") == 0)
+                        exe = lname;
+                    if (!exe.empty()) {
+                        ANNI_LOGI("mixer", "input '%s' now follows %s instead of process %s", ic.name.c_str(),
+                                  exe.c_str(), ic.source.c_str());
+                        ic.source = exe;
+                    }
+                }
+                InputId iid = i.value("id", 0);
+                if (iid == 0)
+                    iid = m_impl->nextInputId.fetch_add(1);
+                else
+                    m_impl->nextInputId.store(std::max(m_impl->nextInputId.load(), (InputId)(iid + 1)));
+                m_impl->inputs[iid] = { ic, nullptr };
+            });
+        }
+    }
+
+    if (j.contains("groups") && j["groups"].is_array()) {
+        size_t index = 0;
+        for (const auto& g : j["groups"]) {
+            tolerant("group #" + std::to_string(++index), [&] {
+                GroupConfig gc;
+                gc.name = g.value("name", std::string{});
+                gc.color = g.value("color", std::string{ "#3b82f6" });
+                // Per-group cables (a cable per group, apps moved onto it by Windows
+                // per-app routing) were removed in 0.13.3. An older config keeps
+                // loading; the field is ignored and not written back.
+                if (const auto old = g.value("cable", std::string{}); !old.empty())
+                    ANNI_LOGI("mixer",
+                              "group '%s': its own cable '%s' is no longer used (removed in 0.13.3); "
+                              "apps join groups through single-cable mode",
+                              gc.name.c_str(), old.c_str());
+                gc.volume = pctToLin(clampPct(g.value("volume", 100.0f), kMaxGroupVolumePct));
+                gc.muted = g.value("muted", false);
+                if (g.contains("inputIds")) gc.inputIds = g["inputIds"].get<std::vector<InputId>>();
+                if (g.contains("outputIds")) gc.outputIds = g["outputIds"].get<std::vector<std::string>>();
+                if (g.contains("outputGains") && g["outputGains"].is_object()) {
+                    for (const auto& kv : g["outputGains"].items()) {
+                        gc.outputGains[kv.key()] =
+                            pctToLin(clampPct(kv.value().get<float>(), kMaxSendGainPct));
+                    }
+                }
+                if (g.contains("knobIndex") && !g["knobIndex"].is_null()) {
+                    gc.knobIndex = g["knobIndex"].get<int>();
+                }
+                if (gc.color.empty()) gc.color = nextColor();
+                if (gc.name.empty()) return;
+                GroupId gid = g.value("id", 0);
+                if (gid == 0)
+                    gid = m_impl->nextGroupId.fetch_add(1);
+                else
+                    m_impl->nextGroupId.store(std::max(m_impl->nextGroupId.load(), (GroupId)(gid + 1)));
+                m_impl->groups[gid] = std::move(gc);
+            });
+        }
+    }
+
+    // What was skipped is dropped by the next autosave: keep the file as it
+    // was, so nothing the user wrote is lost without a trace.
+    if (skipped > 0) {
+        std::error_code ec;
+        const auto keep = utf8Path(path + ".unreadable.json");
+        std::filesystem::copy_file(utf8Path(path), keep, std::filesystem::copy_options::overwrite_existing,
+                                   ec);
+        ANNI_LOGE("mixer",
+                  "config: %d part(s) of '%s' could not be read and were skipped; the file as it was is kept "
+                  "as '%s'",
+                  skipped, path.c_str(), ec ? "(could not copy it)" : (path + ".unreadable.json").c_str());
+    }
+
+    m_impl->rebuildLocked();
+    for (auto& kv : m_impl->outputs) {
+        if (!kv.second->running()) kv.second->start();
+    }
+    return true;
+}
+
+void AudioMixerMatrix::setAutosavePath(const std::string& path)
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    m_autosavePath = path;
+}
+
+void AudioMixerMatrix::setControlPort(uint16_t port)
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    m_controlPort = port;
+}
+
+bool AudioMixerMatrix::autosaveEnabled() const
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return !m_autosavePath.empty();
+}
+
+std::string AudioMixerMatrix::autosavePath() const
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return m_autosavePath;
+}
+
+// Mutators call this (often while holding mtx); it only flags the config as
+// dirty. autosaveLoop() writes it once things have been quiet for
+// kAutosaveDelay, outside the hot path of knob turns.
+void AudioMixerMatrix::maybeAutosave() const
+{
+    {
+        std::lock_guard<std::mutex> lk(m_impl->saveMtx);
+        m_impl->saveDirty = true;
+    }
+    m_impl->saveCv.notify_all();
+}
+
+void AudioMixerMatrix::flushAutosave()
+{
+    {
+        std::lock_guard<std::mutex> lk(m_impl->saveMtx);
+        if (!m_impl->saveDirty) return;
+        m_impl->saveDirty = false;
+    }
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    if (!m_autosavePath.empty()) saveSnapshot(m_autosavePath, snapshotNoLock());
+}
+
+void AudioMixerMatrix::autosaveLoop()
+{
+    std::unique_lock<std::mutex> lk(m_impl->saveMtx);
+    for (;;) {
+        m_impl->saveCv.wait(lk, [this] { return m_impl->saveDirty || m_impl->saveQuit; });
+        if (!m_impl->saveDirty) return; // quitting with nothing pending
+        // Keep pushing the deadline while changes keep arriving.
+        while (!m_impl->saveQuit) {
+            m_impl->saveDirty = false;
+            if (!m_impl->saveCv.wait_for(lk, kAutosaveDelay,
+                                         [this] { return m_impl->saveDirty || m_impl->saveQuit; }))
+                break;
+        }
+        bool quit = m_impl->saveQuit;
+        m_impl->saveDirty = false;
+        lk.unlock();
+        // Snapshot under the lock, write without it: retries never hold up the mixer.
+        std::string path;
+        MixerStateSnapshot snap;
+        {
+            std::lock_guard<std::recursive_mutex> mlk(m_impl->mtx);
+            path = m_autosavePath;
+            if (!path.empty()) snap = snapshotNoLock();
+        }
+        std::string why;
+        const bool ok = path.empty() || saveSnapshot(path, snap, true, &why);
+        lk.lock();
+        if (ok) {
+            if (m_impl->saveFailing) ANNI_LOGI("matrix", "autosave works again ('%s')", path.c_str());
+            m_impl->saveFailing = false;
+        } else {
+            // Never drop a change: keep it pending and try again shortly.
+            if (!m_impl->saveFailing) {
+                ANNI_LOGW("matrix", "autosave to '%s' failed (%s); retrying every 2 s", path.c_str(),
+                          why.c_str());
+            } else {
+                ANNI_LOGD("matrix", "autosave still failing: %s", why.c_str());
+            }
+            m_impl->saveFailing = true;
+            if (quit) m_impl->saveDirty = true; // still pending for flushAutosave()
+            if (!quit) {
+                m_impl->saveCv.wait_for(lk, kAutosaveRetry, [this] { return m_impl->saveQuit; });
+                m_impl->saveDirty = true;
+                continue;
+            }
+        }
+        if (quit) return;
+    }
+}
+
+} // namespace anniaudio::core

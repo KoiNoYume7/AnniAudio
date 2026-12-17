@@ -177,6 +177,18 @@ public:
         std::lock_guard<std::mutex> lk(busesMutex_);
         buses_.clear();
     }
+    bool hasGroupBus(const GroupBus* bus) const
+    {
+        std::lock_guard<std::mutex> lk(busesMutex_);
+        return std::any_of(buses_.begin(), buses_.end(),
+                           [bus](const std::shared_ptr<GroupBus>& b) { return b.get() == bus; });
+    }
+    size_t groupBusCount() const
+    {
+        std::lock_guard<std::mutex> lk(busesMutex_);
+        return buses_.size();
+    }
+    void injectDeviceLoss() { injectLoss_.store(true); }
 
     void setMasterVolume(float v);
     void setMasterMuted(bool muted);
@@ -287,6 +299,7 @@ private:
     std::atomic<float> masterPeak_{ 0.0f };
     std::atomic<float> masterRms_{ 0.0f };
     std::atomic<bool> deviceLost_{ false };
+    std::atomic<bool> injectLoss_{ false }; // injectDeviceLoss()
     std::string lastError_;
     bool deviceMissing_ = false;
 };
@@ -321,6 +334,18 @@ void OutputMixer::removeGroupBus(const GroupBus* bus)
 void OutputMixer::clearGroupBuses()
 {
     p->clearGroupBuses();
+}
+bool OutputMixer::hasGroupBus(const GroupBus* bus) const
+{
+    return p->hasGroupBus(bus);
+}
+size_t OutputMixer::groupBusCount() const
+{
+    return p->groupBusCount();
+}
+void OutputMixer::injectDeviceLoss()
+{
+    p->injectDeviceLoss();
 }
 void OutputMixer::setMasterVolume(float v)
 {
@@ -753,6 +778,7 @@ void OutputMixer::Impl::run()
         if (wait == WAIT_OBJECT_0) break;
         UINT32 padding = 0;
         HRESULT hr = renderAC_->GetCurrentPadding(&padding);
+        if (injectLoss_.exchange(false)) hr = AUDCLNT_E_DEVICE_INVALIDATED;
         if (FAILED(hr)) {
             deviceLost_.store(true);
             masterPeak_.store(0.0f);

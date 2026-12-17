@@ -41,6 +41,7 @@ struct MixerOptions {
     anniaudio::log::Level consoleLevel = anniaudio::log::Level::Info;
     bool headless = false;     // no interactive stdin commands
     bool windowsVolume = true; // outputs follow their Windows volume (--no-windows-volume)
+    bool testHooks = false;    // POST /api/test/* for the tests (--test-hooks)
 };
 
 int runMixer(const MixerOptions& opt);
