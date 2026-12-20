@@ -130,7 +130,12 @@ Audio flows one way: **inputs → groups → outputs**.
   `mixer_text.py`, the keys and `?` screen in `mixer_keys.py`), shared
   widgets and palette helpers in `widgets/`. `client.py` is the async API
   client every Python tool should use; `routing.py` holds app rules and assignment (no UI);
-  `sandbox.py` runs a throwaway mixer. See `docs/TUI.md`.
+  `sandbox.py` runs a throwaway mixer (or a safe copy of the live one);
+  `devtools.py` + `cli.py` are the developer zone (builds, start/stop with the
+  watchdog, folders) shared by the Engine view and `python -m anniaudio`;
+  `hardware_runner.py` judges the guided hardware check. **Tests never run
+  `engine start`/`restart` or `sandbox --from-live` on the user's config: they
+  start the user's own mixer.** See `docs/TUI.md`.
 - `gui/` — the GUI, WinUI 3 / C# on .NET 10 (decision in `docs/decisions/0003`),
   unpackaged with the Windows App SDK self-contained. `AnniAudio.Client` is the
   shared C# API client (`MixerApi`, `StateStream` over `/api/ws`, `LatestWins`);
@@ -189,6 +194,7 @@ cmake --build build --target anniaudio-engine --config Release
 .\anniaudio.bat              # Textual TUI (mixer + dev views); `dev` opens on Logs, `check` runs all checks
 .\anniaudioctl.exe state    # standalone CLI: state, groups, outputs, set-volume, mute, etc.
 .\stop-mixer.bat             # stop it (before rebuilding): graceful, then force after 10 s; defaults fall back
+.\anniaudio.bat build        # engine, GUI, plugin with progress; also: engine|gui status|start|stop|restart, folder, sandbox --from-live, hardware-check
 .\install-autostart.bat      # hidden-at-logon launcher via Task Scheduler task (user session, not a service; no admin). `uninstall` arg removes it
 ```
 

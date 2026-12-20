@@ -99,6 +99,7 @@ class ChecksView(View):
         Binding("a", "run_all", "Run all"),
         Binding("r", "run_failed", "Rerun failed"),
         Binding("x", "cancel", "Cancel"),
+        Binding("h", "hardware_check", "Hardware check"),
     ]
 
     def __init__(self, *, id: str | None = None) -> None:
@@ -121,6 +122,7 @@ class ChecksView(View):
             yield Button("Run all  a", id="run-all")
             yield Button("Rerun failed  r", id="run-failed")
             yield Button("Cancel  x", id="run-cancel", variant="error", disabled=True)
+            yield Button("Hardware check  h", id="run-hardware")
         with Horizontal(id="tests-bottom"):
             yield Tree("Failures", id="tests-failures", classes="panel")
             yield RichLog(id="tests-output", wrap=True, max_lines=20000, classes="panel")
@@ -130,6 +132,17 @@ class ChecksView(View):
             id="tests-hint",
             classes="hint",
         )
+
+    @on(Button.Pressed, "#run-hardware")
+    def action_hardware_check(self) -> None:
+        """The guided hardware check (real devices, done by a person)."""
+        from ..hardware_check import HardwareCheckError
+        from .hardware import HardwareCheckScreen
+
+        try:
+            self.app.push_screen(HardwareCheckScreen())
+        except HardwareCheckError as e:
+            self.app.notify(f"config/hardware-check.json: {e}", severity="error")
 
     def on_mount(self) -> None:
         table = self.query_one(DataTable)

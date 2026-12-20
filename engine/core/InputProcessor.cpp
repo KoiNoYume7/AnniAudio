@@ -645,7 +645,10 @@ void InputProcessor::Impl::run()
             deviceLost_.store(true);
             peak_.store(0.0f);
             rms_.store(0.0f);
-            ANNI_LOGE("input", "'%s': capture device lost (0x%08X)", cfg_.name.c_str(), (unsigned)hr);
+            if (deviceWentAway(hr))
+                ANNI_LOGI("input", "'%s': the device went away (0x%08X)", cfg_.name.c_str(), (unsigned)hr);
+            else
+                ANNI_LOGE("input", "'%s': capture device lost (0x%08X)", cfg_.name.c_str(), (unsigned)hr);
             break;
         }
     }

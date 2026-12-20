@@ -1,0 +1,332 @@
+# AnniAudio - system-wide audio mixer for Windows 11
+# Copyright (C) 2026 KoiNoYume7
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+
+"""The developer zone (0.13.7): processes, stopping a mixer with its
+watchdog, builds, folders, the sandbox from the live config and the command
+line. Mixers here are sandboxes or watchdogs on free ports with temporary
+folders; port 8850 and the user's files are never used."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from anniaudio import devtools
+from anniaudio.devtools import BuildProgress, Proc
+from anniaudio.paths import engine_path, repo_root
+from anniaudio.sandbox import SandboxMixer, free_port, safe_copy_of_live
+
+# -- builds ------------------------------------------------------------------------
+
+MSBUILD = """\
+  Checking Build System
+  GroupBus.cpp
+  OutputMixer.cpp
+  audio_core.vcxproj -> C:\\b\\core\\Release\\audio_core.lib
+C:\\VS\\Microsoft.CppBuild.targets(548,5): warning MSB8029: The Intermediate directory [x]
+C:\\src\\engine\\core\\a.cpp(3,1): warning C4100: 'x': unreferenced parameter [y]
+C:\\src\\engine\\third_party\\h.h(9,1): warning C4244: conversion [z]
+  MixerCommand.cpp
+C:\\src\\engine\\app\\MixerCommand.cpp(12,5): error C2065: 'y': undeclared identifier [w]
+  anniaudio-engine.vcxproj -> C:\\b\\bin\\Release\\anniaudio-engine.exe
+"""
+
+
+def test_build_progress_from_msbuild_output():
+    p = BuildProgress()
+    for line in MSBUILD.splitlines():
+        p.feed(line)
+    assert p.compiled == 3
+    assert p.projects_done == 2
+    assert p.current == "anniaudio-engine.exe"
+    assert p.errors == 1
+    # MSBuild's notes and third-party warnings are not ours to count.
+    assert p.warnings == 1
+    assert p.describe().startswith("3 file(s) compiled · 2 project(s) done")
+
+
+def test_a_build_blocked_by_a_running_program_says_so():
+    hint = devtools.locked_hint("engine", "LINK : fatal error LNK1104: cannot open file")
+    assert "mixer is running" in hint
+    assert "quit it" in devtools.locked_hint("gui", "error MSB3027: Could not copy")
+    assert devtools.locked_hint("engine", "error C2065: undeclared") == ""
+
+
+def test_the_plugin_build_links_only_when_asked():
+    linked = devtools.BuildPlugin(link=True).steps()
+    unlinked = devtools.BuildPlugin(link=False).steps()
+    if isinstance(linked, str):
+        pytest.skip(linked)
+    assert isinstance(unlinked, list)
+    assert "-p:LinkPlugin=false" not in linked[0].argv
+    assert "-p:LinkPlugin=false" in unlinked[0].argv
+    assert linked[0].argv[2].endswith("AnniAudioMixerPlugin.csproj")
+
+
+# -- folders -----------------------------------------------------------------------
+
+
+def test_folders_follow_the_overrides(monkeypatch, tmp_path):
+    monkeypatch.setenv("ANNIAUDIO_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setenv("ANNIAUDIO_DATA_DIR", str(tmp_path / "data"))
+    f = devtools.folders()
+    assert f["config"] == tmp_path / "cfg"
+    assert f["logs"] == tmp_path / "data" / "logs"
+    assert f["repo"] == repo_root()
+    opened: list[str] = []
+    assert "does not exist" in devtools.open_folder(f["logs"], opened.append)
+    assert opened == []
+    (tmp_path / "cfg").mkdir()
+    assert devtools.open_folder(f["config"], opened.append).startswith("opened")
+    assert opened == [str(tmp_path / "cfg")]
+
+
+# -- processes ---------------------------------------------------------------------
+
+
+def test_processes_know_their_parents():
+    me = next(p for p in devtools.processes() if p.pid == os.getpid())
+    assert me.ppid == os.getppid()
+    assert me.exe.lower().startswith("python")
+
+
+def test_watchdog_of():
+    procs = [
+        Proc(10, 1, "anniaudio-engine.exe"),  # a watchdog
+        Proc(11, 10, "anniaudio-engine.exe"),  # its engine
+        Proc(12, 5, "anniaudio-engine.exe"),  # an engine started alone
+        Proc(5, 1, "python.exe"),
+    ]
+    assert devtools.watchdog_of(11, procs) == procs[0]
+    assert devtools.watchdog_of(12, procs) is None
+    assert devtools.watchdog_of(99, procs) is None
+
+
+class Watched:
+    """`anniaudio-engine watch` on a free port with an empty temporary config:
+    no devices, --no-fallback (the Windows defaults are never touched)."""
+
+    def __init__(self) -> None:
+        self.port = free_port()
+        self.dir = Path(tempfile.mkdtemp(prefix="anniaudio-devtools-"))
+        cfg = self.dir / "config" / "mixers" / "watch.json"
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text(json.dumps({"inputs": [], "groups": [], "outputs": []}))
+        self.proc = subprocess.Popen(
+            [
+                str(engine_path()),
+                "watch",
+                str(cfg),
+                "--port",
+                str(self.port),
+                "--headless",
+                "--no-windows-volume",
+                "--no-fallback",
+                "--log-file",
+                str(self.dir / "mixer.log"),
+            ],
+            cwd=self.dir,
+            env=os.environ
+            | {
+                "ANNI_ROOT": str(repo_root()),
+                "ANNIAUDIO_CONFIG_DIR": str(self.dir / "config"),
+                "ANNIAUDIO_DATA_DIR": str(self.dir / "data"),
+            },
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+
+    def close(self) -> None:
+        for pid in {p.pid for p in devtools.processes() if p.ppid == self.proc.pid} | {
+            self.proc.pid
+        }:
+            devtools.kill(pid)
+
+
+@pytest.fixture
+def watched():
+    w = Watched()
+    try:
+        assert devtools.wait_up(w.port, 15), "the watched engine did not start"
+        yield w
+    finally:
+        w.close()
+
+
+def gone(pids: list[int]) -> bool:
+    alive = {p.pid for p in devtools.processes()}
+    return not any(p in alive for p in pids)
+
+
+def test_status_names_the_engine_and_its_watchdog(watched):
+    st = devtools.mixer_status(watched.port)
+    assert st.watchdog == watched.proc.pid
+    assert st.pid and st.pid != st.watchdog
+    assert f"watchdog pid {st.watchdog}" in st.describe()
+
+
+def test_stop_ends_the_watchdog_too(watched):
+    st = devtools.mixer_status(watched.port)
+    lines: list[str] = []
+    assert devtools.stop_mixer(watched.port, 10, lines.append)
+    assert gone([st.pid, st.watchdog]), lines
+    assert watched.proc.wait(5) == 0, "the watchdog did not end cleanly"
+
+
+def test_a_forced_stop_is_not_undone_by_the_watchdog(watched):
+    """Before 0.13.7 a stop that had to kill ended the engine alone; the
+    watchdog took that for a crash and started it again."""
+    st = devtools.mixer_status(watched.port)
+    assert devtools.stop_mixer(watched.port, 0.5, lambda _: None, graceful=False)
+    deadline = time.monotonic() + 4  # the watchdog restarts a crash after 1 s
+    while time.monotonic() < deadline:
+        assert devtools.health(watched.port) is None, "the mixer came back"
+        time.sleep(0.25)
+    assert gone([st.pid, st.watchdog])
+
+
+def test_stop_leaves_other_engines_alone(sandbox, watched):
+    devtools.stop_mixer(watched.port, 10, lambda _: None)
+    assert devtools.health(sandbox.port) is not None
+
+
+def test_stop_with_nothing_running_is_fine():
+    lines: list[str] = []
+    assert devtools.stop_mixer(free_port(), 1, lines.append)
+    assert "nothing to stop" in lines[0]
+
+
+# -- sandbox from the live config --------------------------------------------------
+
+LIVE = {
+    "controlPort": 8850,
+    "bindAddress": "0.0.0.0",
+    "apiKey": "secret",
+    "running": True,
+    "inputs": [],
+    "groups": [
+        {
+            "id": 1,
+            "name": "Music",
+            "volume": 70,
+            "inputIds": [],
+            "outputIds": ["zz AnniAudio unplugged test speakers"],
+        }
+    ],
+    "outputs": [
+        {
+            "name": "zz AnniAudio unplugged test speakers",
+            "master": 80,
+            "muted": False,
+            "windowsVolume": True,
+            "latencyMs": 0,
+        }
+    ],
+    "singleCable": {
+        "device": "Line 1 (Virtual Audio Cable)",
+        "defaultGroup": "Music",
+        "restoreDefault": "Speakers",
+    },
+    "micPath": {"group": "Mic", "output": "Line 2", "capture": "Line 2", "restoreDefault": ""},
+}
+
+
+def test_safe_copy_of_live():
+    out, notes = safe_copy_of_live(LIVE)
+    o = out["outputs"][0]
+    assert o["muted"] and o["master"] == 0 and not o["windowsVolume"] and o["latencyMs"] == 200
+    assert out["singleCable"]["device"] == "" and out["micPath"]["group"] == ""
+    for key in ("controlPort", "bindAddress", "apiKey", "running"):
+        assert key not in out
+    assert out["groups"] == LIVE["groups"]
+    assert LIVE["outputs"][0]["master"] == 80, "the live config itself is not changed"
+    assert len(notes) == 3
+
+
+def test_a_sandbox_from_the_live_config_starts_safe(tmp_path, monkeypatch):
+    live = tmp_path / "AnniAudio" / "mixers" / "main.json"
+    live.parent.mkdir(parents=True)
+    live.write_text(json.dumps(LIVE), encoding="utf-8")
+    (tmp_path / "AnniAudio" / "scenes").mkdir()
+    (tmp_path / "AnniAudio" / "scenes" / "quiet.json").write_text("{}", encoding="utf-8")
+    before = live.read_bytes()
+    sb, notes = SandboxMixer.from_live(live)
+    with sb:
+        st = httpx.get(sb.base_url + "/api/state", timeout=5).json()  # no API key needed
+        o = st["outputs"][0]
+        assert o["muted"] and round(o["master"]) == 0 and not o["windowsVolume"]
+        assert [g["name"] for g in st["groups"]] == ["Music"]
+        sc = httpx.get(sb.base_url + "/api/single-cable", timeout=5).json()
+        assert not sc["enabled"]
+        assert (sb.scenes_dir / "quiet.json").exists()
+        assert sb.port != 8850
+    assert live.read_bytes() == before, "the live config was written"
+    assert any("scenes copied" in n for n in notes)
+
+
+# -- the command line --------------------------------------------------------------
+
+
+def cli(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "anniaudio", *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        cwd=repo_root(),
+        env=os.environ | {"PYTHONIOENCODING": "utf-8"},
+    )
+
+
+def test_cli_engine_status_on_a_free_port():
+    r = cli("engine", "status", "--port", str(free_port()))
+    assert r.returncode == 0 and "no mixer answers" in r.stdout
+
+
+def test_cli_engine_status_names_the_watchdog(watched):
+    r = cli("engine", "status", "--port", str(watched.port))
+    assert f"watchdog pid {watched.proc.pid}" in r.stdout
+
+
+def test_cli_stop(watched):
+    """`engine stop` ends the mixer and its watchdog. (`engine start` is never
+    run by a test: it starts the user's own mixer from their main.json.)"""
+    r = cli("engine", "stop", "--port", str(watched.port))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert devtools.health(watched.port) is None
+
+
+def test_cli_rejects_unknown_things():
+    assert cli("engine", "bogus").returncode == 2
+    assert cli("build", "bogus").returncode == 2
+    assert cli("folder", "bogus").returncode == 2
+    r = cli("folder")
+    assert r.returncode == 0 and "config" in r.stdout and "logs" in r.stdout

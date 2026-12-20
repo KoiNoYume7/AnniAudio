@@ -198,6 +198,16 @@ private:
     std::atomic<int64_t> last_{ 0 };
 };
 
+// A device that went away the normal way: unplugged, switched off, a
+// Bluetooth profile change, or the Windows audio service restarting. Logged
+// at info, not as an error (until 0.13.7 every unplug logged an error); the
+// maintenance pass reopens the device when it is back. Other failures are
+// errors.
+inline bool deviceWentAway(HRESULT hr)
+{
+    return hr == AUDCLNT_E_DEVICE_INVALIDATED || hr == AUDCLNT_E_SERVICE_NOT_RUNNING;
+}
+
 // The QueryPerformanceCounter clock in 100 ns units: the clock WASAPI uses for
 // its timestamps (u64QPCPosition, IAudioClock::GetPosition).
 inline int64_t qpcNow100ns()

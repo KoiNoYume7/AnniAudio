@@ -16,12 +16,15 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Engine view: the mixer process: build, start/stop/restart, sandbox."""
+"""Engine view: the developer zone. Build the engine, GUI and plugin (with
+progress), start/stop/restart the mixer and the GUI, sandboxes (empty or a
+safe copy of the live config), open folders, restart the TUI. The commands
+live in devtools.py and are the same from `python -m anniaudio` (docs/TUI.md).
+"""
 
 from __future__ import annotations
 
 import asyncio
-import subprocess
 from collections.abc import Callable
 from datetime import datetime
 from typing import ClassVar
@@ -34,11 +37,11 @@ from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, RichLog, Static
 
-from .. import checks
-from ..client import MixerClient, MixerUnavailable
-from ..mixer_process import find_mixer_processes, kill, start_mixer
+from .. import devtools
+from ..checks import FAILED, PASSED, WARNING
+from ..mixer_process import start_mixer
 from ..paths import engine_path, live_config_path
-from ..widgets.confirm import ConfirmScreen
+from ..widgets.confirm import ConfirmScreen, PickScreen
 from ..widgets.steady import SteadyStatic
 from ..widgets.style import format_uptime
 from .base import View
@@ -48,26 +51,50 @@ INTERRUPT_WARNING = (
     "(state is autosaved, nothing is lost)."
 )
 
+# (section, [(button id, label, key)]); the keys are the bindings below.
+BUTTONS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
+    ("BUILD", (("p-build", "Engine  b", "b"), ("p-build-gui", "GUI  g", "g"),
+               ("p-build-plugin", "Plugin  p", "p"))),
+    ("MIXER", (("p-start", "Start  s", "s"), ("p-stop", "Stop  S", "S"),
+               ("p-restart", "Restart  R", "R"))),
+    ("GUI", (("p-gui-start", "Start  u", "u"), ("p-gui-quit", "Quit  U", "U"))),
+    ("SANDBOX", (("p-sandbox", "Empty  x", "x"), ("p-sandbox-live", "From live  X", "X"))),
+    ("MORE", (("p-folders", "Folders  f", "f"), ("p-restart-tui", "Restart TUI  ^r", "ctrl+r"))),
+)  # fmt: skip
+
 
 class ProcessView(View):
     FOCUS = "#p-build"
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("b", "build", "Build"),
+        Binding("b", "build('engine')", "Build"),
+        Binding("g", "build('gui')", "Build GUI", show=False),
+        Binding("p", "build('plugin')", "Build plugin", show=False),
         Binding("s", "start", "Start"),
         Binding("S", "stop", "Stop"),
         Binding("R", "restart", "Restart"),
+        Binding("u", "gui_start", "GUI", show=False),
+        Binding("U", "gui_quit", "Quit GUI", show=False),
         Binding("x", "sandbox", "Sandbox"),
+        Binding("X", "sandbox_live", "From live", show=False),
+        Binding("f", "folders", "Folders"),
+        Binding("ctrl+r", "restart_tui", "Restart TUI", show=False),
     ]
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="proc-top"):
             yield SteadyStatic(id="proc-info", classes="panel")
             with Vertical(id="proc-buttons"):
-                yield Button("Build  b", id="p-build", variant="primary")
-                yield Button("Start  s", id="p-start", variant="success")
-                yield Button("Stop  S", id="p-stop", variant="error")
-                yield Button("Restart  R", id="p-restart", variant="warning")
-                yield Button("Sandbox  x", id="p-sandbox")
+                for section, buttons in BUTTONS:
+                    yield Static(section, classes="proc-section")
+                    with Horizontal(classes="proc-row"):
+                        for bid, label, _ in buttons:
+                            yield Button(
+                                label,
+                                id=bid,
+                                variant="primary" if bid == "p-build" else "default",
+                                compact=True,
+                            )
+        yield Static(id="proc-progress")
         yield RichLog(id="proc-output", wrap=True, max_lines=5000, classes="panel")
 
     def on_mount(self) -> None:
@@ -77,6 +104,14 @@ class ProcessView(View):
             self.watch(self.app, attr, lambda *_: self.refresh_info(), init=False)
         self.set_interval(3, self.refresh_info)
         self.refresh_info()
+
+    @on(Button.Pressed)
+    async def _button(self, event: Button.Pressed) -> None:
+        keys = {bid: key for _, buttons in BUTTONS for bid, _, key in buttons}
+        key = keys.get(event.button.id or "")
+        action = next((b.action for b in self.BINDINGS if b.key == key), None)  # type: ignore[union-attr]
+        if action:
+            await self.run_action(action)
 
     def say(self, text: str, tone: str = "") -> None:
         """Write a line to the output; ``tone`` is a palette role name or empty."""
@@ -94,6 +129,12 @@ class ProcessView(View):
             Text(text, style=styles.get(tone, t.foreground))
         )
 
+    def say_from_thread(self, text: str, tone: str = "") -> None:
+        self.app.call_from_thread(self.say, text, tone)
+
+    def progress(self, text: str) -> None:
+        self.query_one("#proc-progress", Static).update(Text(text, style=self.tones.muted))
+
     def on_theme_changed(self) -> None:
         self.refresh_info()
 
@@ -102,7 +143,8 @@ class ProcessView(View):
 
     @work(exclusive=True, group="proc-info", exit_on_error=False)
     async def _refresh_info(self) -> None:
-        procs = await asyncio.to_thread(find_mixer_processes)
+        live = await asyncio.to_thread(devtools.mixer_status, self._live_port())
+        guis = await asyncio.to_thread(devtools.gui_processes)
         app = self.anni
         tn = self.tones
         h = app.health
@@ -130,10 +172,19 @@ class ProcessView(View):
                 row("PROBLEMS" if n == 0 else "", p, tn.warning)
         else:
             row("API", "not reachable", tn.error)
-        if procs:
-            row("PROCESSES", ", ".join(f"pid {p.pid} ({p.memory_kb // 1024} MB)" for p in procs))
+        if live.pid:
+            wd = f"watchdog pid {live.watchdog}" if live.watchdog else "no watchdog"
+            tone = tn.success if live.watchdog else tn.warning
+            row("LIVE", f"engine pid {live.pid} · {wd}", tone)
         else:
-            row("PROCESSES", "no engine running", tn.faint)
+            row("LIVE", f"no mixer on :{live.port}", tn.faint)
+        if live.others:
+            row("OTHERS", f"engine pids {live.others} (sandboxes, tests)", tn.faint)
+        row(
+            "GUI",
+            "running, pid " + ", ".join(str(p.pid) for p in guis) if guis else "not running",
+            tn.foreground if guis else tn.faint,
+        )
         if exe.exists():
             built = datetime.fromtimestamp(exe.stat().st_mtime)
             row("BINARY", str(exe), extra=f"built {built:%Y-%m-%d %H:%M}")
@@ -145,117 +196,72 @@ class ProcessView(View):
             row("SANDBOX", f"running on :{sb.port} ({sb.dir})", tn.accent)
         self.query_one("#proc-info", Static).update(grid)
 
-    # -- build -------------------------------------------------------------
-    @on(Button.Pressed, "#p-build")
-    def action_build(self) -> None:
-        self._build()
+    # -- builds --------------------------------------------------------------
+    def action_build(self, target: str) -> None:
+        self._build(target)
 
     @work(exclusive=True, group="proc-action", exit_on_error=False)
-    async def _build(self) -> bool:
-        suite = checks.BuildMixer()
-        steps = suite.steps()
-        if isinstance(steps, str):
-            self.say(steps, "error")
-            return False
-        step = steps[0]
-        self.say(f"$ {' '.join(step.argv)}", "head")
-        proc = await asyncio.create_subprocess_exec(
-            *step.argv,
-            cwd=step.cwd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            stdin=asyncio.subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        lines = []
-        assert proc.stdout is not None
-        async for raw in proc.stdout:
-            line = raw.decode("utf-8", errors="replace").rstrip()
-            lines.append(line)
+    async def _build(self, target: str) -> bool:
+        self.say(f"Building the {target}…", "head")
+
+        def line(text: str) -> None:
             tone = (
                 "error"
-                if ": error" in line or "error " in line
+                if ": error" in text or "error " in text
                 else "warn"
-                if "warning" in line
+                if "warning" in text
                 else "dim"
             )
-            self.say(line, tone)
-        code = await proc.wait()
-        res = suite.evaluate([checks.StepOutcome(step, code, "\n".join(lines))])
-        self.say(res.summary, {"passed": "ok", "warning": "warn"}.get(res.status, "bad"))
-        for f in res.failures[:20]:
-            self.say(f"  {f.detail}", "error" if res.status == "failed" else "warn")
-        self.refresh_info()
-        return res.status == "passed"
+            self.say_from_thread(text, tone)
 
-    # -- start / stop ----------------------------------------------------------
+        def progress(p: devtools.BuildProgress) -> None:
+            self.app.call_from_thread(self.progress, f"{target}: {p.describe()}")
+
+        res = await asyncio.to_thread(devtools.run_build, target, line, progress)
+        self.progress(f"{target}: {res.status} · {res.summary}")
+        self.say(res.summary, {PASSED: "ok", WARNING: "warn"}.get(res.status, "bad"))
+        for f in res.failures[:20]:
+            self.say(f"  {f.detail}", "error" if res.status == FAILED else "warn")
+        self.refresh_info()
+        return res.status != FAILED
+
+    # -- the mixer ---------------------------------------------------------------
     def _live_port(self) -> int:
         return self.anni.live_target.port
 
-    @on(Button.Pressed, "#p-start")
     def action_start(self) -> None:
         self._start()
 
     @work(exclusive=True, group="proc-action", exit_on_error=False)
     async def _start(self) -> None:
         port = self._live_port()
-        async with MixerClient(port=port, timeout=1) as c:
-            try:
-                h = await c.health()
-                self.say(f"Mixer already running (pid {h.pid}) on :{port}.", "warn")
-                return
-            except MixerUnavailable:
-                pass
+        if await asyncio.to_thread(devtools.health, port) is not None:
+            self.say(f"A mixer already answers on :{port}.", "warn")
+            return
+        await self._start_and_wait(port)
+
+    async def _start_and_wait(self, port: int) -> None:
         try:
             p = await asyncio.to_thread(start_mixer, port)
         except FileNotFoundError as e:
             self.say(str(e), "error")
             return
-        self.say(f"Started the engine (pid {p.pid}), waiting for the API…")
-        if await self._wait_up(port, 15):
-            self.say("Mixer is up.", "ok")
+        self.say(f"Started the watchdog (pid {p.pid}); waiting for the API…")
+        if await asyncio.to_thread(devtools.wait_up, port, 15):
+            st = await asyncio.to_thread(devtools.mixer_status, port)
+            self.say(f"Up: {st.describe()}.", "ok")
         else:
-            self.say("Mixer did not answer within 15 s; check the Logs view ('Log file').", "bad")
+            self.say("The mixer did not answer within 15 s; see Logs → Log file.", "bad")
         self.refresh_info()
 
-    async def _wait_up(self, port: int, seconds: float) -> bool:
-        async with MixerClient(port=port, timeout=1) as c:
-            for _ in range(int(seconds * 4)):
-                try:
-                    await c.health()
-                    return True
-                except MixerUnavailable:
-                    await asyncio.sleep(0.25)
-        return False
-
     async def _stop_live(self) -> bool:
-        port = self._live_port()
-        async with MixerClient(port=port, timeout=2) as c:
-            try:
-                h = await c.health()
-            except MixerUnavailable:
-                self.say("No mixer answering on the live port.", "warn")
-                return True
-            try:
-                await c.shutdown()
-                self.say(f"Asked pid {h.pid} to shut down…")
-            except Exception as e:
-                self.say(f"Graceful shutdown failed ({e}); killing pid {h.pid}.", "warn")
-                await asyncio.to_thread(kill, h.pid)
-            for _ in range(40):
-                await asyncio.sleep(0.25)
-                if not any(p.pid == h.pid for p in await asyncio.to_thread(find_mixer_processes)):
-                    self.say("Mixer stopped.", "ok")
-                    return True
-            self.say(f"Still running after 10 s; killing pid {h.pid}.", "warn")
-            await asyncio.to_thread(kill, h.pid)
-            return True
+        return await asyncio.to_thread(
+            devtools.stop_mixer, self._live_port(), 10.0, self.say_from_thread
+        )
 
-    @on(Button.Pressed, "#p-stop")
     def action_stop(self) -> None:
         self._confirm_then(f"Stop the live mixer?\n\n{INTERRUPT_WARNING}", "Stop", self._stop)
 
-    @on(Button.Pressed, "#p-restart")
     def action_restart(self) -> None:
         self._confirm_then(
             f"Restart the live mixer?\n\n{INTERRUPT_WARNING}", "Restart", self._restart
@@ -275,27 +281,54 @@ class ProcessView(View):
 
     @work(exclusive=True, group="proc-action", exit_on_error=False)
     async def _restart(self) -> None:
-        await self._stop_live()
+        if await self._stop_live():
+            await self._start_and_wait(self._live_port())
+
+    # -- the GUI -----------------------------------------------------------------
+    def action_gui_start(self) -> None:
+        self._gui("start")
+
+    def action_gui_quit(self) -> None:
+        self._gui("quit")
+
+    @work(exclusive=True, group="proc-gui", exit_on_error=False)
+    async def _gui(self, what: str) -> None:
+        port = self._live_port()
         try:
-            p = await asyncio.to_thread(start_mixer, self._live_port())
-        except FileNotFoundError as e:
+            if what == "start":
+                p = await asyncio.to_thread(devtools.start_gui, port)
+                self.say(f"Started the GUI (pid {p.pid}); a running one just comes forward.", "ok")
+            else:
+                code = await asyncio.to_thread(devtools.quit_gui, port)
+                self.say("Asked the GUI to quit." + (f" (exit {code})" if code else ""), "ok")
+        except (FileNotFoundError, OSError) as e:
             self.say(str(e), "error")
-            return
-        self.say(f"Started the engine (pid {p.pid})…")
-        ok = await self._wait_up(self._live_port(), 15)
-        self.say(
-            "Mixer is up." if ok else "Mixer did not come back; see Logs → Log file.",
-            "ok" if ok else "bad",
-        )
         self.refresh_info()
 
+    # -- folders and the TUI -------------------------------------------------------
+    @work(exclusive=True, group="proc-dialog", exit_on_error=False)
+    async def action_folders(self) -> None:
+        folders = devtools.folders()
+        name = await self.app.push_screen_wait(
+            PickScreen("Open a folder", [(f"{n:10} {p}", n) for n, p in folders.items()])
+        )
+        if name:
+            self.say(devtools.open_folder(folders[name]))
+
+    def action_restart_tui(self) -> None:
+        from ..__main__ import RESTART
+
+        self.app.exit(return_code=RESTART)
+
     # -- sandbox -------------------------------------------------------------
-    @on(Button.Pressed, "#p-sandbox")
     def action_sandbox(self) -> None:
-        self._toggle_sandbox()
+        self._toggle_sandbox(False)
+
+    def action_sandbox_live(self) -> None:
+        self._toggle_sandbox(True)
 
     @work(exclusive=True, group="proc-action", exit_on_error=False)
-    async def _toggle_sandbox(self) -> None:
+    async def _toggle_sandbox(self, from_live: bool) -> None:
         from ..app import Target
         from ..sandbox import SandboxError, SandboxMixer
 
@@ -306,18 +339,21 @@ class ProcessView(View):
             code = await asyncio.to_thread(app.sandbox.stop)
             app.sandbox = None
             self.say(f"Sandbox stopped (exit {code}).")
-        else:
-            sb = SandboxMixer()
-            try:
-                await asyncio.to_thread(sb.start)
-            except (SandboxError, FileNotFoundError) as e:
-                self.say(f"Sandbox failed: {e}", "error")
-                return
-            app.sandbox = sb
-            self.say(
-                f"Sandbox running on :{sb.port} "
-                "(empty config, nothing audible until you add outputs).",
-                "sandbox",
-            )
-            await app.switch_target(Target("sandbox", sb.port))
+            self.refresh_info()
+            return
+        try:
+            if from_live:
+                sb, notes = SandboxMixer.from_live()
+            else:
+                sb, notes = SandboxMixer(), ["empty config, nothing audible until you add outputs"]
+            await asyncio.to_thread(sb.start)
+        except (SandboxError, FileNotFoundError) as e:
+            self.say(f"Sandbox failed: {e}", "error")
+            return
+        app.sandbox = sb
+        where = " from the live config" if from_live else ""
+        self.say(f"Sandbox running on :{sb.port}{where}:", "sandbox")
+        for n in notes:
+            self.say(f"  {n}", "sandbox")
+        await app.switch_target(Target("sandbox", sb.port))
         self.refresh_info()

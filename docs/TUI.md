@@ -24,6 +24,19 @@ other connected client (Loupedeck, CLI, a second TUI).
 .\anniaudio.bat check api tui    # only some suites: lint build gui unit dsp api tui gui-tests
 ```
 
+The developer zone's commands work without the TUI too (PowerShell, CI); each
+does what the Engine view's key does:
+
+```powershell
+.\anniaudio.bat build                    # engine, GUI and plugin (or: build engine gui plugin)
+.\anniaudio.bat build plugin --no-link   # the plugin without reloading it in Logi Options+
+.\anniaudio.bat engine status            # live engine and watchdog pids (also start stop restart)
+.\anniaudio.bat gui status               # also start stop restart
+.\anniaudio.bat folder                   # list the folders; folder logs opens one in Explorer
+.\anniaudio.bat sandbox --from-live      # the TUI on a safe copy of your mixer (see Sandbox)
+.\anniaudio.bat hardware-check           # the guided hardware check, in the console
+```
+
 The launcher runs from a virtual environment in `.venv` (Python 3.11+). On
 first start it creates it and installs the shared Anni package and AnniAudio
 into it, both editable. The Anni repository must sit next to this one
@@ -73,6 +86,51 @@ outputs, so nothing is audible until you add one. The API tests use the same
 sandbox (outputs muted at 0 %). Assigning new apps (`n` and app rules) and
 anything that changes Windows settings (default devices) only happen on the
 live mixer.
+
+A sandbox **from the live config** (Engine view `X`, or `anniaudio.bat
+sandbox --from-live`) starts from a copy of your `main.json` (read, never
+written) and your scenes, to try something on your real setup without
+touching it. Its devices are opened for real, so the copy is made safe:
+every output muted at 0 %, not following the Windows volume, at 200 ms
+latency (a low latency could change the device period the live mixer uses);
+one-cable mode and the mic path off (they change Windows default devices);
+no control port, bind address or API key. Inputs, groups, routing, DSP and
+levels are kept. The Engine view lists what it changed.
+
+## Developer zone
+
+The **Engine** view (`4`) holds the developer's tools, in rows of buttons
+with their keys:
+
+| Row | Keys |
+|---|---|
+| Build | `b` engine, `g` GUI, `p` plugin (linked and reloaded in Logi Options+). The line above the output shows progress: files compiled, projects done, the current one, errors and warnings (from MSBuild's output; how many files a build compiles is not known beforehand). A build whose output is in use says so: the running mixer locks the engine exe, the GUI its folder |
+| Mixer | `s` start (under the watchdog), `S` stop, `R` restart; stop and restart ask first. Stop asks the engine to shut down; if it has not after 10 s it ends the watchdog first and then the engine (until 0.13.7 it killed the engine alone, and the watchdog started it again) |
+| GUI | `u` start (a running one comes forward), `U` quit |
+| Sandbox | `x` an empty sandbox, `X` one from the live config (see Sandbox); the same key stops it |
+| More | `f` open a folder in Explorer (config, logs, data, build output, repo, GUI build, CMake build), `Ctrl+R` restart the TUI (a fresh interpreter: changed Python code is picked up) |
+
+The panel names the live engine and its watchdog by pid, other engine
+processes (sandboxes, tests) and the GUI's processes.
+
+### Hardware check
+
+The **Checks** view's `h` starts the guided hardware check: what no
+automatic test can cover (Bluetooth headphones off and on, a call in headset
+mode, USB unplugging, sleep and wake, a restart of the Windows audio service),
+one step at a time. Each step says what it needs and what to do; for a step
+about one device you pick its output first. `Enter` starts the step (the
+runner notes how the mixer is now), you do it, `d` says you are done; `s`
+skips a step, `Esc` stops. The runner watches the mixer the TUI is pointed at,
+**read-only** (state, health, error logs), and judges each expectation
+itself: the output goes offline in time, plays again **with every group
+routed to it**, the Automatic output follows, the inputs come back, the
+engine did not restart, nothing is left failing, nothing logged an error.
+Times for coming back count from when you say you are done, so a PC asleep
+for an hour is fine. It never plays a sound or changes the mixer. The report
+goes to `%LOCALAPPDATA%\AnniAudio\hardware-check\`. The steps are data:
+`config/hardware-check.json`. `anniaudio.bat hardware-check` runs the same
+check in a console.
 
 ## Mixer view keys
 
@@ -204,7 +262,10 @@ is reported, not retried.
 | `models.py` | Typed, tolerant views of the API JSON |
 | `routing.py` | App rules and assigning new apps, the normal way (no UI) |
 | `checks.py` | Test/build suites shared by the Checks view and `check` |
-| `sandbox.py` | `SandboxMixer` used by tests and the Engine view |
+| `sandbox.py` | `SandboxMixer` used by tests and the Engine view; the safe copy of the live config |
+| `devtools.py` | The developer zone without UI: processes (engine, watchdog, GUI), stopping a mixer with its watchdog, builds and their progress, folders |
+| `cli.py` | `python -m anniaudio build/engine/gui/folder/hardware-check` |
+| `hardware_check.py`, `hardware_runner.py` | The hardware check's steps (data) and the runner: judging a step from snapshots, the read-only watcher, the report; the screen is `views/hardware.py` |
 | `mixer_process.py` | Find / start / kill the live mixer |
 | `app.py`, `app.tcss` | `AnniAudioApp` shell: top bar, sidebar, view switching, connection |
 | `views/` | One module per view; `base.View` is their common base. The Mixer view is split: `mixer.py` (`MixerView`, the dialogs for groups, inputs, apps and scenes), `mixer_modes.py` (one-cable mode, mic path, latency, sound test, the Automatic output's device), `mixer_tables.py` (tables, details panel, data flow, selection, levels), `mixer_text.py` (no widgets: rows, the overlay, and the words for state) and `mixer_keys.py` (the keys and the `?` screen) |

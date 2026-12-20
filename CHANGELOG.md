@@ -16,6 +16,41 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.7] - unreleased
+
+The TUI's developer zone, the same commands from PowerShell, and the guided
+hardware check. Build progress comes from MSBuild's output; switching to
+Ninja and building in the background stay ideas (`docs/IDEAS.md`).
+
+### Fixed
+- **Every unplugged device logged an error.** A device that goes away the
+  normal way (unplugged, switched off, a Bluetooth profile change, the Windows
+  audio service restarting) is now logged at info; other failures stay errors.
+  Found by the hardware check's runner on its first run.
+- **Stopping the mixer from the TUI could leave it running.** When the engine
+  did not stop within 10 s the TUI killed it alone; the watchdog took that
+  for a crash and started it again. Stop now ends the watchdog first.
+- The Engine view listed every engine process (sandboxes and tests too) as if
+  they were the mixer; it now names the live engine, its watchdog and the
+  others.
+
+### Added
+- **Engine view:** build the engine, the GUI and the plugin with progress
+  (files compiled, projects done, errors, warnings), and say so when a running
+  program locks the output; start, stop and restart the mixer and the GUI;
+  open the config, log, data and build folders; restart the TUI (`Ctrl+R`).
+- **A sandbox from the live config** (`X`): a copy of `main.json` and the
+  scenes, made safe (outputs muted at 0 %, no Windows volume, 200 ms latency,
+  one-cable mode and mic path off, no port or API key).
+- **The guided hardware check** (Checks view `h`): one step of
+  `config/hardware-check.json` at a time; it watches the mixer read-only and
+  judges each expectation (an output that comes back must play every group
+  routed to it), then writes a report to
+  `%LOCALAPPDATA%\AnniAudio\hardware-check\`.
+- **The same from PowerShell and CI:** `anniaudio.bat build`, `engine`,
+  `gui`, `folder`, `sandbox [--from-live]`, `hardware-check`.
+- Six mutations for these fixes and guards (one in the engine).
+
 ## [0.13.6] - unreleased
 
 The TUI's Mixer view says what is wrong, and its key screen is readable: no

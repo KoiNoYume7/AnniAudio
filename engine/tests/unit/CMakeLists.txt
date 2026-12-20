@@ -31,6 +31,7 @@ add_executable(anniaudio-unit-tests
     test_sweep_finder.cpp
     test_default_fallback.cpp
     test_output_follow.cpp
+    test_audio_utils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../app/AppPaths.cpp)
 target_include_directories(anniaudio-unit-tests PRIVATE . ../../app)
 target_link_libraries(anniaudio-unit-tests PRIVATE audio_server audio_core audio_dsp)

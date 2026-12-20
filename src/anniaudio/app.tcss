@@ -370,16 +370,56 @@ MixerView.offline #mx-offline { display: block; }
 }
 
 #proc-buttons {
-    width: 28;
+    width: 52;
     height: auto;
 }
 
-#proc-buttons Button {
-    width: 100%;
+.proc-section {
+    color: $text-muted;
+    text-style: bold;
+}
+
+.proc-row {
+    height: auto;
     margin-bottom: 1;
 }
 
+.proc-row Button {
+    width: 1fr;
+    height: 1;
+    min-width: 8;
+    margin-right: 1;
+}
+
+#proc-progress {
+    height: 1;
+    padding: 0 2;
+}
+
 #proc-output { height: 1fr; }
+
+/* ── Hardware check ──────────────────────────────────── */
+
+#hw-box {
+    height: 1fr;
+    padding: 1 2;
+}
+
+#hw-body {
+    height: auto;
+    margin-bottom: 1;
+}
+
+#hw-outputs {
+    height: auto;
+    max-height: 10;
+    border: round $panel;
+    margin-bottom: 1;
+}
+
+#hw-results-box {
+    height: 1fr;
+}
 
 /* ── Events ──────────────────────────────────────────── */
 

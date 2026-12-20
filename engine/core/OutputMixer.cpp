@@ -794,7 +794,10 @@ void OutputMixer::Impl::run()
             deviceLost_.store(true);
             masterPeak_.store(0.0f);
             masterRms_.store(0.0f);
-            ANNI_LOGE("output", "'%s': render device lost (0x%08X)", outputName_.c_str(), (unsigned)hr);
+            if (deviceWentAway(hr))
+                ANNI_LOGI("output", "'%s': the device went away (0x%08X)", outputName_.c_str(), (unsigned)hr);
+            else
+                ANNI_LOGE("output", "'%s': render device lost (0x%08X)", outputName_.c_str(), (unsigned)hr);
             break;
         }
         if (wait == WAIT_OBJECT_0 + 1) processRender();

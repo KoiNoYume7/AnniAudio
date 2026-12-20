@@ -39,7 +39,7 @@ from typing import Any
 
 import httpx
 
-from .paths import engine_path, repo_root
+from .paths import engine_path, live_config_path, repo_root
 
 
 class SandboxError(RuntimeError):
@@ -50,6 +50,45 @@ def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+# The latency a copy of the live config gets: the whole device buffer. A low
+# latency can open a device with short periods, and the period is shared by
+# every stream on the device, the live mixer's included.
+SAFE_LATENCY_MS = 200
+
+
+def safe_copy_of_live(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """A live mixer config made safe to run beside the live mixer, and what was
+    changed (in words). Its devices are opened for real, so: every output is
+    muted at 0 % and leaves the Windows volume alone, with the most robust
+    latency; one-cable mode and the mic path are off (they change Windows
+    default devices); the control port, bind address and API key are dropped
+    (the sandbox has its own port, loopback only). Inputs, groups, routing,
+    DSP and levels are kept."""
+    out = json.loads(json.dumps(cfg))  # a deep copy, JSON types only
+    notes: list[str] = []
+    outputs = out.get("outputs") or []
+    for o in outputs:
+        o["muted"] = True
+        o["master"] = 0.0
+        o["windowsVolume"] = False
+        o["latencyMs"] = SAFE_LATENCY_MS
+    if outputs:
+        notes.append(
+            f"{len(outputs)} output(s) muted at 0 %, not following the Windows volume, "
+            f"latency {SAFE_LATENCY_MS} ms"
+        )
+    if (out.get("singleCable") or {}).get("device"):
+        notes.append("one-cable mode off (it changes the Windows default output)")
+    out["singleCable"] = {"device": "", "defaultGroup": "", "restoreDefault": ""}
+    if (out.get("micPath") or {}).get("group"):
+        notes.append("mic path off (it changes the Windows default recording device)")
+    out["micPath"] = {"group": "", "output": "", "capture": "", "restoreDefault": ""}
+    for key in ("controlPort", "bindAddress", "apiKey"):
+        out.pop(key, None)
+    out.pop("running", None)
+    return out, notes
 
 
 class SandboxMixer:
@@ -77,6 +116,26 @@ class SandboxMixer:
         self.stdout_path = self.dir / "stdout.log"
         self._config = config or {"inputs": [], "groups": [], "outputs": []}
         self.proc: subprocess.Popen[bytes] | None = None
+
+    @classmethod
+    def from_live(cls, path: Path | None = None, **kwargs: Any) -> tuple[SandboxMixer, list[str]]:
+        """A sandbox shaped like the live mixer (read from its main.json, never
+        written), made safe by safe_copy_of_live(); its scenes are copied too.
+        Returns the sandbox (not started) and what was changed."""
+        path = path or live_config_path()
+        try:
+            live = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise SandboxError(f"cannot read the live config {path}: {e}") from e
+        if not isinstance(live, dict):
+            raise SandboxError(f"{path} is not a mixer config")
+        cfg, notes = safe_copy_of_live(live)
+        sb = cls(config=cfg, **kwargs)
+        scenes = path.parent.parent / "scenes"
+        if scenes.is_dir():
+            shutil.copytree(scenes, sb.scenes_dir, dirs_exist_ok=True)
+            notes.append(f"scenes copied from {scenes}")
+        return sb, notes
 
     @property
     def base_url(self) -> str:

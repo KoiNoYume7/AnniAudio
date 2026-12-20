@@ -21,9 +21,9 @@
 Situations no test can create (Bluetooth, sleep, USB, the Windows audio
 service) are checked by a person doing one step at a time while a runner
 watches the live mixer read-only and judges each expectation itself. This
-module only defines and validates the steps; the guided runner comes in 0.13.7
-(TUI Checks view, also from PowerShell). Nothing here plays a sound or changes
-the mixer.
+module only defines and validates the steps; the runner is hardware_runner.py
+(TUI Checks view h, or `python -m anniaudio hardware-check`). Nothing here
+plays a sound or changes the mixer.
 """
 
 from __future__ import annotations

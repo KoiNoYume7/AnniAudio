@@ -45,8 +45,12 @@ Before releases (and after versions that touch device handling) a guided
 and wake, USB unplugging, a call in headset mode, a restart of the Windows
 audio service. Its steps and expected results are data in
 `config/hardware-check.json` (loaded and checked by
-`src/anniaudio/hardware_check.py`, which lists the checks a step can expect);
-the guided runner in the TUI comes in 0.13.7.
+`src/anniaudio/hardware_check.py`, which lists the checks a step can expect).
+The runner (TUI Checks view `h`, or `anniaudio.bat hardware-check`; see
+`docs/TUI.md`) watches the live mixer read-only and judges each step; its
+judging is tested with made-up snapshots and against a sandbox whose output a
+test hook unplugs (`tests/tui/test_hardware_runner.py`). On its first run it
+found that every unplug was logged as an error (fixed in 0.13.7).
 
 ### Deliberately left out
 
