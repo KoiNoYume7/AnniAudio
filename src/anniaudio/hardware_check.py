@@ -48,8 +48,11 @@ CHECKS: dict[str, str] = {
     "engine-not-restarted": "the engine's pid is the same as before the step (no crash, no hang)",
     "nothing-in-error": "no input or output is left in status error",
     "no-error-logs": "the engine logged no error during the step",
+    "cable-default": "in one-cable mode, the cable is the Windows default output (again) within "
+    "withinSec; skipped when the mode or keeping the default is off",
 }
 TIMED = {
+    "cable-default",
     "output-lost",
     "output-back",
     "outputs-back",

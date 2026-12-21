@@ -94,6 +94,10 @@ Audio flows one way: **inputs → groups → outputs**.
 - `engine/core/single_cable.cpp` — single-cable mode: which apps playing on the
   one cable go to which group (app rules, else the default group). The matrix runs
   it from `maintainDevices()` and adds application inputs by exe name.
+  `engine/core/default_keeper.cpp` keeps the cable the Windows default: a default
+  that moved away is taken back (setting `keepDefault`), and if it moves away
+  again within 30 s the keeper only reports. Pure logic; the matrix makes the
+  change (`keepCableDefault`, without holding `mtx`).
 - Mic path (`micPath`, `/api/mic-path`, TUI `P`): a group plays into a second cable
   whose recording side apps use as their mic. Outputs have a `latencyMs` target
   (`OutputMixer`: 0 = automatic, two device periods growing after glitches, or
@@ -203,10 +207,12 @@ inspect live state read-only with `curl -s http://127.0.0.1:8850/api/state` and
 `/api/applications`, `/api/endpoints`, `/api/scenes`, `/api/health`, `/api/logs`.
 Prefer this over guessing. **Never mutate the live mixer or play audio to test
 something**: use a sandbox (`anniaudio.sandbox.SandboxMixer`, or `anniaudio-engine mixer
-<cfg> --port <free> --headless --no-windows-volume`), add outputs muted at 0 %, and stop it with
-`POST /api/shutdown`. Setting the Windows
-default output (`POST /api/endpoints/default`) change system-wide Windows settings,
-so they are never exercised against a sandbox. Single-cable tests only write
+<cfg> --port <free> --headless --no-windows-volume --no-default-changes`), add outputs
+muted at 0 %, and stop it with `POST /api/shutdown`. Windows default devices are
+system-wide settings: a sandbox runs with `--no-default-changes` (`SandboxMixer`
+always passes it; every test that starts an engine itself must too), which refuses
+`POST /api/endpoints/default` with 403 and keeps one-cable mode from taking the
+default back. Single-cable tests only write
 *silence* (`anniaudio-silent-player`) to a virtual cable.
 
 Outputs follow their device's **Windows volume** by default (`OutputMixer`,
@@ -216,6 +222,7 @@ volumes when its output levels change; `SandboxMixer` passes the flag unless
 
 `anniaudio-engine mixer` options: `--port`, `--headless` (no stdin console; stop via
 `/api/shutdown` or Ctrl+C), `--log-file` (default `%LOCALAPPDATA%\AnniAudio\logs\mixer.log`), `--log-level`,
+`--no-default-changes` (test and sandbox mixers: never change a Windows default device),
 `--test-hooks` (tests only: `POST /api/test/*` fault injection: a lost device, failing or
 slow opens, a crash in a save). A second engine on a port in use stops with exit code 3
 before opening any device.
@@ -260,9 +267,12 @@ before opening any device.
 
 ## Windows audio platform truths (these caused real bugs)
 
-- **The default render device is a catch-all.** The user's default is the "System"
-  VAC, so any un-routed app is still audible through the System group. New apps are
-  never silent — auto-assignment only *moves* them, it doesn't rescue them.
+- **The Windows default output is the catch-all.** In one-cable mode it is the
+  cable, so every app playing on "Default" reaches the mixer and lands in its
+  rule's group, else the default group (only ignored apps stay silent). An app set
+  to a fixed device bypasses the mixer, and so does every app while the default
+  is something else: the engine takes the default back to the cable
+  (`default_keeper.*`, 0.13.8) unless it keeps moving away.
 - **Windows per-app routing is not used.** It only took effect when an app
   recreated its stream and failed for elevated processes; the per-group cable
   model built on it was removed in 0.13.3. Apps join groups through single-cable

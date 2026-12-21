@@ -398,6 +398,63 @@ void AudioMixerMatrix::maintainDevices()
         if (changed) m_impl->rebuildLocked();
         m_impl->planDefaults(eps);
     }
+    keepCableDefault(eps);
+}
+
+// Single-cable mode: when the Windows default output moved away from the
+// cable, make the cable the default again (default_keeper.hpp). The change
+// itself is made without holding mtx.
+void AudioMixerMatrix::keepCableDefault(const std::vector<EndpointInfo>& eps)
+{
+    KeeperAction act;
+    std::string cable;
+    {
+        std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+        const auto& sc = m_impl->singleCable;
+        KeeperView v;
+        v.enabled = sc.enabled() && sc.keepDefault;
+        v.allowed = m_impl->defaultChanges.load();
+        for (const auto& e : eps) {
+            if (!e.isRender) continue;
+            if (e.isDefault) v.currentDefault = e.name;
+            if (v.enabled && lowerAscii(e.name) == lowerAscii(sc.device)) {
+                v.present = true;
+                v.isDefault = e.isDefault;
+                v.cableId = e.id;
+            }
+        }
+        const KeeperState before = m_impl->keeper.state();
+        act = m_impl->keeper.decide(v, std::chrono::steady_clock::now());
+        cable = sc.device;
+        const KeeperState after = m_impl->keeper.state();
+        if (after != before && after == KeeperState::GaveUp)
+            ANNI_LOGW("mixer", "single-cable: %s", m_impl->keeper.problem(cable).c_str());
+        if (after != before && after == KeeperState::NotAllowed)
+            ANNI_LOGI("mixer",
+                      "single-cable: the Windows default output is '%s', not '%s'; not taking it back "
+                      "(--no-default-changes)",
+                      v.currentDefault.c_str(), cable.c_str());
+        if (after != before && before == KeeperState::GaveUp && after == KeeperState::Keeping)
+            ANNI_LOGI("mixer", "single-cable: '%s' is the Windows default output again; keeping it",
+                      cable.c_str());
+    }
+    if (!act.takeBack) return;
+    std::string why;
+    const bool ok = setDefaultEndpoint(act.cableId, &why);
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    if (lowerAscii(m_impl->singleCable.device) != lowerAscii(cable)) return; // changed meanwhile
+    const bool fresh = m_impl->keeper.tookBack(ok, act.from, why, std::chrono::steady_clock::now());
+    if (ok) {
+        ANNI_LOGI("mixer",
+                  "single-cable: the Windows default output had moved to '%s'; made '%s' the default again",
+                  act.from.c_str(), cable.c_str());
+        if (m_impl->singleCable.restoreDefault.empty() && lowerAscii(act.from) != lowerAscii(cable)) {
+            m_impl->singleCable.restoreDefault = act.from; // what turning the mode off goes back to
+            maybeAutosave();
+        }
+    } else if (fresh) {
+        ANNI_LOGW("mixer", "single-cable: %s", m_impl->keeper.problem(cable).c_str());
+    }
 }
 
 void AudioMixerMatrix::switchAutoOutputLocked()

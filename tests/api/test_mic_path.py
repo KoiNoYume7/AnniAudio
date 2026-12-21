@@ -195,9 +195,9 @@ def test_latency_is_what_is_queued(api, cable_device):
 
 
 def test_default_recording_device_validation(api):
-    """Only the refusals: a test never changes a Windows default device."""
+    """Only the refusals: a test never changes a Windows default device (the
+    sandbox refuses every change, test_single_cable.py)."""
     r = api.post("/api/endpoints/default", json={"name": "No Such Mic 123", "capture": True})
-    assert r.status_code == 404
-    assert "recording" in r.json()["error"]
+    assert r.status_code == 403
     r = api.post("/api/endpoints/default", json={"name": "x", "capture": "yes"})
     assert r.status_code == 400

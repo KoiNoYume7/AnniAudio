@@ -175,19 +175,36 @@ def imports_copy(src: Path) -> bool:
 
 
 def touch_includers(src: Path, rel: str) -> None:
-    """Mark the files that include a changed header as changed too.
+    """Mark the files that include a changed header, directly or through other
+    headers, as changed too.
 
     MSBuild did not always recompile them after a header-only change, so a
     header mutation was tested on a stale build and looked like it survived
-    (it also left a mutated build behind after being undone)."""
+    (it also left a mutated build behind after being undone). Until 0.13.8
+    only direct includers were marked: the server's files reach
+    AudioMixerMatrix.hpp through MixerControlServer.hpp, kept the old struct
+    layout after it grew, and the unbroken engine crashed in the baseline."""
     if not rel.endswith((".hpp", ".h")):
         return
-    name = Path(rel).name
+    texts = {
+        f: f.read_text(encoding="utf-8", errors="replace")
+        for f in (src / "engine").rglob("*")
+        if f.is_file()
+        and "third_party" not in f.parts
+        and f.suffix in (".cpp", ".cc", ".c", ".hpp", ".h")
+    }
+    changed = {Path(rel).name}
+    grew = True
+    while grew:  # every header that includes a changed one has changed too
+        grew = False
+        for f, text in texts.items():
+            header = f.suffix in (".hpp", ".h") and f.name not in changed
+            if header and any(f'"{n}"' in text for n in changed):
+                changed.add(f.name)
+                grew = True
     now = time.time()
-    for f in (src / "engine").rglob("*.c*"):
-        if "third_party" in f.parts or f.suffix not in (".cpp", ".cc", ".c"):
-            continue
-        if f'"{name}"' in f.read_text(encoding="utf-8", errors="replace"):
+    for f, text in texts.items():
+        if f.suffix in (".cpp", ".cc", ".c") and any(f'"{n}"' in text for n in changed):
             os.utime(f, (now, now))
 
 

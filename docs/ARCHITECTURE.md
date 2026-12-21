@@ -15,7 +15,7 @@ long-term design that is not yet implemented, see `docs/DESIGN-FUTURE.md`.
 
 **One process.** Everything runs in a single background service (`anniaudio-engine mixer`). No inter-process complexity for the core audio chain.
 
-**Driver-first (eventually).** The goal is to own a virtual WDM device so apps see it as real hardware. The driver in `driver/` builds but is not yet Microsoft-signed, so it cannot load on a normal Windows install. Until then, the mixer captures applications per process (WASAPI process loopback) and devices directly; a group can optionally route its apps to an existing virtual cable (`cable`).
+**Driver-first (eventually).** The goal is to own a virtual WDM device so apps see it as real hardware. The driver in `driver/` builds but is not yet Microsoft-signed, so it cannot load on a normal Windows install. Until then, the mixer captures applications per process (WASAPI process loopback) and devices directly. In one-cable mode every app plays into one existing virtual cable, the Windows default, and the mixer captures each app on it by process loopback (the per-group cables were removed in 0.13.3).
 
 **Non-destructive.** If AnniAudio crashes or is killed, Windows audio falls back gracefully. We never break the system.
 
@@ -87,7 +87,7 @@ long-term design that is not yet implemented, see `docs/DESIGN-FUTURE.md`.
 Audio flows one way: **inputs → groups → outputs**.
 
 - An **input** is a single capture source (device or application). It gets a stable `InputId` and carries capture-side DSP flags.
-- A **group** is a mix bus (virtual cable). It has one fader/mute, a colour, an optional `cable` for per-app routing, a list of `inputIds`, and a list of `outputIds`.
+- A **group** is a mix bus (virtual cable). It has one fader/mute, a colour, a list of `inputIds`, and a list of `outputIds`.
 - An **output** is a render endpoint with a master fader/mute.
 
 For each input in a group, `AudioMixerMatrix` ensures one `InputProcessor` is running and adds it to every `GroupBus` for that group. For each output in a group's `outputIds`, it creates a `GroupBus` and attaches it to the corresponding `OutputMixer`. Sending a group with one input to two outputs therefore mixes the input once and feeds two separate group buses; the capture-side DSP runs only once per input.
@@ -233,6 +233,9 @@ them needs a reason written next to it.
     processes and opens the devices; under `mtx` again it takes each result
     only if it still fits (the output was not removed or added meanwhile, the
     input's config did not change) and rebuilds the routes once.
+  - One-cable mode's keeper (`keepCableDefault`, end of each pass) decides
+    under `mtx` and makes the cable the Windows default without it, then
+    takes the result under `mtx` only if the cable is still the same.
   - The API's lists (`listEndpoints`, `listApplications`,
     `setApplicationLevel`, `setAutoOutputDevice`'s endpoint list) use their own
     enumerator without `mtx`.

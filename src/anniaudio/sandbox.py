@@ -172,6 +172,8 @@ class SandboxMixer:
                 "--log-file",
                 str(self.log_path),
                 *([] if self.windows_volume else ["--no-windows-volume"]),
+                # A sandbox never changes the Windows default devices (0.13.8).
+                "--no-default-changes",
                 *(["--test-hooks"] if self.test_hooks else []),
             ],
             # Point the engine's user-data directories at the sandbox so it can

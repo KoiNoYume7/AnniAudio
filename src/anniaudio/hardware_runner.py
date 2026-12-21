@@ -53,6 +53,7 @@ class Snapshot:
     state: MixerState | None  # None: the state could not be read
     pid: int = 0  # the engine answering /api/health (0: none)
     errors: tuple[str, ...] = ()  # error log lines since the step started
+    cable_default: bool | None = None  # the one cable is the Windows default (None: mode off)
 
 
 @dataclass
@@ -153,6 +154,18 @@ class StepRun:
             detail = f"on {auto.device}" if ok else f"{auto.status}, device '{auto.device}'"
         elif check == "engine-answers":
             ok = snap.pid != 0
+        elif st is not None and check == "cable-default":
+            sc = st.single_cable
+            if not sc.enabled or not sc.keep_default or snap.cable_default is None:
+                r.status, r.detail = SKIPPED, "one-cable mode or keeping the default is off"
+                return
+            ok = snap.cable_default
+            detail = (
+                f"{sc.device} is the default"
+                + (f" (taken back {sc.took_back}×)" if sc.took_back else "")
+                if ok
+                else f"keeper: {sc.keeper}"
+            )
         if ok:
             r.status, r.detail = PASSED, detail
             return
@@ -222,9 +235,12 @@ class Watcher:
     async def snapshot(self) -> Snapshot:
         pid = 0
         state: MixerState | None = None
+        cable_default: bool | None = None
         try:
             pid = (await self.client.health()).pid
             state = await self.client.state()
+            if state.single_cable.enabled:
+                cable_default = (await self.client.single_cable()).is_default
             for e in await self.client.logs(since=self.since, level="error"):
                 self.errors.append(f"[{e.component}] {e.message}")
                 self.since = max(self.since, e.seq)
@@ -232,7 +248,7 @@ class Watcher:
             pass
         except Exception:  # a half-open connection while the PC sleeps
             pass
-        return Snapshot(time.monotonic(), state, pid, tuple(self.errors))
+        return Snapshot(time.monotonic(), state, pid, tuple(self.errors), cable_default)
 
 
 # -- the report ------------------------------------------------------------------

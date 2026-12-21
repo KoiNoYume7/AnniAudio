@@ -136,6 +136,7 @@ class MixerTables(View):
         self.handled: set[int] = set()
         self.pending_new: list[Application] = []
         self.cable_status: SingleCableStatus | None = None
+        self.took_back: int | None = None  # the keeper's count last seen (None: not yet)
         self.mic_status: MicPathStatus | None = None
         self.rows: list[Row] = []
         self.state: MixerState | None = None
@@ -216,6 +217,7 @@ class MixerTables(View):
 
     # -- data flow ---------------------------------------------------------------
     def on_target_changed(self) -> None:
+        self.took_back = None
         self.handled.clear()
         self.pending_new.clear()
         self.expanded.clear()
@@ -228,7 +230,20 @@ class MixerTables(View):
         if st is None:
             self.query_one("#mx-offline", Static).update(offline_splash(self.tones))
             return
+        self.announce_take_back(st)
         self.render_tables()
+
+    def announce_take_back(self, st: MixerState) -> None:
+        """Say when the engine took the Windows default back to the cable."""
+        n = st.single_cable.took_back
+        if self.took_back is not None and n > self.took_back:
+            self.app.notify(
+                "Another device had become the Windows default output; "
+                f"{st.single_cable.device} is the default again, so apps reach the mixer.",
+                title="One-cable mode",
+                timeout=10,
+            )
+        self.took_back = n
 
     @property
     def view(self) -> MixerState | None:

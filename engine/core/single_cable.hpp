@@ -38,6 +38,7 @@ struct SingleCableConfig {
     std::string device;         // render endpoint name of the cable; empty = mode off
     std::string defaultGroup;   // group for apps no rule matches
     std::string restoreDefault; // Windows default output before the cable, to go back to
+    bool keepDefault = true;    // take the Windows default back to the cable (default_keeper.hpp)
     bool enabled() const { return !device.empty(); }
 };
 

@@ -241,14 +241,26 @@ class SingleCable:
     device: str = ""
     default_group: str = ""
     enabled: bool = False
+    keep_default: bool = True  # take the Windows default back to the cable (0.13.8)
+    keeper: str = "off"  # off waiting keeping failed gave-up not-allowed
+    took_back: int = 0  # how often it took the default back this run
 
     @classmethod
     def from_json(cls, j: dict[str, Any] | None) -> SingleCable:
         j = j or {}
+        keeper = j.get("keeper", "off")
+        if isinstance(keeper, dict):  # GET /api/single-cable gives the details
+            took_back = int(keeper.get("tookBack", 0))
+            keeper = keeper.get("state", "off")
+        else:
+            took_back = int(j.get("tookBack", 0))
         return cls(
             device=j.get("device", ""),
             default_group=j.get("defaultGroup", ""),
             enabled=bool(j.get("enabled", False)),
+            keep_default=bool(j.get("keepDefault", True)),
+            keeper=str(keeper),
+            took_back=took_back,
         )
 
 
@@ -263,6 +275,7 @@ class SingleCableStatus:
     current_default: str = ""
     problems: tuple[str, ...] = ()
     unassigned: tuple[tuple[str, str], ...] = ()  # (exe, reason)
+    last_from: str = ""  # the default the keeper last replaced
 
     @classmethod
     def from_json(cls, j: dict[str, Any]) -> SingleCableStatus:
@@ -276,6 +289,9 @@ class SingleCableStatus:
             unassigned=tuple(
                 (u.get("exe", ""), u.get("reason", "")) for u in j.get("unassigned", [])
             ),
+            last_from=(j.get("keeper") or {}).get("lastFrom", "")
+            if isinstance(j.get("keeper"), dict)
+            else "",
         )
 
 

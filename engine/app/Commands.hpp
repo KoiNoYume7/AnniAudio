@@ -39,9 +39,10 @@ struct MixerOptions {
     std::optional<std::string> apiKey;
     std::optional<std::string> logFile; // "" disables the file
     anniaudio::log::Level consoleLevel = anniaudio::log::Level::Info;
-    bool headless = false;     // no interactive stdin commands
-    bool windowsVolume = true; // outputs follow their Windows volume (--no-windows-volume)
-    bool testHooks = false;    // POST /api/test/* for the tests (--test-hooks)
+    bool headless = false;      // no interactive stdin commands
+    bool windowsVolume = true;  // outputs follow their Windows volume (--no-windows-volume)
+    bool testHooks = false;     // POST /api/test/* for the tests (--test-hooks)
+    bool defaultChanges = true; // may change Windows default devices (--no-default-changes)
 };
 
 // runMixer's exit code when the control port is taken (another engine runs):

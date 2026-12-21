@@ -53,6 +53,35 @@ def test_off_by_default(api):
     assert sc["enabled"] is False and sc["device"] == ""
     assert sc["problems"] == [] and sc["unassigned"] == []
     assert state(api)["singleCable"]["enabled"] is False
+    # Keeping the cable the Windows default (0.13.8): on by default, idle while off.
+    assert sc["keepDefault"] is True
+    assert sc["keeper"]["state"] == "off" and sc["keeper"]["tookBack"] == 0
+    assert state(api)["singleCable"]["keeper"] == "off"
+
+
+def test_keep_default_is_saved_and_checked(api, sandbox):
+    """The setting is a boolean, saved with the config; no cable needed."""
+    r = api.put("/api/single-cable", json={"keepDefault": "yes"})
+    assert r.status_code == 400 and "keepDefault" in r.json()["error"]
+    r = api.put("/api/single-cable", json={"keepDefault": False})
+    assert r.status_code == 200, r.text
+    assert r.json()["keepDefault"] is False
+    assert wait_for(lambda: read_config(sandbox).get("singleCable", {}).get("keepDefault") is False)
+    r = api.put("/api/single-cable", json={"keepDefault": True})
+    assert r.json()["keepDefault"] is True
+    assert wait_for(lambda: read_config(sandbox).get("singleCable", {}).get("keepDefault") is True)
+
+
+def test_a_sandbox_never_changes_a_windows_default(api):
+    """Test and sandbox mixers run with --no-default-changes: any default
+    change is refused before the device is even looked up (so this test
+    could not change a default even if the guard broke: the name is unknown)."""
+    for capture in (False, True):
+        r = api.post(
+            "/api/endpoints/default", json={"name": "No Such Device 123", "capture": capture}
+        )
+        assert r.status_code == 403, r.text
+        assert "--no-default-changes" in r.json()["error"]
 
 
 def test_needs_an_existing_default_group(api, cable_device):
@@ -74,6 +103,19 @@ def test_the_cable_must_not_be_a_mixer_output(api, cable_device):
     api.post("/api/outputs/master", json={"name": cable_device, "volume": 0, "muted": True})
     r = api.put("/api/single-cable", json={"device": cable_device, "defaultGroup": "System"})
     assert r.status_code == 400 and "mixer output" in r.json()["error"]
+
+
+def test_a_cable_that_is_not_the_default_is_not_taken(api, cable_device):
+    """Turning the mode on never makes the cable the default by itself: the
+    keeper only takes back a default that moved away from the cable."""
+    group_id(api, "System")
+    r = api.put("/api/single-cable", json={"device": cable_device, "defaultGroup": "System"})
+    assert r.status_code == 200, r.text
+    assert r.json()["isDefault"] is False  # the test cable is never the default
+    # The next maintenance pass (every 2 s) looks at it and only waits.
+    assert wait_for(lambda: api.get("/api/single-cable").json()["keeper"]["state"] == "waiting")
+    assert api.get("/api/single-cable").json()["keeper"]["tookBack"] == 0
+    api.put("/api/single-cable", json={"device": ""})
 
 
 def test_turn_on_and_off(api, sandbox, cable_device):

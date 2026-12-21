@@ -276,6 +276,8 @@ struct AudioMixerMatrix::Impl {
     // the pass's own enumerator, used without mtx.
     std::mutex passMtx;
     std::atomic<bool> testHooks{ false };
+    std::atomic<bool> defaultChanges{ true };
+    DefaultKeeper keeper; // under mtx
     // Test hooks (setOpenFault, armCrashDuringSave).
     std::atomic<int> failOpens{ 0 };
     std::atomic<uint32_t> openDelayMs{ 0 };

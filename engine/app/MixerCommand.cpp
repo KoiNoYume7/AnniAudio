@@ -408,6 +408,9 @@ int runMixer(const MixerOptions& opt)
         matrix.setWindowsVolumeEnabled(opt.windowsVolume);
         if (!opt.windowsVolume) ANNI_LOGI("mixer", "outputs keep their own volume (--no-windows-volume)");
         matrix.setTestHooksEnabled(opt.testHooks);
+        matrix.setDefaultChangesAllowed(opt.defaultChanges);
+        if (!opt.defaultChanges)
+            ANNI_LOGI("mixer", "Windows default devices are left alone (--no-default-changes)");
         if (opt.testHooks) ANNI_LOGW("mixer", "test hooks are on (--test-hooks): for tests only");
 
         // The port first, before any device opens: when another engine (or
@@ -526,6 +529,8 @@ void printMixerUsage()
                "  --headless            ignore stdin; stop via Ctrl+C or POST /api/shutdown\n"
                "  --no-windows-volume   outputs keep their own volume instead of following the\n"
                "                        device's Windows volume (test and sandbox mixers)\n"
+               "  --no-default-changes  never change the Windows default devices (test and\n"
+               "                        sandbox mixers)\n"
                "  --test-hooks          enable POST /api/test/* (fault injection for the tests)\n",
                stderr);
 }

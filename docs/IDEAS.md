@@ -17,10 +17,10 @@ plan.
 
 | Idea | Size | Target |
 |---|---|---|
-| [Take the Windows default output back to the cable](#take-the-windows-default-output-back-to-the-cable) | S–M | 0.13.5 |
 | [Engine builds with Ninja](#engine-builds-with-ninja) | S | when needed |
 | [Engine tab: build in the background, then swap in seconds](#engine-tab-build-in-the-background-then-swap-in-seconds) | M | after 0.13 (open) |
 | [Mic cable as part of single-cable mode](#mic-cable-as-part-of-single-cable-mode) | M | 0.14 (at the latest 0.15) |
+| [Volume keys in the engine (follow the app in front)](#volume-keys-in-the-engine-follow-the-app-in-front) | M | 0.14 |
 | [Faster engine builds](#faster-engine-builds) | S–M | when needed |
 
 ## TUI (personal developer tool)
@@ -65,17 +65,25 @@ plan.
   cables did; "one switch, it works" fits the setup wizard and simple mode.
 - **Size:** M. **Target:** 0.14 (setup and parity work), at the latest 0.15.
 
-### Take the Windows default output back to the cable
+### Volume keys in the engine (follow the app in front)
 
-- **What:** in single-cable mode, when the Windows default output moves away
-  from the cable (a new device plugged in, a driver, another program), the
-  engine sets the cable as default again, logs it and notifies. A setting, on by
-  default. If the default moves away again shortly after, stop and only report,
-  so it never fights the user or another program.
-- **Why:** today nothing takes it back except the watchdog after its own
-  fallback (`WatchCommand.cpp` `takeBack()`); the status only reports the
-  problem, and meanwhile apps bypass the mixer. The Automatic output already
-  follows the newest device, so nothing is lost by taking the default back.
-- **Also:** the setup could say plainly "apps without a rule go to: [group]"
-  and show the apps currently there (the API's `unassigned` list).
-- **Size:** S–M. **Target:** 0.13.5 (safety and fault work).
+- **What:** move the volume keys from the GUI into the engine, so they work
+  whichever client runs (TUI, GUI, none) and while no client is focused. The
+  engine catches the keys with a low-level keyboard hook on its own thread
+  (next to `global_hotkeys.cpp`), finds the window in front, its process and
+  exe, the group that app is in, and moves that group's volume (2 % steps, mute
+  toggles). An app in no group, or the keys set to Windows/off: the key goes
+  through to Windows. The choice of mode (follow the app in front, a fixed
+  group, off) moves into the engine's config and API; clients only show it:
+  the GUI keeps its overlay (driven by state), the TUI could show a small
+  notification.
+- **Why:** today only the GUI catches the keys; the user lives in the TUI. One
+  hook in the engine avoids two clients both changing the volume for one press,
+  and C++ answers within the hook's time limit (~300 ms, after which Windows
+  drops the hook silently), which a Python hook in the TUI would struggle with.
+- **Limits:** Windows passes no keys to the hook while an app running as
+  administrator is in front (as in the GUI today).
+- **Needs:** the GUI's `VolumeKeyLogic` rules ported, settings moved from
+  `gui.json` to the engine (with a one-time copy), API and docs, tests with
+  simulated keys only.
+- **Size:** M. **Target:** 0.14.

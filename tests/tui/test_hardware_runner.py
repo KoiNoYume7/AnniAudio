@@ -144,6 +144,37 @@ def test_inputs_back_and_auto_output():
     assert results(run)["auto-output-follows"].status == SKIPPED
 
 
+def test_the_cable_must_be_the_default_again():
+    """0.13.8: in one-cable mode the cable is the Windows default again after the
+    step (the engine takes it back); skipped when the mode or keeping is off."""
+    from dataclasses import replace
+
+    from anniaudio.models import SingleCable
+
+    def one_cable(st, keep=True, took_back=0):
+        sc = SingleCable(device="Line 1", enabled=True, keep_default=keep, took_back=took_back)
+        return replace(st, single_cable=sc)
+
+    run = StepRun(step(Expect("cable-default", 5), pick=""), "", snap(0, one_cable(state())))
+    run.done(0)
+    run.observe(Snapshot(1, one_cable(state()), 7, (), cable_default=False))
+    r = results(run)["cable-default"]
+    assert r.status == "waiting"  # moved away; the engine has 5 s to take it back
+    run.observe(Snapshot(3, one_cable(state(), took_back=1), 7, (), cable_default=True))
+    assert r.status == PASSED and "taken back 1" in r.detail
+
+    run = StepRun(step(Expect("cable-default", 5), pick=""), "", snap(0, one_cable(state())))
+    run.done(0)
+    run.observe(Snapshot(6, one_cable(state()), 7, (), cable_default=False))
+    assert results(run)["cable-default"].status == FAILED
+
+    for st, cd in ((state(), None), (one_cable(state(), keep=False), True)):
+        run = StepRun(step(Expect("cable-default", 5), pick=""), "", snap(0, st))
+        run.done(0)
+        run.observe(Snapshot(1, st, 7, (), cable_default=cd))
+        assert results(run)["cable-default"].status == SKIPPED
+
+
 def test_restarted_engine_errors_and_logs_fail_at_the_end():
     run = StepRun(
         step(

@@ -145,6 +145,7 @@ class Watched:
                 str(self.port),
                 "--headless",
                 "--no-windows-volume",
+                "--no-default-changes",
                 "--no-fallback",
                 "--log-file",
                 str(self.dir / "mixer.log"),

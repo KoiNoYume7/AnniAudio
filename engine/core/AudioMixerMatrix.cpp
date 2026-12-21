@@ -578,6 +578,10 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
     s.bindAddress = m_bindAddress;
     s.apiKey = m_apiKey;
     s.singleCable = m_impl->singleCable;
+    s.keeper = m_impl->keeper.state();
+    s.keeperTookBack = m_impl->keeper.count();
+    s.keeperLastFrom = m_impl->keeper.lastFrom();
+    s.keeperError = m_impl->keeper.error();
     s.micPath = m_impl->micPath;
     s.autoOutputOrder = m_impl->follow.order();
     s.autoOutputDevice = m_impl->autoDevice;
@@ -856,6 +860,16 @@ bool AudioMixerMatrix::testHooksEnabled() const
     return m_impl->testHooks.load();
 }
 
+void AudioMixerMatrix::setDefaultChangesAllowed(bool allowed)
+{
+    m_impl->defaultChanges.store(allowed);
+}
+
+bool AudioMixerMatrix::defaultChangesAllowed() const
+{
+    return m_impl->defaultChanges.load();
+}
+
 bool AudioMixerMatrix::injectOutputLoss(const std::string& outputName, std::string* error)
 {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
@@ -906,7 +920,12 @@ void AudioMixerMatrix::reportProblem(const std::string& problem)
 std::vector<std::string> AudioMixerMatrix::problems() const
 {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    return m_impl->problems;
+    auto all = m_impl->problems;
+    if (m_impl->singleCable.enabled()) {
+        auto now = m_impl->keeper.problem(m_impl->singleCable.device);
+        if (!now.empty()) all.push_back(std::move(now));
+    }
+    return all;
 }
 
 } // namespace anniaudio::core

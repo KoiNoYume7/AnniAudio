@@ -90,7 +90,8 @@ nlohmann::json toJson(const MixerStateSnapshot& s)
     }
     j["singleCable"] = { { "device", s.singleCable.device },
                          { "defaultGroup", s.singleCable.defaultGroup },
-                         { "restoreDefault", s.singleCable.restoreDefault } };
+                         { "restoreDefault", s.singleCable.restoreDefault },
+                         { "keepDefault", s.singleCable.keepDefault } };
     j["micPath"] = { { "group", s.micPath.group },
                      { "output", s.micPath.output },
                      { "capture", s.micPath.capture },
@@ -226,6 +227,8 @@ bool AudioMixerMatrix::load(const std::string& path)
             c.device = sc.value("device", std::string{});
             c.defaultGroup = sc.value("defaultGroup", std::string{});
             c.restoreDefault = sc.value("restoreDefault", std::string{});
+            if (sc.contains("keepDefault") && sc["keepDefault"].is_boolean())
+                c.keepDefault = sc["keepDefault"].get<bool>();
             m_impl->singleCable = c;
         });
     }

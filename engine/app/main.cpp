@@ -134,6 +134,8 @@ int main(int argc, char* argv[])
                 opt.headless = true;
             } else if (al == "--no-windows-volume") {
                 opt.windowsVolume = false;
+            } else if (al == "--no-default-changes") {
+                opt.defaultChanges = false;
             } else if (al == "--test-hooks") {
                 opt.testHooks = true;
             } else if (!al.empty() && al[0] == '-') {

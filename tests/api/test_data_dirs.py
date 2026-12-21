@@ -45,7 +45,15 @@ def run_engine(tmp_path, legacy_root):
         "ANNI_ROOT": str(legacy_root),
     }
     proc = subprocess.Popen(
-        [str(engine_path()), "mixer", "--port", str(port), "--headless", "--no-windows-volume"],
+        [
+            str(engine_path()),
+            "mixer",
+            "--port",
+            str(port),
+            "--headless",
+            "--no-windows-volume",
+            "--no-default-changes",
+        ],
         cwd=tmp_path,
         env=env,
         stdin=subprocess.DEVNULL,

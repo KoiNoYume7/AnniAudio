@@ -164,7 +164,7 @@ screen and the view's key bindings come from the same list
 | `D` | On the `Automatic output`: pick the device it plays on now (it goes to the front of its order; plugging in another device still takes over). Its detail line shows the device it is on |
 | `T` | Sound test on the selected output: pick a mic, confirm, and it plays three short chirps at 30 % and times them. Shows the delay after Windows (Bluetooth, the speaker, the mic's own processing) and the total; the detail line keeps the last result. Makes a sound; refused on a muted output |
 | `W` | Output: follow the device's Windows volume (the default: the slider is the Windows volume, 0–100 %) or keep an own volume (0–200 %, Windows' level stays where it is). The detail line says which |
-| `O` | One-cable (single-cable) mode: pick the cable every app plays into and the default group, or turn it off. Cables come first; a cable that is a mixer output is offered too and its output removed after asking (not the mic path's cable). On the live mixer it offers to make the cable the Windows default output (and back when turned off); it never changes that without asking |
+| `O` | One-cable (single-cable) mode: pick the cable every app plays into and the default group, or turn it off. Cables come first; a cable that is a mixer output is offered too and its output removed after asking (not the mic path's cable). On the live mixer it offers to make the cable the Windows default output (and back when turned off); it never changes that without asking. Once you agreed, the engine keeps it the default: when something else becomes the default it takes it back and the TUI says so (see `docs/CONFIG.md`, single-cable mode) |
 | `R` | Refresh devices and applications |
 | `?` | Key help |
 

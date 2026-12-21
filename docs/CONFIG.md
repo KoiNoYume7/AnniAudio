@@ -78,8 +78,10 @@ A mixer JSON file has these top-level fields:
 - `outputs` (array) — render endpoints.
 - `singleCable` (object, optional) — single-cable mode: `device` (render endpoint
   name of the cable every app plays into; empty = off), `defaultGroup` (group for
-  apps no app rule names) and `restoreDefault` (the Windows default output from
-  before, for switching back). See [single-cable mode](#single-cable-mode).
+  apps no app rule names), `restoreDefault` (the Windows default output from
+  before, for switching back) and `keepDefault` (boolean, default `true`: take
+  the Windows default back to the cable when it moves away; 0.13.8). See
+  [single-cable mode](#single-cable-mode).
 - `micPath` (object, optional) — the mic path: `group` (the mic group; empty =
   off), `output` (the cable's playback side, a mixer output), `capture` (its
   recording side, which apps select as their microphone) and `restoreDefault`
@@ -272,16 +274,16 @@ re-reads the file when it changes.
 ```
 
 - `rules`: `match` supports `*` and `?` wildcards against the executable name
-  (case-insensitive). Matching apps are auto-routed to the named group's `cable`
-  when they appear on the default render device; in single-cable mode the engine
-  puts them in the named group.
+  (case-insensitive). In single-cable mode the engine puts matching apps in the
+  named group; without it, the TUI's `n` offers it for apps on the default
+  output.
 - `ignore`: apps with these executable names are left alone (in single-cable
   mode they stay silent).
 
 ## Single-cable mode
 
-Instead of one virtual cable per group, every app plays into **one** silent
-output (a virtual cable nobody listens to) that is the Windows default. The
+Every app plays into **one** silent output (a virtual cable nobody listens
+to) that is the Windows default. The
 mixer captures each app by process loopback and plays it through its group, so
 each app is heard once, and no per-app routing or app restarts are needed.
 
@@ -291,6 +293,18 @@ follows yet, and adds each one to its rule's group, else to the default group.
 An app is added once: after that, the input follows it by exe name (it shows
 `offline` while the app is closed), and moving or deleting it is up to you (a
 deleted one is added again the next time it plays).
+
+**Keeping the cable the default** (`keepDefault`, on by default, 0.13.8).
+When the Windows default moves away from the cable (headphones plugged in, a
+driver, another program), apps play past the mixer. Once the cable has been
+the default, the engine sets it back within 2 s, logs it and the TUI says so;
+if the default had none to go back to, `restoreDefault` is filled in with the
+device it replaced. A cable that never was the default (you declined making
+it one) is left alone. If the default moves away again within 30 s of a
+take-back, something is fighting it (you, or another program): the engine
+stops, logs a warning and reports it in `/api/health` `problems` until the
+cable is the default again or the setting changes. A test or sandbox mixer
+(`--no-default-changes`) never changes it.
 
 Limits: an app set to a fixed output device (not "Default") does not play into
 the cable; exclusive-mode streams cannot be captured; and the cable must not be

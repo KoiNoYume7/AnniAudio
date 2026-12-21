@@ -58,6 +58,11 @@ found that every unplug was logged as an error (fixed in 0.13.7).
   without matching a real failure; situations are picked per action by risk.
 - **Tests against the live mixer or the user's devices.** Automatic tests
   never change the Windows default output or volumes and never play sound.
+  Every engine a test starts runs with `--no-default-changes` (0.13.8), so a
+  sandbox refuses default changes; tests of a guard like that use a device
+  name that does not exist, so a broken guard fails the test without changing
+  anything. One-cable mode's keeper is tested as pure logic
+  (`test_default_keeper.cpp`).
 - **The sound test** (`runSoundTest`) makes a sound, so tests only check its
   refusals.
 - **The GUI's look** beyond the off-screen screenshots and the rows they show.

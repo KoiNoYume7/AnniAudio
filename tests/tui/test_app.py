@@ -529,6 +529,17 @@ def test_single_cable_parses():
     )
     assert cs.restore_default == "Speakers" and cs.present and not cs.is_default
     assert cs.unassigned == (("x.exe", "ignored by the app rules"),)
+    assert cs.cable.keep_default and cs.cable.keeper == "off"  # engines before 0.13.8
+    # 0.13.8: the keeper, flat in the state, with details in /api/single-cable.
+    st = MixerState.from_json(
+        {"singleCable": {"enabled": True, "keepDefault": False, "keeper": "gave-up", "tookBack": 2}}
+    )
+    assert not st.single_cable.keep_default
+    assert st.single_cable.keeper == "gave-up" and st.single_cable.took_back == 2
+    cs = SingleCableStatus.from_json(
+        {"keeper": {"state": "keeping", "tookBack": 1, "lastFrom": "Buds", "error": ""}}
+    )
+    assert cs.cable.keeper == "keeping" and cs.cable.took_back == 1 and cs.last_from == "Buds"
 
 
 async def test_one_cable_mode_from_the_mixer(sandbox, clean, render_device):
@@ -556,6 +567,9 @@ async def test_one_cable_mode_from_the_mixer(sandbox, clean, render_device):
         assert app.mixer_state.single_cable.device == render_device
         await pilot.pause(0.3)
         assert not isinstance(app.screen, ConfirmScreen)
+        # Kept as the default only if it already is one (no one agreed to make it one).
+        cs = await app.client.single_cable()
+        assert cs.cable.keep_default == cs.is_default
 
         await pilot.press("O")
         await until(pilot, lambda: isinstance(app.screen, PickScreen))

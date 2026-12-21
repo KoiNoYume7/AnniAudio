@@ -281,6 +281,12 @@ ones (VB-Cable, VAC) and recommend one; never bundle them.
       (feasibility to check), built-in rules for well-known apps
 - [x] "Copy logs / diagnostics" button in the GUI (no telemetry), early so testers
       can send what went wrong (0.13.0)
+- [x] Take the Windows default output back to the cable (0.13.8): in one-cable
+      mode, when the default moves away from the cable (a new device, a driver,
+      another program), the engine sets the cable as default again, logs it and
+      notifies; a setting, on by default. If it moves away again shortly after,
+      stop and only report, so it never fights the user or another program.
+      Today only the watchdog takes it back, after its own fallback
 - [ ] Unknown apps go to the default group (never silent), with an overlay notice
       "X → Group · change"; choices are remembered
 
@@ -295,8 +301,8 @@ API console) stay TUI-only.
       denoise, EQ preset, spatial position
 - [ ] Routing: which inputs feed which group, which groups play on which output,
       send gains per output
-- [ ] Apps: assign running apps to groups (per-app routing), app rules and the
-      ignore list, the route-mismatch warning
+- [ ] Apps: assign running apps to groups (one-cable mode), app rules and the
+      ignore list
 - [ ] Scenes: save, apply, delete; presets
 - [ ] Mic path, single-cable mode, Windows default devices
 - [ ] Latency and health readouts (path latency, glitches, device state)
@@ -366,6 +372,7 @@ These are not in scope for the initial build but will be added later:
 
 - Compressor and limiter DSP node
 - [x] Per-app routing — detect which app is sending audio and route to a group cable
+      (removed in 0.13.3: one-cable mode replaced it)
 - VST plugin hosting — use third-party DSP plugins in the chain
 - HRTF interpolation — smooth transitions between positions
 - Room simulation and reverb node

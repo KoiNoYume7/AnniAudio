@@ -30,6 +30,7 @@ add_executable(anniaudio-unit-tests
     test_group_bus.cpp
     test_sweep_finder.cpp
     test_default_fallback.cpp
+    test_default_keeper.cpp
     test_output_follow.cpp
     test_audio_utils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../app/AppPaths.cpp)

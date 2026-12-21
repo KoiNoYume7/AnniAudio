@@ -16,6 +16,38 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.8] - unreleased
+
+The last patch of the 0.13 tidy-up: one-cable mode keeps the cable the Windows
+default, test mixers can no longer change Windows defaults at all, and a docs
+audit.
+
+### Added
+- **One-cable mode takes the Windows default output back.** When something
+  else becomes the default (headphones plugged in, a driver, another program),
+  apps played past the mixer until someone noticed. Once the cable has been
+  the default, the engine now sets it back within 2 s, logs it, and the TUI
+  says so. If the default moves away again within 30 s of a take-back, it
+  stops and only reports (`/api/health` `problems`), so it never fights you
+  or another program; it keeps again once the cable is the default again. A
+  cable that never was the default (you declined) is left alone. Setting
+  `keepDefault` in `PUT /api/single-cable` and the config (on by default);
+  state in `GET /api/single-cable` `keeper`.
+- `--no-default-changes`: a mixer that never changes a Windows default device.
+  `POST /api/endpoints/default` answers 403 and the keeper only reports.
+  Sandboxes and every engine a test starts use it.
+- The hardware check expects the cable to be the default again after each
+  device step (`cable-default`; skipped without one-cable mode).
+- Five mutations (two in the keeper, two for the sandbox guard, one in the TUI).
+
+### Changed
+- The TUI's `O` only lets the engine keep the cable the default after you
+  agreed to make it the default (or it already was).
+- Docs audit: CLAUDE.md's "the default is the System VAC" now describes
+  one-cable mode; ARCHITECTURE, the API reference, CONFIG and ROADMAP no
+  longer describe the per-group cables removed in 0.13.3; `GET /api/state`'s
+  fields are listed.
+
 ## [0.13.7] - unreleased
 
 The TUI's developer zone, the same commands from PowerShell, and the guided

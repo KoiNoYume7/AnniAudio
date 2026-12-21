@@ -206,6 +206,41 @@ def no_app_scan(monkeypatch):
     monkeypatch.setattr(MixerTables, "refresh_apps", nothing)
 
 
+async def test_a_default_taken_back_is_announced(sandbox, clean, tmp_path):
+    """When the engine took the Windows default back to the cable (its count
+    grows), the Mixer view says so once; the first state seen only sets the count."""
+    from anniaudio.views.mixer import MixerView
+
+    def with_count(n: int) -> MixerState:
+        return MixerState.from_json(
+            {
+                "singleCable": {
+                    "device": "Line 1",
+                    "enabled": True,
+                    "keeper": "keeping",
+                    "tookBack": n,
+                }
+            }
+        )
+
+    app = AnniAudioApp(port=sandbox.port, label="sandbox", settings_dir=tmp_path)
+    async with app.run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: app.connected and app.mixer_state is not None)
+        view = app.query_one(MixerView)
+        view.took_back = None
+
+        def said() -> list[str]:
+            return [n.message for n in app._notifications if "default again" in n.message]
+
+        view.announce_take_back(with_count(3))
+        view.announce_take_back(with_count(3))
+        await pilot.pause()  # notices arrive as messages: let them through
+        assert said() == []
+        view.announce_take_back(with_count(4))
+        await until(pilot, lambda: len(said()) == 1)
+        assert "Line 1" in said()[0]
+
+
 async def test_n_puts_a_waiting_app_in_a_group(sandbox, clean, tmp_path, no_app_scan):
     """The 0.13.2 report said n did nothing. n lists the waiting apps; picking
     one and a group adds an application input there and saves the app rule

@@ -161,8 +161,8 @@ class MixerClient:
     async def single_cable(self) -> SingleCableStatus:
         return SingleCableStatus.from_json(await self.call("GET", "/api/single-cable"))
 
-    async def set_single_cable(self, **fields: str) -> SingleCableStatus:
-        """device, defaultGroup, restoreDefault; an empty device turns the mode off."""
+    async def set_single_cable(self, **fields: str | bool) -> SingleCableStatus:
+        """device, defaultGroup, restoreDefault, keepDefault; an empty device turns the mode off."""
         return SingleCableStatus.from_json(await self.call("PUT", "/api/single-cable", fields))
 
     async def set_default_output(self, name: str) -> str:

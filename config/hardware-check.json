@@ -16,6 +16,7 @@
         { "check": "output-lost", "withinSec": 20 },
         { "check": "output-back", "withinSec": 30 },
         { "check": "auto-output-follows", "withinSec": 15 },
+        { "check": "cable-default", "withinSec": 15 },
         { "check": "nothing-in-error" },
         { "check": "engine-not-restarted" }
       ]
@@ -34,6 +35,7 @@
         { "check": "output-back", "withinSec": 30 },
         { "check": "auto-output-follows", "withinSec": 15 },
         { "check": "inputs-back", "withinSec": 30 },
+        { "check": "cable-default", "withinSec": 15 },
         { "check": "nothing-in-error" },
         { "check": "engine-not-restarted" }
       ]
@@ -52,6 +54,7 @@
         { "check": "output-lost", "withinSec": 10 },
         { "check": "output-back", "withinSec": 20 },
         { "check": "inputs-back", "withinSec": 20 },
+        { "check": "cable-default", "withinSec": 15 },
         { "check": "nothing-in-error" },
         { "check": "engine-not-restarted" }
       ]
@@ -70,6 +73,7 @@
         { "check": "engine-answers", "withinSec": 30 },
         { "check": "outputs-back", "withinSec": 30 },
         { "check": "inputs-back", "withinSec": 30 },
+        { "check": "cable-default", "withinSec": 15 },
         { "check": "nothing-in-error" },
         { "check": "engine-not-restarted" }
       ]
@@ -87,6 +91,7 @@
         { "check": "engine-answers", "withinSec": 30 },
         { "check": "outputs-back", "withinSec": 30 },
         { "check": "inputs-back", "withinSec": 30 },
+        { "check": "cable-default", "withinSec": 15 },
         { "check": "nothing-in-error" },
         { "check": "no-error-logs" }
       ]

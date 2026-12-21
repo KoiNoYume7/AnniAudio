@@ -116,7 +116,10 @@ class MixerModes(MixerTables):
         if group is None:
             return
         try:
-            cs = await self.anni.client.set_single_cable(device=device, defaultGroup=group)
+            # Not kept as the default until the person agrees to make it one (below).
+            cs = await self.anni.client.set_single_cable(
+                device=device, defaultGroup=group, keepDefault=False
+            )
         except MixerError as e:
             self.anni.report_error(e)
             return
@@ -125,6 +128,7 @@ class MixerModes(MixerTables):
             f"One-cable mode on: apps on {device} join their rule's group, else {group}"
         )
         if cs.is_default:
+            await self.keep_cable_default()
             return
         if not self.system_changes_allowed:
             self.app.notify(
@@ -148,11 +152,23 @@ class MixerModes(MixerTables):
             return
         try:
             previous = await self.anni.client.set_default_output(device)
-            self.cable_status = await self.anni.client.set_single_cable(restoreDefault=previous)
+            self.cable_status = await self.anni.client.set_single_cable(
+                restoreDefault=previous, keepDefault=True
+            )
         except MixerError as e:
             self.anni.report_error(e)
             return
-        self.app.notify(f"{device} is now the Windows default output")
+        self.app.notify(
+            f"{device} is now the Windows default output; if something moves it away, "
+            "the mixer takes it back"
+        )
+
+    async def keep_cable_default(self) -> None:
+        """The cable already is the default: keep it so."""
+        try:
+            self.cable_status = await self.anni.client.set_single_cable(keepDefault=True)
+        except MixerError as e:
+            self.anni.report_error(e)
 
     @work(exclusive=True, group="mx-dialog")
     async def action_auto_device(self) -> None:

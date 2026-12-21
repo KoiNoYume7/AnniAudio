@@ -75,7 +75,7 @@ def broken(change) -> dict:
         (lambda d: d["steps"][0]["expect"][0].pop("withinSec"), "needs withinSec"),
         (lambda d: d["steps"][0]["expect"][0].update(withinSec=0), "needs withinSec"),
         (lambda d: d["steps"][0]["expect"][0].update(withinSec=True), "needs withinSec"),
-        (lambda d: d["steps"][0]["expect"][3].update(withinSec=5), "takes no withinSec"),
+        (lambda d: d["steps"][0]["expect"][-1].update(withinSec=5), "takes no withinSec"),
         (lambda d: d["steps"][0].update(pick=""), 'needs pick "output"'),
         (lambda d: d["steps"][0].update(pick="mic"), "'pick' must be one of"),
         (lambda d: d["steps"][0].update(instructions=[]), "'instructions'"),

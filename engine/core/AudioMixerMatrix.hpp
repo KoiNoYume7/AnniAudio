@@ -20,6 +20,7 @@
 
 #include "audio_utils.hpp"
 #include "default_fallback.hpp"
+#include "default_keeper.hpp"
 #include "output_follow.hpp"
 #include "single_cable.hpp"
 
@@ -219,6 +220,11 @@ struct MixerStateSnapshot {
     // and the device it plays on now.
     std::vector<std::string> autoOutputOrder;
     std::string autoOutputDevice;
+    // Single-cable mode keeping the cable the Windows default (0.13.8).
+    KeeperState keeper = KeeperState::Off;
+    uint32_t keeperTookBack = 0;
+    std::string keeperLastFrom;
+    std::string keeperError;
 };
 
 // Mixer routing matrix: inputs -> groups -> outputs.
@@ -394,6 +400,12 @@ public:
     // injectDeviceLoss); the next maintenance pass handles it like an unplug.
     void setTestHooksEnabled(bool enabled);
     bool testHooksEnabled() const;
+    // Whether this engine may change Windows default devices: off for test and
+    // sandbox mixers (anniaudio-engine mixer --no-default-changes). Off, POST
+    // /api/endpoints/default is refused and single-cable mode only reports a
+    // default it would take back.
+    void setDefaultChangesAllowed(bool allowed);
+    bool defaultChangesAllowed() const;
     bool injectOutputLoss(const std::string& outputName, std::string* error = nullptr);
     // Tests only: the next `failNext` device opens of the maintenance pass
     // fail as a real failure would (an error, not "not connected"), and each of
@@ -409,6 +421,7 @@ public:
     std::vector<std::string> problems() const;
 
 private:
+    void keepCableDefault(const std::vector<EndpointInfo>& eps);
     struct Impl;
     std::unique_ptr<Impl> m_impl;
     mutable std::string m_autosavePath;

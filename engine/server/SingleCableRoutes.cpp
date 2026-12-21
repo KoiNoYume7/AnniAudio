@@ -40,7 +40,12 @@ nlohmann::json MixerControlServer::Impl::singleCableJson()
     j["device"] = cfg.device;
     j["defaultGroup"] = cfg.defaultGroup;
     j["restoreDefault"] = cfg.restoreDefault;
+    j["keepDefault"] = cfg.keepDefault;
     j["enabled"] = cfg.enabled();
+    j["keeper"] = { { "state", keeperStateName(snap.keeper) },
+                    { "tookBack", snap.keeperTookBack },
+                    { "lastFrom", snap.keeperLastFrom },
+                    { "error", snap.keeperError } };
 
     std::string currentDefault;
     bool present = false, isDefault = false;
@@ -100,12 +105,13 @@ void MixerControlServer::Impl::registerSingleCableRoutes()
             return;
         }
         if (!checkString(body, "device", res) || !checkString(body, "defaultGroup", res) ||
-            !checkString(body, "restoreDefault", res))
+            !checkString(body, "restoreDefault", res) || !checkBool(body, "keepDefault", res))
             return;
         auto cfg = matrix.singleCable();
         if (body.contains("device")) cfg.device = body["device"].get<std::string>();
         if (body.contains("defaultGroup")) cfg.defaultGroup = body["defaultGroup"].get<std::string>();
         if (body.contains("restoreDefault")) cfg.restoreDefault = body["restoreDefault"].get<std::string>();
+        if (body.contains("keepDefault")) cfg.keepDefault = body["keepDefault"].get<bool>();
         if (cfg.enabled() && body.contains("device")) {
             bool isRender = false;
             for (const auto& e : matrix.listEndpoints())
@@ -141,6 +147,11 @@ void MixerControlServer::Impl::registerSingleCableRoutes()
             return;
         }
         if (!checkBool(body, "capture", res)) return;
+        // Before looking the device up: a test or sandbox mixer refuses any name.
+        if (!matrix.defaultChangesAllowed()) {
+            sendError(res, 403, "this mixer does not change Windows default devices (--no-default-changes)");
+            return;
+        }
         const std::string name = body["name"].get<std::string>();
         const bool capture = body.value("capture", false); // a recording device
         std::string id, previous;
