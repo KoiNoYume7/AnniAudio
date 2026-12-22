@@ -36,6 +36,7 @@ nlohmann::json toJson(const MixerStateSnapshot& s)
     j["controlPort"] = s.controlPort;
     j["bindAddress"] = s.bindAddress;
     j["apiKey"] = s.apiKey;
+    if (!s.allowedOrigins.empty()) j["allowedOrigins"] = s.allowedOrigins;
     j["inputs"] = nlohmann::json::array();
     for (const auto& in : s.inputs) {
         nlohmann::json ij;
@@ -200,6 +201,7 @@ bool AudioMixerMatrix::load(const std::string& path)
     tolerant("controlPort", [&] { m_controlPort = j.value("controlPort", m_controlPort); });
     tolerant("bindAddress", [&] { m_bindAddress = j.value("bindAddress", m_bindAddress); });
     tolerant("apiKey", [&] { m_apiKey = j.value("apiKey", m_apiKey); });
+    tolerant("allowedOrigins", [&] { m_allowedOrigins = j.value("allowedOrigins", m_allowedOrigins); });
     m_impl->inputs.clear();
     m_impl->groups.clear();
     m_impl->groupBuses.clear();
@@ -208,7 +210,7 @@ bool AudioMixerMatrix::load(const std::string& path)
     m_impl->ownVolumeOutputs.clear();
     m_impl->outputLatency.clear();
     m_impl->singleCable = {};
-    m_impl->keeper.reset();
+    m_impl->keeper.off();
     m_impl->micPath = {};
     if (j.contains("micPath") && j["micPath"].is_object()) {
         tolerant("micPath", [&] {

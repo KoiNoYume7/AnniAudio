@@ -22,7 +22,9 @@
 #pragma once
 
 #include "MixerControlServer.hpp"
+#include "ApiAccess.hpp"
 #include "ApiJson.hpp"
+#include "HttpServer.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -32,7 +34,6 @@
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -43,7 +44,8 @@ struct MixerControlServer::Impl {
     AudioMixerMatrix& matrix;
     std::string autosavePath;
 
-    httplib::Server svr;
+    HttpServer svr;
+    std::atomic<bool> stopping{ false }; // ends the streams; set under both client locks
     std::thread listenThread;
     std::thread broadcastThread;
 
@@ -62,15 +64,24 @@ struct MixerControlServer::Impl {
     bool dirty = true;
     std::string lastBroadcastState;
 
-    std::string apiKey;
+    api::AccessRules access;
     std::string version;
     std::string logFile;
     std::function<void()> onShutdown;
     std::chrono::steady_clock::time_point startedAt = std::chrono::steady_clock::now();
 
-    // WebSocket clients; the ws::WebSocket handler threads add/remove themselves.
+    // One WebSocket client. Its own thread sends to it (wsSendLoop), so a client
+    // that does not read only holds up itself: until 0.13.11 the broadcast sent
+    // to each in turn, and one stuck client delayed the state of all others by 5 s.
+    struct WsClient {
+        std::mutex mutex;
+        std::condition_variable cv;
+        std::string next; // the newest state not sent yet; "" = none
+        bool closed = false;
+        HttpConnection* connection = nullptr; // to end it from outside; valid while in wsClients
+    };
     std::mutex wsClientsMutex;
-    std::set<httplib::ws::WebSocket*> wsClients;
+    std::vector<std::shared_ptr<WsClient>> wsClients;
 
     explicit Impl(AudioMixerMatrix& m) : matrix(m) {}
 
@@ -135,15 +146,15 @@ struct MixerControlServer::Impl {
     void pushToAllWsClients(const std::string& text)
     {
         std::lock_guard<std::mutex> lk(wsClientsMutex);
-        for (auto it = wsClients.begin(); it != wsClients.end();) {
-            auto* ws = *it;
-            if (!ws->is_open() || !ws->send(text)) {
-                it = wsClients.erase(it);
-                continue;
-            }
-            ++it;
+        for (auto& client : wsClients) {
+            std::lock_guard<std::mutex> clk(client->mutex);
+            client->next = text; // each is the whole state: only the newest counts
+            client->cv.notify_all();
         }
     }
+
+    static void wsSendLoop(WsClient& client, httplib::ws::WebSocket& ws);
+    void endStreams();
 
     void broadcastLoop()
     {
@@ -165,7 +176,7 @@ struct MixerControlServer::Impl {
                 dirty = false;
             }
 
-            std::string current = api::stateJson(matrix).dump();
+            std::string current = api::jsonText(api::stateJson(matrix));
             if (current != lastBroadcastState) {
                 lastBroadcastState = current;
                 pushToAllClients("data: " + current + "\n\n");

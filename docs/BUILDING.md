@@ -103,7 +103,7 @@ view run the mixer this way on `%APPDATA%\AnniAudio\mixers\main.json`.
 ### POCs and manual harnesses
 
 `engine/tests/` holds the Phase-0 proofs of concept and manual harnesses. They are
-not built by default:
+not built by default and no check runs them (the DSP tests replaced them in 0.13.11):
 
 ```powershell
 cmake -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTS=ON
@@ -112,9 +112,9 @@ cmake --build build --config Release
 
 | Binary | What it checks |
 |---|---|
-| `poc_eq.exe` | Biquad EQ frequency response (automatic, part of `check dsp`) |
-| `poc_rnnoise.exe` | RNNoise suppression on a test signal (automatic, part of `check dsp`) |
-| `poc_hrtf.exe` | HRTF convolution and spatial cues against MIT KEMAR (automatic, part of `check dsp`); also renders `hrtf_orbit_48k.wav` for a listening check |
+| `poc_eq.exe` | The first EQ experiment. Tests its own copy of the formulas, not the engine's EQ |
+| `poc_rnnoise.exe` | The first RNNoise experiment. Tests the library, not the engine's use of it |
+| `poc_hrtf.exe` | The engine's 3D audio; renders `hrtf_orbit_48k.wav` for a listening check |
 | `poc_wasapi.exe` | Plays a 1 kHz sine and finds it again in loopback capture. **Plays audio.** |
 | `test_input_processor.exe`, `test_new_pipeline.exe`, `test_mixer_matrix.exe` | Manual harnesses for one input, the input → bus → output path, and a whole mixer config. **Need real devices**; stop with Ctrl+C |
 
@@ -136,10 +136,10 @@ What the tests are for, their rules and the gaps: [TESTING.md](TESTING.md).
 | Suite | What runs |
 |---|---|
 | `lint` | ruff (lint + format), mypy `--strict` on `src/`, licence headers, clang-format |
-| `build` | `cmake --build` of the engine, `anniaudioctl` and the unit tests |
+| `build` | `cmake --build` of the engine, `anniaudioctl`, the unit and the DSP tests |
 | `gui` | `dotnet build gui/AnniAudio.slnx`: the GUI, the shared C# client and its tests |
-| `unit` | `anniaudio-unit-tests.exe` |
-| `dsp` | the automatic POCs (needs `-DBUILD_TESTS=ON`) |
+| `unit` | builds and runs `anniaudio-unit-tests.exe` |
+| `dsp` | builds and runs `anniaudio-dsp-tests.exe`: the engine's own EQ, denoise and 3D code on known signals |
 | `api` | `tests/api`: the control API against a sandbox mixer |
 | `tui` | `tests/tui`: the API client and the TUI, driven by Textual's Pilot |
 | `gui-tests` | `tests/gui`: the C# client and the GUI window (rendered off-screen) against a sandbox mixer |
@@ -148,6 +148,12 @@ A result is `ok`, `warn`, `FAIL`, `skip` or `BLKD` (blocked, 0.13.9): the
 build could not finish because a running program holds its output (the mixer
 running from `build\`, the GUI from its `bin\` folder): stop it and run the
 check again, or build elsewhere. Blocked is not a pass: `check` still exits 1.
+
+No plain pass on old programs (0.13.11): `unit` and `dsp` build what they run and
+fail if that fails. `api` and `gui-tests` end in `warn` when the engine they ran is
+older than its source (after a blocked build), `gui-tests` also when the GUI or the
+C# client is older than its C# code. A change to only a layout (`.xaml`) or text
+(`.resw`) file of the GUI is not noticed.
 
 Builds alone: `.\anniaudio.bat build` (engine, GUI and plugin; or name
 some), with progress; `build plugin --no-link` does not reload the plugin.
@@ -165,7 +171,8 @@ themselves when there is none.
 ### C++ unit tests
 
 `engine/tests/unit/` holds fast, device-free tests (ring buffer lag handling,
-data paths and migration, API JSON helpers, EQ):
+data paths and migration, API access and JSON helpers). `engine/tests/dsp/` holds the
+same kind of tests for the sound code (EQ, denoise, 3D), as `anniaudio-dsp-tests.exe`:
 
 ```powershell
 .\build\bin\Release\anniaudio-unit-tests.exe          # all tests
@@ -190,7 +197,7 @@ Windows runner with Anni checked out next to the repo:
 - **Lint**: ruff, mypy, licence headers and the project consistency tests.
 - **Engine build and tests**: downloads and verifies the RNNoise model, checks
   C++ formatting (clang-format pinned to 19.1.5), builds the engine, runs the
-  unit tests, builds the GUI (.NET 10), then the API, TUI and GUI suites against
+  unit and DSP tests, builds the GUI (.NET 10), then the API, TUI and GUI suites against
   sandbox mixers.
 
 The runner has no audio devices, so device-dependent tests are skipped there:

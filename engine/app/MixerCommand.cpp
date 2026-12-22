@@ -22,6 +22,7 @@
 #include "Commands.hpp"
 #include "AppPaths.hpp"
 
+#include "ApiAccess.hpp"
 #include "AudioMixerMatrix.hpp"
 #include "MixerControlServer.hpp"
 #include "audio_utils.hpp"
@@ -31,6 +32,7 @@
 #include <windows.h>
 
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -39,6 +41,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -144,7 +147,8 @@ void runHotkeyAction(AudioMixerMatrix& matrix, const HotkeyConfig& cfg)
     } else if (cfg.action == "nudge_input_azimuth") {
         for (const auto& in : snap.inputs) {
             if (in.name == cfg.input) {
-                matrix.setInputDirection(in.id, in.azimuth + cfg.delta, in.elevation);
+                // Round and round stays within -180..180, as the API wants it.
+                matrix.setInputDirection(in.id, std::remainder(in.azimuth + cfg.delta, 360.0f), in.elevation);
                 return;
             }
         }
@@ -377,16 +381,32 @@ int runMixer(const MixerOptions& opt)
     uint16_t controlPort = 8850;
     std::string bindAddress = "127.0.0.1";
     std::string apiKey;
-    try {
-        controlPort = static_cast<uint16_t>(j.value("controlPort", 8850));
-        bindAddress = j.value("bindAddress", bindAddress);
-        apiKey = j.value("apiKey", apiKey);
-    } catch (const std::exception&) {
-        // A field of the wrong type: load() skips it with a warning.
-    }
+    std::vector<std::string> allowedOrigins;
+    // Each on its own: a field of the wrong type is skipped (load() warns) and
+    // must not take the API key after it along.
+    auto read = [&j](const char* key, auto& value) {
+        try {
+            value = j.value(key, value);
+        } catch (const std::exception&) {
+        }
+    };
+    read("controlPort", controlPort);
+    read("bindAddress", bindAddress);
+    read("apiKey", apiKey);
+    read("allowedOrigins", allowedOrigins);
     if (opt.port) controlPort = *opt.port;
     if (bindAddress.empty()) bindAddress = "127.0.0.1";
     if (opt.apiKey) apiKey = *opt.apiKey;
+    std::string addressProblem;
+    if (apiKey.empty() && !api::isLoopbackAddress(bindAddress)) {
+        // Everyone on the network could use it. This PC keeps its API, so the
+        // sound and the TUI go on as usual.
+        addressProblem = "bindAddress " + bindAddress +
+                         " opens the control API to the network but no apiKey is set: it listens on this PC "
+                         "only until there is one";
+        ANNI_LOGE("mixer", "%s", addressProblem.c_str());
+        bindAddress = "127.0.0.1";
+    }
 
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) {
@@ -420,6 +440,7 @@ int runMixer(const MixerOptions& opt)
         if (controlPort != 0) {
             controlServer = std::make_unique<MixerControlServer>(matrix);
             controlServer->setAutosavePath(autosavePath);
+            controlServer->setAllowedOrigins(allowedOrigins);
             controlServer->setServerInfo(ANNI_VERSION_STR, logPath);
             controlServer->setShutdownHandler([] {
                 if (g_shutdownEvent) SetEvent(g_shutdownEvent);
@@ -442,6 +463,7 @@ int runMixer(const MixerOptions& opt)
             return 1;
         }
         if (!configProblem.empty()) matrix.reportProblem(configProblem);
+        if (!addressProblem.empty()) matrix.reportProblem(addressProblem);
         // Set after load() so loading never triggers a write of the file it read.
         matrix.setAutosavePath(autosavePath);
         matrix.setAppRulesPaths((configDir() / "app-rules.json").string(), appRulesTemplate().string());
@@ -460,11 +482,6 @@ int runMixer(const MixerOptions& opt)
         if (controlServer) {
             controlServer->serve();
             ANNI_LOGI("mixer", "control API listening on http://%s:%u", bindAddress.c_str(), controlPort);
-            if (bindAddress != "127.0.0.1" && apiKey.empty()) {
-                ANNI_LOGW("mixer",
-                          "API is bound to %s with no API key; set apiKey in the config or use --api-key",
-                          bindAddress.c_str());
-            }
         }
 
         // Optional global hotkeys: hotkeys.json in the config root, next to

@@ -22,6 +22,8 @@
 
 #include <windows.h>
 
+#include <utility>
+
 namespace anniaudio::core {
 
 namespace {
@@ -47,8 +49,12 @@ bool MixerControlServer::start(uint16_t port, const std::string& bindAddress, co
 
 bool MixerControlServer::bind(uint16_t port, const std::string& bindAddress, const std::string& apiKey)
 {
+    if (apiKey.empty() && !isLoopbackAddress(bindAddress)) {
+        ANNI_LOGE("mixer-api", "not listening on %s without an API key", bindAddress.c_str());
+        return false;
+    }
     m_impl->registerRoutes();
-    m_impl->apiKey = apiKey;
+    m_impl->access.apiKey = apiKey;
 
     // Every open stream (/api/events, /api/ws, /api/logs/stream) and every
     // kept-open connection holds a worker for as long as it lasts. With a fixed
@@ -57,19 +63,21 @@ bool MixerControlServer::bind(uint16_t port, const std::string& bindAddress, con
     // when no worker is free; extra workers end after a few idle seconds.
     m_impl->svr.new_task_queue = [] { return new httplib::ThreadPool(kServerThreads, kMaxServerThreads); };
 
-    if (!apiKey.empty()) {
-        m_impl->svr.set_pre_routing_handler(
-            [this, apiKey](const httplib::Request& req, httplib::Response& res) {
-                // When an apiKey is set, every request must carry a matching
-                // X-API-Key header (SSE and WebSocket upgrades included).
-                if (req.get_header_value("X-API-Key") != apiKey) {
-                    res.status = 401;
-                    res.set_content(R"({"error":"unauthorized"})", "application/json");
-                    return httplib::Server::HandlerResponse::Handled;
-                }
-                return httplib::Server::HandlerResponse::Unhandled;
-            });
-    }
+    // Before every route, WebSocket upgrades included.
+    m_impl->svr.set_pre_routing_handler([this](const httplib::Request& req, httplib::Response& res) {
+        const auto v = checkAccess(
+            m_impl->access, { req.method, req.get_header_value("Host"), req.get_header_value("Origin"),
+                              req.get_header_value("Sec-Fetch-Site"), req.get_header_value("X-API-Key") });
+        if (v.cors) {
+            res.set_header("Access-Control-Allow-Origin", req.get_header_value("Origin"));
+            res.set_header("Vary", "Origin");
+            res.set_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+            res.set_header("Access-Control-Allow-Headers", "Content-Type, X-API-Key");
+        }
+        if (v.status == 0) return httplib::Server::HandlerResponse::Unhandled;
+        sendError(res, v.status, v.reason);
+        return httplib::Server::HandlerResponse::Handled;
+    });
 
     // httplib sets SO_REUSEADDR, which on Windows lets a second program bind
     // a port that is already listening: a second engine then started next to
@@ -92,18 +100,18 @@ void MixerControlServer::serve()
 
 void MixerControlServer::stop()
 {
-    {
-        std::lock_guard<std::mutex> lk(m_impl->wsClientsMutex);
-        for (auto* ws : m_impl->wsClients) {
-            if (ws && ws->is_open()) ws->close(httplib::ws::CloseStatus::Normal);
-        }
-        m_impl->wsClients.clear();
-    }
+    m_impl->endStreams();
     m_impl->svr.stop();
+    m_impl->svr.cutConnections(std::chrono::seconds(1));
     m_impl->dirtyCv.notify_all();
     if (m_impl->listenThread.joinable()) m_impl->listenThread.join();
     if (m_impl->broadcastThread.joinable()) m_impl->broadcastThread.join();
     m_running = false;
+}
+
+void MixerControlServer::setAllowedOrigins(std::vector<std::string> origins)
+{
+    m_impl->access.allowedOrigins = std::move(origins);
 }
 
 void MixerControlServer::setAutosavePath(const std::string& path)
@@ -122,14 +130,43 @@ void MixerControlServer::setServerInfo(const std::string& version, const std::st
     m_impl->logFile = logFile;
 }
 
+// Sends the newest state to one client until it closes. When a send fails (the
+// client did not read for 5 s), the connection ends: part of the message may be
+// on its way already, so nothing can follow it. A client that was frozen sees
+// that when it reads again, connects anew and gets the current state.
+void MixerControlServer::Impl::wsSendLoop(WsClient& client, httplib::ws::WebSocket& ws)
+{
+    std::unique_lock<std::mutex> lk(client.mutex);
+    for (;;) {
+        client.cv.wait(lk, [&] { return client.closed || !client.next.empty(); });
+        if (client.closed) break;
+        const std::string text = std::exchange(client.next, {});
+        lk.unlock();
+        const bool sent = ws.send(text);
+        lk.lock();
+        if (sent || client.closed) continue;
+        ANNI_LOGI("mixer-api", "a WebSocket client stopped reading; its connection is closed");
+        HttpServer::cut(*client.connection); // valid: /api/ws waits for this thread
+        break;
+    }
+}
+
+// Ends every open stream, also one to a program that no longer reads. Clients
+// see the connection close and try to connect again.
+void MixerControlServer::Impl::endStreams()
+{
+    std::scoped_lock lk(clientsMutex, wsClientsMutex);
+    stopping = true;
+    for (auto& [id, client] : clients) {
+        std::lock_guard<std::mutex> clk(client->mutex);
+        client->closed = true;
+        client->cv.notify_all();
+    }
+    for (auto& client : wsClients) HttpServer::cut(*client->connection);
+}
+
 void MixerControlServer::Impl::registerRoutes()
 {
-    svr.set_default_headers({
-        { "Access-Control-Allow-Origin", "*" },
-        { "Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS" },
-        { "Access-Control-Allow-Headers", "Content-Type, X-API-Key" },
-    });
-
     // Safety net: malformed bodies (wrong JSON types, huge IDs, etc.) must not
     // terminate the server. Handlers still validate locally where possible; this
     // catches anything that slips through and returns a controlled 400/500.
@@ -150,7 +187,7 @@ void MixerControlServer::Impl::registerRoutes()
         }
         nlohmann::json j{ { "error", "internal server error" } };
         res.status = 500;
-        res.set_content(j.dump(), "application/json");
+        res.set_content(jsonText(j), "application/json");
     });
 
     // Request log: every mutation and every error response, at debug level
@@ -163,7 +200,8 @@ void MixerControlServer::Impl::registerRoutes()
                                          : anniaudio::log::Level::Debug;
         std::string detail;
         if (res.status >= 400 && res.body.size() < 300) detail = " " + res.body;
-        anniaudio::log::write(level, "http", "%s %s -> %d%s", req.method.c_str(), req.path.c_str(),
+        // The address as it was sent: decoded, it could hold line breaks.
+        anniaudio::log::write(level, "http", "%s %.300s -> %d%s", req.method.c_str(), req.target.c_str(),
                               res.status, detail.c_str());
     });
 

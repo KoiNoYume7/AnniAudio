@@ -161,14 +161,21 @@ public:
         }
 
         if (j.contains("hotkeys") && j["hotkeys"].is_array()) {
+            size_t number = 0;
             for (const auto& h : j["hotkeys"]) {
+                ++number;
                 HotkeyConfig cfg;
-                cfg.keys = h.value("keys", std::string{});
-                cfg.action = h.value("action", std::string{});
-                cfg.group = h.value("group", std::string{});
-                cfg.output = h.value("output", std::string{});
-                cfg.input = h.value("input", std::string{});
-                cfg.delta = h.value("delta", 0);
+                try {
+                    cfg.keys = h.value("keys", std::string{});
+                    cfg.action = h.value("action", std::string{});
+                    cfg.group = h.value("group", std::string{});
+                    cfg.output = h.value("output", std::string{});
+                    cfg.input = h.value("input", std::string{});
+                    cfg.delta = h.value("delta", 0);
+                } catch (const std::exception& e) {
+                    ANNI_LOGW("hotkeys", "entry %zu in '%s' skipped: %s", number, path.c_str(), e.what());
+                    continue;
+                }
                 if (!cfg.keys.empty() && !cfg.action.empty()) config.push_back(std::move(cfg));
             }
         }

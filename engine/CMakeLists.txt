@@ -130,6 +130,7 @@ add_subdirectory(core)
 # --- Control API (HTTP + SSE + WebSocket on the vendored cpp-httplib) --------
 add_library(audio_server STATIC
     server/MixerControlServer.cpp
+    server/ApiAccess.cpp
     server/ApiJson.cpp
     server/StateRoutes.cpp
     server/InputRoutes.cpp
@@ -166,6 +167,7 @@ option(ANNI_BUILD_UNIT_TESTS "Build the engine unit tests (engine/tests/unit)" O
 if(ANNI_BUILD_UNIT_TESTS)
     enable_testing()
     add_subdirectory(tests/unit)
+    add_subdirectory(tests/dsp)
 endif()
 
 if(BUILD_TESTS)

@@ -111,14 +111,18 @@ void MixerControlServer::Impl::registerStateRoutes()
         }
         res.set_chunked_content_provider(
             "text/event-stream", [this, cursor](size_t, httplib::DataSink& sink) {
-                if (!svr.is_running()) return false;
-                if (!anniaudio::log::waitForNew(*cursor, std::chrono::seconds(5))) {
+                bool got = false;
+                for (int i = 0; i < 10 && !got; ++i) {
+                    if (stopping) return false;
+                    got = anniaudio::log::waitForNew(*cursor, std::chrono::milliseconds(500));
+                }
+                if (!got) {
                     static const std::string hb = ": hb\n\n";
                     return sink.write(hb.data(), hb.size());
                 }
                 std::string chunk;
                 for (const auto& e : anniaudio::log::since(*cursor, 200)) {
-                    chunk += "data: " + toJson(e).dump() + "\n\n";
+                    chunk += "data: " + jsonText(toJson(e)) + "\n\n";
                     *cursor = e.seq;
                 }
                 return chunk.empty() ? true : sink.write(chunk.data(), chunk.size());
@@ -147,7 +151,7 @@ void MixerControlServer::Impl::registerStateRoutes()
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;
@@ -183,6 +187,7 @@ void MixerControlServer::Impl::registerStateRoutes()
         auto client = std::make_shared<SseClient>();
         {
             std::lock_guard<std::mutex> lk(clientsMutex);
+            client->closed = stopping;
             clients[clientId] = client;
         }
 
@@ -222,27 +227,50 @@ void MixerControlServer::Impl::registerStateRoutes()
 
         // Send initial state immediately.
         std::lock_guard<std::mutex> clk(client->mutex);
-        client->queue.push_back("data: " + stateJson(matrix).dump() + "\n\n");
+        client->queue.push_back("data: " + jsonText(stateJson(matrix)) + "\n\n");
         client->cv.notify_all();
     });
 
     // WebSocket event stream: same JSON state frames as SSE, but as WebSocket text messages.
-    // Authentication (if configured) is handled by the pre-routing handler before upgrade.
+    // Access is checked by the pre-routing handler before the upgrade.
     svr.WebSocket("/api/ws", [this](const httplib::Request&, httplib::ws::WebSocket& ws) {
+        auto client = std::make_shared<WsClient>();
+        client->connection = HttpServer::currentConnection();
         {
             std::lock_guard<std::mutex> lk(wsClientsMutex);
-            wsClients.insert(&ws);
+            if (stopping) return;
+            wsClients.push_back(client);
         }
-        ws.send(stateJson(matrix).dump());
-        while (svr.is_running() && ws.is_open()) {
+        std::thread sender;
+        const std::function<void()> leave = [this, &client, &sender] {
+            {
+                std::lock_guard<std::mutex> lk(wsClientsMutex);
+                std::erase(wsClients, client);
+            }
+            {
+                std::lock_guard<std::mutex> lk(client->mutex);
+                client->closed = true;
+                client->cv.notify_all();
+            }
+            if (sender.joinable()) sender.join();
+        };
+        // However this ends: the list forgets the connection, the sender stops.
+        struct AtExit {
+            const std::function<void()>& run;
+            ~AtExit() { run(); }
+        } atExit{ leave };
+        {
+            // Registered first: a state broadcast meanwhile is newer than ours.
+            std::string now = jsonText(stateJson(matrix));
+            std::lock_guard<std::mutex> lk(client->mutex);
+            if (client->next.empty()) client->next = std::move(now);
+        }
+        sender = std::thread([&client, &ws] { wsSendLoop(*client, ws); });
+        while (ws.is_open()) {
             std::string msg;
             auto rr = ws.read(msg);
             if (rr == httplib::ws::ReadResult::Fail) break;
             // Client-to-server messages are reserved for future use.
-        }
-        {
-            std::lock_guard<std::mutex> lk(wsClientsMutex);
-            wsClients.erase(&ws);
         }
     });
 }

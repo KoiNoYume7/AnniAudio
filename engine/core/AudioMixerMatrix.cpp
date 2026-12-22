@@ -577,6 +577,7 @@ MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
     s.controlPort = m_controlPort;
     s.bindAddress = m_bindAddress;
     s.apiKey = m_apiKey;
+    s.allowedOrigins = m_allowedOrigins;
     s.singleCable = m_impl->singleCable;
     s.keeper = m_impl->keeper.state();
     s.keeperTookBack = m_impl->keeper.count();

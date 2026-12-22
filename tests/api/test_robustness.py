@@ -18,10 +18,14 @@
 
 """Garbage input and load must never take the mixer down."""
 
+import json
 import threading
 import time
 
+import httpx
 import pytest
+
+from anniaudio.sandbox import SandboxMixer
 
 ROUTES = [
     ("POST", "/api/inputs"),
@@ -139,3 +143,44 @@ def test_failed_input_is_not_retried_on_every_change(api, out):
     assert len(retries) <= 1, "not re-opened on every change"
     inp = next(i for i in api.get("/api/state").json()["inputs"] if i["id"] == iid)
     assert inp["status"] == "offline" and "not connected" in inp["error"]
+
+
+def test_a_deeply_nested_body_is_refused(api, sandbox):
+    """Copying such a value used up a thread's stack and ended the engine
+    (until 0.13.11). 40 KB are enough for that."""
+    deep = "[" * 20000 + "]" * 20000
+    gid = api.post("/api/groups", json={"name": "Deep"}).json()["id"]
+    body = '{"outputGains": {"x": ' + deep + "}}"
+    r = api.request("PATCH", f"/api/groups/{gid}", content=body)
+    assert r.status_code == 400 and "JSON" in r.json()["error"]
+    assert api.post("/api/groups", content=deep).status_code == 400
+    assert sandbox.alive()
+
+
+def test_an_impossible_angle_is_refused(api):
+    """1e300 became infinity and was saved as null; the next start then
+    skipped the whole input (until 0.13.11)."""
+    ghost = {"name": "Angle", "source": "No Such Device 4242"}
+    assert api.post("/api/inputs", json=ghost | {"azimuth": 1e300}).status_code == 400
+    iid = api.post("/api/inputs", json=ghost).json()["id"]
+    for body in ({"azimuth": 1e300}, {"elevation": -361}, {"azimuth": "left"}):
+        r = api.post(f"/api/inputs/{iid}/direction", json=body)
+        assert r.status_code == 400 and "-360 to 360" in r.json()["error"]
+        assert api.patch(f"/api/inputs/{iid}", json=body).status_code == 400
+    assert api.post(f"/api/inputs/{iid}/direction", json={"azimuth": -360}).status_code == 200
+
+
+def test_a_wrong_hotkey_entry_is_skipped():
+    """hotkeys.json is edited by hand. One field of the wrong type ended the
+    engine at every start (until 0.13.11). No entry here is a valid hotkey, so
+    none is registered with Windows."""
+    sb = SandboxMixer()
+    config = sb.dir / "config"
+    config.mkdir(parents=True, exist_ok=True)
+    wrong = [{"keys": "ctrl+f1", "action": "toggle_group_mute", "delta": "5"}, "ctrl+m"]
+    (config / "hotkeys.json").write_text(json.dumps({"hotkeys": wrong}), encoding="utf-8")
+    with sb:
+        entries = httpx.get(sb.base_url + "/api/logs", timeout=10).json()["entries"]
+        skipped = [e["message"] for e in entries if "skipped" in e["message"]]
+        assert len([m for m in skipped if m.startswith("entry ")]) == 2, skipped
+        assert sb.alive()

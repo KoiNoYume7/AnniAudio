@@ -70,6 +70,11 @@ TEST_CASE("single cable: app rules parse, malformed input gives none")
     CHECK(r.ignored("updater.exe"));
     CHECK(parseAppRules("not json").rules.empty());
     CHECK(parseAppRules(R"({"rules": [{"match": ""}, 3], "ignore": [1]})").rules.empty());
+    // Fields of another type: until 0.13.11 one of them ended the engine.
+    const auto odd = parseAppRules(R"({"rules": [{"match": "a.exe", "group": null},
+        {"match": 5, "group": "Game"}, {"match": "b.exe", "group": "Game"}]})");
+    CHECK(odd.rules.size() == 1);
+    CHECK(odd.groupFor("b.exe").value_or("") == "Game");
 }
 
 TEST_CASE("single cable: apps go to their rule's group, else the default group")

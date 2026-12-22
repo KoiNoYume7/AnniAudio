@@ -21,8 +21,8 @@
 Each entry breaks the engine or the TUI (a file under src/) in one way that
 has happened, or easily could:
 `find` must occur exactly once in `file` and is replaced by `replace`. `tests`
-are the pytest arguments to run against the broken engine ("unit" runs the
-C++ unit tests); `caught_by` names the tests expected to fail.
+are the pytest arguments to run against the broken engine ("unit" and "dsp" run
+the C++ test programs); `caught_by` names the tests expected to fail.
 
 The list grows with every fixed bug: a bug fix adds the mutation that brings
 the bug back, so the test that guards it is proven to work. A breakage no test
@@ -495,5 +495,199 @@ MUTATIONS: list[Mutation] = [
         replace='self._sse("/api/events")',
         tests=("tests/tui/test_speed.py", "-k", "newest_state"),
         caught_by=("test_a_slow_reader_gets_the_newest_state",),
+    ),
+    Mutation(
+        id="websites-may-use-the-api",
+        bug="0.13.11: any website open in a browser can control the mixer",
+        file="engine/server/ApiAccess.cpp",
+        find="        if (!v.cors)",
+        replace="        if (!v.cors && from.host.empty())",
+        tests=("tests/api/test_access.py",),
+        caught_by=(
+            "test_a_web_page_cannot_use_the_api",
+            "test_a_web_page_cannot_read_the_websocket",
+        ),
+    ),
+    Mutation(
+        id="any-host-name",
+        bug="0.13.11: a website whose name points at this PC can control the mixer",
+        file="engine/server/ApiAccess.cpp",
+        find="!isLoopbackAddress(hostName(from.host))",
+        replace="hostName(from.host).empty()",
+        tests=("unit",),
+        caught_by=("access: a name that points here is not this PC",),
+    ),
+    Mutation(
+        id="open-to-the-network",
+        bug="0.13.11: without a key, everyone on the network can control the mixer",
+        file="engine/server/ApiAccess.cpp",
+        find='if (a == "localhost" || a == "::1") return true;',
+        replace='if (a == "localhost" || a == "::1" || a == "0.0.0.0") return true;',
+        tests=("tests/api/test_access.py", "-k", "no_network"),
+        caught_by=("test_no_network_without_a_key",),
+    ),
+    Mutation(
+        id="stuck-client-delays-others",
+        bug="0.13.11: one program that stopped reading freezes the others for 5 s",
+        file="engine/server/MixerControlServer.cpp",
+        find="""        lk.unlock();
+        const bool sent = ws.send(text);
+        lk.lock();""",
+        replace="""        const bool sent = ws.send(text);""",
+        tests=("tests/api/test_streams.py", "-k", "stuck"),
+        caught_by=("test_a_stuck_websocket_client_holds_up_nobody_else",),
+    ),
+    Mutation(
+        id="stuck-client-dropped",
+        bug="0.13.11: a program that was frozen for a while shows the past for good",
+        file="engine/server/MixerControlServer.cpp",
+        find="        HttpServer::cut(*client.connection); // valid: /api/ws waits for this thread\n",
+        replace="",
+        tests=("tests/api/test_streams.py", "-k", "stuck"),
+        caught_by=("test_a_stuck_websocket_client_holds_up_nobody_else",),
+    ),
+    Mutation(
+        id="clients-delay-the-stop",
+        bug="0.13.11: with a frozen program connected the engine never stops, and gets killed",
+        file="engine/server/HttpServer.hpp",
+        find="        connection.cut = true;\n",
+        replace="",
+        tests=("tests/api/test_streams.py", "-k", "stops_quickly"),
+        caught_by=("test_the_engine_stops_quickly_with_clients_connected",),
+    ),
+    Mutation(
+        id="eq-mixes-the-sides",
+        bug="the EQ lets the left channel leak into the right one",
+        file="engine/dsp/eq.cpp",
+        find="auto& state = states_[c];",
+        replace="auto& state = states_[0];",
+        tests=("dsp",),
+        caught_by=("eq: left and right do not mix",),
+    ),
+    Mutation(
+        id="denoise-mixes-the-sides",
+        bug="denoise lets one channel's noise into the other",
+        file="engine/dsp/noise_suppressor.cpp",
+        find="DenoiseState* st = states_[c];",
+        replace="DenoiseState* st = states_[0];",
+        tests=("dsp",),
+        caught_by=("denoise: silence stays silent",),
+    ),
+    Mutation(
+        id="3d-mirrored",
+        bug="3D audio puts a sound on the wrong side",
+        file="engine/dsp/spatializer.cpp",
+        find="""        stereoOut[2 * n] = I.yl[n];
+        stereoOut[2 * n + 1] = I.yr[n];""",
+        replace="""        stereoOut[2 * n] = I.yr[n];
+        stereoOut[2 * n + 1] = I.yl[n];""",
+        tests=("dsp",),
+        caught_by=("3d: the near ear hears it louder and first",),
+    ),
+    Mutation(
+        id="deep-body-ends-the-engine",
+        bug="0.13.11: a deeply nested request body ends the engine",
+        file="engine/server/ApiJson.cpp",
+        find="if (depth > kMaxDepth) throw",
+        replace="if (depth > 1000 * 1000 * kMaxDepth) throw",
+        tests=("tests/api/test_robustness.py", "-k", "deeply_nested"),
+        caught_by=("test_a_deeply_nested_body_is_refused",),
+    ),
+    Mutation(
+        id="huge-angle-loses-the-input",
+        bug="0.13.11: a huge angle is saved as null and the input is gone after a restart",
+        file="engine/server/ApiJson.cpp",
+        find="if (b[k].is_number() && std::abs(b[k].get<double>()) <= 360.0) return true;",
+        replace="if (b[k].is_number()) return true;",
+        tests=("tests/api/test_robustness.py", "-k", "impossible_angle"),
+        caught_by=("test_an_impossible_angle_is_refused",),
+    ),
+    Mutation(
+        id="wrong-hotkey-ends-the-engine",
+        bug="0.13.11: a typo in hotkeys.json ends the engine at every start",
+        file="engine/core/global_hotkeys.cpp",
+        find='ANNI_LOGW("hotkeys", "entry %zu in \'%s\' skipped: %s", number, path.c_str(), e.what());',
+        replace='ANNI_LOGW("hotkeys", "entry %zu in \'%s\' skipped: %s", number, path.c_str(), e.what()); if (number > 0) throw;',
+        tests=("tests/api/test_robustness.py", "-k", "wrong_hotkey"),
+        caught_by=("test_a_wrong_hotkey_entry_is_skipped",),
+    ),
+    Mutation(
+        id="wrong-app-rule-ends-the-engine",
+        bug="0.13.11: a typo in app-rules.json ends the engine in one-cable mode",
+        file="engine/core/single_cable.cpp",
+        find="return rule.contains(key) && rule[key].is_string() ?",
+        replace="return rule.contains(key) ?",
+        tests=("unit",),
+        caught_by=("single cable: app rules parse, malformed input gives none",),
+    ),
+    Mutation(
+        id="keeper-waits-while-off",
+        bug="0.13.11: one-cable mode is off, but its keeper says 'waiting' for up to 2 s",
+        file="engine/core/AudioMixerMatrix_modes.cpp",
+        find="    if (!next.enabled() || !next.keepDefault) m_impl->keeper.off(); // at once, not at the next pass\n",
+        replace="",
+        tests=("tests/api/test_single_cable.py", "-k", "keep_default_is_saved"),
+        caught_by=("test_keep_default_is_saved_and_checked",),
+    ),
+    Mutation(
+        id="check-runs-an-old-program",
+        bug="0.13.11: a check whose build failed runs the program from before, and is green",
+        file="src/anniaudio/checks.py",
+        find="if st.required and p.returncode != 0:",
+        replace="if False:",
+        tests=("tests/tui/test_devtools.py", "-k", "old_test_program"),
+        caught_by=("test_a_check_never_passes_on_an_old_test_program",),
+    ),
+    Mutation(
+        id="checks-view-runs-an-old-program",
+        bug="0.13.11: the same in the Checks view",
+        file="src/anniaudio/views/tests.py",
+        find="if self.cancelled or (step.required and code != 0):",
+        replace="if self.cancelled:",
+        tests=("tests/tui/test_devtools.py", "-k", "checks_view_does_not_run"),
+        caught_by=("test_the_checks_view_does_not_run_an_old_test_program",),
+    ),
+    Mutation(
+        id="odd-address-ends-the-engine",
+        bug="0.13.11: a request for /%FF ends the engine while someone watches the log",
+        file="engine/server/ApiJson.cpp",
+        find="return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);",
+        replace="return j.dump();",
+        tests=("tests/api/test_streams.py", "-k", "odd_address"),
+        caught_by=("test_an_odd_address_does_not_end_the_engine",),
+    ),
+    Mutation(
+        id="wrong-setting-drops-the-key",
+        bug="0.13.11: one setting of the wrong type and the API is open without its key",
+        file="engine/app/MixerCommand.cpp",
+        find="""    read("bindAddress", bindAddress);
+    read("apiKey", apiKey);
+""",
+        replace="""    try {
+        bindAddress = j.value("bindAddress", bindAddress);
+        apiKey = j.value("apiKey", apiKey);
+    } catch (const std::exception&) {
+    }
+""",
+        tests=("tests/api/test_access.py", "-k", "wrong_setting"),
+        caught_by=("test_a_wrong_setting_does_not_take_the_key_along",),
+    ),
+    Mutation(
+        id="old-gui-passes",
+        bug="0.13.11: the GUI tests pass on a GUI older than the code, and nobody is told",
+        file="src/anniaudio/checks.py",
+        find="if result.status == PASSED and gui_is_older_than_its_code():",
+        replace="if False:",
+        tests=("tests/tui/test_devtools.py", "-k", "old_gui"),
+        caught_by=("test_gui_tests_on_an_old_gui_are_not_a_plain_pass",),
+    ),
+    Mutation(
+        id="old-engine-passes",
+        bug="0.13.11: the API tests pass on an engine older than the code, and nobody is told",
+        file="src/anniaudio/checks.py",
+        find="if result.status == PASSED and engine_is_older_than_its_code():",
+        replace="if False:",
+        tests=("tests/tui/test_devtools.py", "-k", "old_engine"),
+        caught_by=("test_api_tests_on_an_old_engine_are_not_a_plain_pass",),
     ),
 ]

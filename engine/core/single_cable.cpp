@@ -84,9 +84,13 @@ AppRules parseAppRules(const std::string& text)
     if (!j.is_object()) return r;
     if (j.contains("rules") && j["rules"].is_array()) {
         for (const auto& rule : j["rules"]) {
+            // Edited by hand: a field of another type must not throw here.
+            auto field = [&rule](const char* key) {
+                return rule.contains(key) && rule[key].is_string() ? rule[key].get<std::string>() : "";
+            };
             if (!rule.is_object()) continue;
-            const auto match = rule.value("match", std::string{});
-            const auto group = rule.value("group", std::string{});
+            const std::string match = field("match");
+            const std::string group = field("group");
             if (!match.empty() && !group.empty()) r.rules.emplace_back(lowerAscii(match), group);
         }
     }

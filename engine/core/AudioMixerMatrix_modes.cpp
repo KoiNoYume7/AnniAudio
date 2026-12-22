@@ -140,7 +140,8 @@ bool AudioMixerMatrix::setSingleCable(const SingleCableConfig& cfg, std::string*
     const SingleCableConfig prev = m_impl->singleCable;
     m_impl->singleCable = next;
     if (lowerAscii(prev.device) != lowerAscii(next.device) || prev.keepDefault != next.keepDefault)
-        m_impl->keeper.reset(); // the cable has to be the default first
+        m_impl->keeper.reset();                                     // the cable has to be the default first
+    if (!next.enabled() || !next.keepDefault) m_impl->keeper.off(); // at once, not at the next pass
     if (prev.keepDefault != next.keepDefault && next.enabled())
         ANNI_LOGI("mixer", "single-cable: %s the Windows default output on '%s'",
                   next.keepDefault ? "keeping" : "no longer keeping", next.device.c_str());

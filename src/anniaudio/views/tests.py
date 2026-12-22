@@ -347,7 +347,7 @@ class ChecksView(View):
                 self.emit(run, f"$ {' '.join(step.argv)}")
                 code, text = await self.exec_step(run, step)
                 outcomes.append(StepOutcome(step, code, text))
-                if self.cancelled:
+                if self.cancelled or (step.required and code != 0):
                     break
             if self.cancelled:
                 run.status = CANCELLED

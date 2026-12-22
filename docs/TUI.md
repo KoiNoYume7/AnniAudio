@@ -94,7 +94,7 @@ touching it. Its devices are opened for real, so the copy is made safe:
 every output muted at 0 %, not following the Windows volume, at 200 ms
 latency (a low latency could change the device period the live mixer uses);
 one-cable mode and the mic path off (they change Windows default devices);
-no control port, bind address or API key. Inputs, groups, routing, DSP and
+no control port, bind address, API key or allowed web pages. Inputs, groups, routing, DSP and
 levels are kept. The Engine view lists what it changed.
 
 ## Developer zone

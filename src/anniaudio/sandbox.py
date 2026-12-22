@@ -63,8 +63,8 @@ def safe_copy_of_live(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     changed (in words). Its devices are opened for real, so: every output is
     muted at 0 % and leaves the Windows volume alone, with the most robust
     latency; one-cable mode and the mic path are off (they change Windows
-    default devices); the control port, bind address and API key are dropped
-    (the sandbox has its own port, loopback only). Inputs, groups, routing,
+    default devices); the control port, bind address, API key and allowed web
+    pages are dropped (the sandbox has its own port, loopback only). Inputs, groups, routing,
     DSP and levels are kept."""
     out = json.loads(json.dumps(cfg))  # a deep copy, JSON types only
     notes: list[str] = []
@@ -85,7 +85,7 @@ def safe_copy_of_live(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     if (out.get("micPath") or {}).get("group"):
         notes.append("mic path off (it changes the Windows default recording device)")
     out["micPath"] = {"group": "", "output": "", "capture": "", "restoreDefault": ""}
-    for key in ("controlPort", "bindAddress", "apiKey"):
+    for key in ("controlPort", "bindAddress", "apiKey", "allowedOrigins"):
         out.pop(key, None)
     out.pop("running", None)
     return out, notes
@@ -102,6 +102,7 @@ class SandboxMixer:
         keep_dir: bool = False,
         windows_volume: bool = False,
         test_hooks: bool = False,
+        api_key: str | None = None,
     ):
         self.exe = Path(exe) if exe else engine_path()
         self.port = port or free_port()
@@ -110,6 +111,8 @@ class SandboxMixer:
         self.windows_volume = windows_volume
         # POST /api/test/* (fault injection); for tests only.
         self.test_hooks = test_hooks
+        # The key in `config`, if it has one: start() and stop() need it too.
+        self.headers = {"X-API-Key": api_key} if api_key else {}
         self.dir = Path(tempfile.mkdtemp(prefix="anniaudio-sandbox-"))
         self.config_path = self.dir / "config" / "mixers" / "sandbox.json"
         self.log_path = self.dir / "logs" / "mixer.log"
@@ -197,13 +200,16 @@ class SandboxMixer:
                     f"sandbox mixer exited with {self.proc.returncode}:\n{self.output()}"
                 )
             try:
-                if httpx.get(self.base_url + "/api/health", timeout=0.5).status_code == 200:
+                if self._health().status_code == 200:
                     return self
             except httpx.HTTPError:
                 pass
             time.sleep(0.1)
         self.stop()
         raise SandboxError(f"sandbox mixer did not answer on port {self.port}:\n{self.output()}")
+
+    def _health(self) -> httpx.Response:
+        return httpx.get(self.base_url + "/api/health", timeout=0.5, headers=self.headers)
 
     def output(self) -> str:
         try:
@@ -229,7 +235,7 @@ class SandboxMixer:
             return None
         if self.proc.poll() is None:
             with contextlib.suppress(httpx.HTTPError):
-                httpx.post(self.base_url + "/api/shutdown", timeout=2.0)
+                httpx.post(self.base_url + "/api/shutdown", timeout=2.0, headers=self.headers)
             try:
                 self.proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:

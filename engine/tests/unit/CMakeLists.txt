@@ -21,8 +21,8 @@ add_executable(anniaudio-unit-tests
     main.cpp
     test_ring_buffer.cpp
     test_app_paths.cpp
+    test_api_access.cpp
     test_api_json.cpp
-    test_eq.cpp
     test_process_utils.cpp
     test_single_cable.cpp
     test_mic_signal.cpp

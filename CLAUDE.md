@@ -80,7 +80,9 @@ Audio flows one way: **inputs → groups → outputs**.
   that runs dry is waited for (re-primed); only past `kMaxLagMs` (sleep/resume) it
   skips ahead.
 - `engine/server/` (`audio_server` lib) — httplib HTTP + SSE (+ WebSocket `/api/ws`) server on `127.0.0.1:8850`,
-  one `*Routes.cpp` per resource; JSON helpers in `ApiJson.*`.
+  one `*Routes.cpp` per resource; JSON helpers in `ApiJson.*`. Who may use it is in
+  `ApiAccess.*`: programs on this PC yes, web pages only from `allowedOrigins`,
+  the network only with an `apiKey`.
   SSE broadcasts full state on any `markDirty()`. Full endpoint list in
   `docs/MIXER-CONTROL-API.md` — **keep that doc in sync when you touch routes**.
 - `engine/dsp/` (`audio_dsp` lib) — `EqChain` (biquads), `NoiseSuppressor` (RNNoise),
@@ -123,6 +125,8 @@ Audio flows one way: **inputs → groups → outputs**.
   (built as `anniaudioctl.exe`).
 - `engine/tests/unit/` — C++ unit tests (`anniaudio-unit-tests.exe`, small in-tree
   harness in `UnitTest.hpp`; built by default, run by `check unit`).
+- `engine/tests/dsp/` — tests of the engine's own EQ, denoise and 3D code
+  (`anniaudio-dsp-tests.exe`, run by `check dsp`).
 - `engine/tests/` — Phase-0 POCs and verification tools. Not built by default; use
   `-DBUILD_TESTS=ON`. `test_mixer_matrix` loads and runs the new `AudioMixerMatrix`
   pipeline end-to-end; `test_new_pipeline` tests `InputProcessor → GroupBus →
@@ -230,7 +234,7 @@ before opening any device.
 ## Checks before committing
 
 - Everything at once: `.\anniaudio.bat check` (lint, build, GUI build, C++ unit
-  tests, DSP checks, API tests, TUI tests, GUI tests; the API tests use a sandbox, never the live mixer). Or `python -m pytest`
+  tests, DSP tests, API tests, TUI tests, GUI tests; the API tests use a sandbox, never the live mixer). Or `python -m pytest`
   from the repo root (set `ANNI_ENGINE` to test a different `anniaudio-engine.exe`).
 - Tests follow `docs/TESTING.md`: deterministic (wait for conditions, compare
   meaning, never bytes or fixed delays), a new test passes 20 runs in a row, and
@@ -306,6 +310,9 @@ mode for enthusiasts who want the full routing matrix, per-app sends, DSP chain,
 and API. That drives the GUI (WinUI 3 since 0.12, simple mode first, full mixer
 parity with the TUI before 1.0; the TUI then stays the developer tool), installer,
 background service, and auto-updater work in later phases.
+
+**Now: 0.13.11 to 0.13.20, no new features**, only making it clean (order in
+`docs/ROADMAP.md`, details, rules and open decisions in `docs/POLISH-PLAN.md`).
 
 The plan to 1.0 is in `docs/ROADMAP.md` ("Road to 1.0"). 1.0 means the SemVer
 promise (control API, config format and behaviour frozen) and that someone else can

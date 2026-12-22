@@ -31,6 +31,7 @@ import re
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar
@@ -68,6 +69,7 @@ class Step:
     cwd: Path
     env: dict[str, str] = field(default_factory=dict)
     artifact: Path | None = None  # e.g. a JUnit XML file the step writes
+    required: bool = False  # when it fails, the suite's later steps do not run
 
 
 @dataclass
@@ -174,71 +176,69 @@ class PythonLint(Suite):
         return SuiteResult(WARNING if notes else PASSED, summary)
 
 
+def cmake_build(targets: list[str]) -> Step | str:
+    """The step that builds these targets, or why there is none."""
+    b = build_dir()
+    if not (b / "CMakeCache.txt").exists():
+        return f'no CMake build in {b} (run: cmake -B build -G "Visual Studio 17 2022" -A x64)'
+    argv = ["cmake", "--build", str(b), "--config", "Release"]
+    for t in targets:
+        argv += ["--target", t]
+    return Step("cmake --build", [*argv, "--parallel"], repo_root())
+
+
+def evaluate_build(o: StepOutcome) -> SuiteResult:
+    errors = sorted(
+        {
+            re.sub(r"\s*\[[^\]]*\]$", "", ln.strip())
+            for ln in o.output.splitlines()
+            if re.search(r": (fatal )?error [A-Z]+\d+", ln)
+        }
+    )
+    compile_errors = [e for e in errors if not LOCKED.search(e)]
+    warnings = {
+        ln.strip()
+        for ln in o.output.splitlines()
+        if re.search(r": warning C\d+", ln) and "third_party" not in ln
+    }
+    if o.returncode == 0:
+        return SuiteResult(
+            WARNING if warnings else PASSED,
+            f"built ({len(warnings)} warning(s))" if warnings else "built cleanly",
+            [Failure("warning", w) for w in sorted(warnings)],
+        )
+    if locked_only(errors):
+        return SuiteResult(
+            BLOCKED,
+            "compiled, but anniaudio-engine.exe is in use (the mixer is running from this "
+            "build): stop it to link, or build elsewhere",
+        )
+    return SuiteResult(
+        FAILED,
+        f"{len(compile_errors)} error(s)",
+        [Failure(e.split("(")[0].split("\\")[-1] or "error", e) for e in compile_errors]
+        or [Failure("cmake", _tail(o.output))],
+    )
+
+
 class BuildMixer(Suite):
     id = "build"
     name = "Build mixer"
-    description = "cmake --build (engine, anniaudioctl, unit tests, test helper; Release)"
+    description = "cmake --build (engine, anniaudioctl, unit and DSP tests, test helper; Release)"
+    TARGETS: ClassVar[list[str]] = [
+        "anniaudio-engine",
+        "anniaudioctl",
+        "anniaudio-unit-tests",
+        "anniaudio-dsp-tests",
+        "anniaudio-silent-player",
+    ]
 
     def steps(self) -> list[Step] | str:
-        b = build_dir()
-        if not (b / "CMakeCache.txt").exists():
-            return f'no CMake build in {b} (run: cmake -B build -G "Visual Studio 17 2022" -A x64)'
-        return [
-            Step(
-                "cmake --build",
-                [
-                    "cmake",
-                    "--build",
-                    str(b),
-                    "--config",
-                    "Release",
-                    "--target",
-                    "anniaudio-engine",
-                    "--target",
-                    "anniaudioctl",
-                    "--target",
-                    "anniaudio-unit-tests",
-                    "--target",
-                    "anniaudio-silent-player",
-                    "--parallel",
-                ],
-                repo_root(),
-            )
-        ]
+        step = cmake_build(self.TARGETS)
+        return step if isinstance(step, str) else [step]
 
     def evaluate(self, outcomes: list[StepOutcome]) -> SuiteResult:
-        o = outcomes[0]
-        errors = sorted(
-            {
-                re.sub(r"\s*\[[^\]]*\]$", "", ln.strip())
-                for ln in o.output.splitlines()
-                if re.search(r": (fatal )?error [A-Z]+\d+", ln)
-            }
-        )
-        compile_errors = [e for e in errors if not LOCKED.search(e)]
-        warnings = {
-            ln.strip()
-            for ln in o.output.splitlines()
-            if re.search(r": warning C\d+", ln) and "third_party" not in ln
-        }
-        if o.returncode == 0:
-            return SuiteResult(
-                WARNING if warnings else PASSED,
-                f"built ({len(warnings)} warning(s))" if warnings else "built cleanly",
-                [Failure("warning", w) for w in sorted(warnings)],
-            )
-        if locked_only(errors):
-            return SuiteResult(
-                BLOCKED,
-                "compiled, but anniaudio-engine.exe is in use (the mixer is running from this "
-                "build): stop it to link, or build elsewhere",
-            )
-        return SuiteResult(
-            FAILED,
-            f"{len(compile_errors)} error(s)",
-            [Failure(e.split("(")[0].split("\\")[-1] or "error", e) for e in compile_errors]
-            or [Failure("cmake", _tail(o.output))],
-        )
+        return evaluate_build(outcomes[0])
 
 
 class BuildGui(Suite):
@@ -292,68 +292,45 @@ class BuildGui(Suite):
         )
 
 
-class UnitTests(Suite):
+class CppTests(Suite):
+    """A C++ test program, always built first: a green result is about today's
+    code or there is none. Until 0.13.11 the DSP check ran whatever program was
+    lying in the build folder, and was green on code that was months old."""
+
+    program = ""
+
+    def steps(self) -> list[Step] | str:
+        build = cmake_build([self.program])
+        if isinstance(build, str):
+            return build
+        build.required = True
+        return [build, Step(self.program, [str(_release_exe(self.program))], repo_root())]
+
+    def evaluate(self, outcomes: list[StepOutcome]) -> SuiteResult:
+        built = evaluate_build(outcomes[0])
+        if built.status in (FAILED, BLOCKED):
+            return SuiteResult(FAILED, f"does not build: {built.summary}", built.failures)
+        lines = outcomes[1].output.splitlines()
+        summary = next((ln.strip() for ln in reversed(lines) if "test(s)" in ln), "no result")
+        if outcomes[1].returncode == 0:
+            return SuiteResult(PASSED, summary)
+        fails = [ln for ln in lines if "FAIL" in ln or "failed" in ln]
+        detail = "\n".join(fails) or _tail(outcomes[1].output)
+        return SuiteResult(FAILED, summary, [Failure(self.program, detail)])
+
+
+class UnitTests(CppTests):
     id = "unit"
     name = "Unit tests"
-    description = "engine unit tests: ring buffer latency, data paths, API validation, EQ"
-
-    def steps(self) -> list[Step] | str:
-        exe = _release_exe("anniaudio-unit-tests")
-        if not exe.exists():
-            return "not built: anniaudio-unit-tests (run the build suite first)"
-        return [Step("anniaudio-unit-tests", [str(exe)], repo_root())]
-
-    def evaluate(self, outcomes: list[StepOutcome]) -> SuiteResult:
-        result = super().evaluate(outcomes)
-        if result.status == FAILED:
-            for f, o in zip(
-                result.failures, [o for o in outcomes if o.returncode != 0], strict=False
-            ):
-                fails = [ln for ln in o.output.splitlines() if "FAIL" in ln or "failed" in ln]
-                if fails:
-                    f.detail = "\n".join(fails)
-        elif result.status != SKIPPED and outcomes:
-            last = [ln for ln in outcomes[-1].output.splitlines() if "test(s)" in ln]
-            if last:
-                result.summary = last[-1].strip()
-        return result
+    description = "engine unit tests: ring buffer latency, data paths, API validation and access"
+    program = "anniaudio-unit-tests"
 
 
-class DspChecks(Suite):
+class DspTests(CppTests):
     id = "dsp"
-    name = "DSP checks"
-    description = "EQ, RNNoise and HRTF verification programs (offline, no audio devices)"
-
-    def steps(self) -> list[Step] | str:
-        exes = {n: _release_exe(n) for n in ("poc_eq", "poc_rnnoise", "poc_hrtf")}
-        missing = [n for n, p in exes.items() if not p.exists()]
-        if missing:
-            return (
-                f"not built: {', '.join(missing)} "
-                "(configure with -DBUILD_TESTS=ON, then build those targets)"
-            )
-        root = repo_root()
-        tmp = Path(tempfile.gettempdir()) / "anniaudio-hrtf-check.wav"
-        return [
-            Step("poc_eq", [str(exes["poc_eq"])], root),
-            Step("poc_rnnoise", [str(exes["poc_rnnoise"])], root),
-            Step(
-                "poc_hrtf",
-                [str(exes["poc_hrtf"]), str(root / "assets" / "hrtf" / "mit_kemar.sofa"), str(tmp)],
-                root,
-            ),
-        ]
-
-    def evaluate(self, outcomes: list[StepOutcome]) -> SuiteResult:
-        result = super().evaluate(outcomes)
-        if result.status == FAILED:
-            for f, o in zip(
-                result.failures, [o for o in outcomes if o.returncode != 0], strict=False
-            ):
-                fails = [ln for ln in o.output.splitlines() if "FAIL" in ln]
-                if fails:
-                    f.detail = "\n".join(fails)
-        return result
+    name = "DSP tests"
+    description = "the engine's EQ, denoise and 3D code on known signals (offline, no audio)"
+    program = "anniaudio-dsp-tests"
 
 
 class PytestSuite(Suite):
@@ -422,6 +399,48 @@ def parse_junit(xml: Path, outcome: StepOutcome) -> SuiteResult:
     return SuiteResult(PASSED if counts["passed"] else SKIPPED, summary, failures, counts)
 
 
+def _older(program: Path, sources: Iterable[Path]) -> bool:
+    newest = max((f.stat().st_mtime for f in sources), default=0.0)
+    return program.exists() and program.stat().st_mtime < newest
+
+
+def engine_is_older_than_its_code() -> bool:
+    """The engine the tests start was built before the newest engine source:
+    a blocked build (the mixer runs from it) leaves the old one in place."""
+    from .paths import engine_path
+
+    engine = repo_root() / "engine"
+    sources: list[Path] = []
+    for part in ("app", "core", "dsp", "server", "third_party"):
+        sources += [
+            f for f in (engine / part).rglob("*") if f.suffix in (".c", ".h", ".cpp", ".hpp")
+        ]
+    return _older(engine_path(), sources)
+
+
+def gui_is_older_than_its_code() -> bool:
+    """The same for the GUI and the C# client (their C# code; a change to only
+    a layout or text file does not show here). Each project's own dll counts:
+    the others stay as they are when it changes."""
+    from .paths import client_tests_path, gui_path
+
+    gui = repo_root() / "gui"
+    programs = (
+        (gui_path().with_suffix(".dll"), "AnniAudio.Gui"),
+        (gui_path().with_name("AnniAudio.Client.dll"), "AnniAudio.Client"),
+        (client_tests_path().with_suffix(".dll"), "AnniAudio.Client.Tests"),
+    )
+    for dll, project in programs:
+        code = (
+            f
+            for f in (gui / project).rglob("*.cs")
+            if not {"bin", "obj"} & set(f.relative_to(gui / project).parts)
+        )
+        if _older(dll, code):
+            return True
+    return False
+
+
 class ApiTests(PytestSuite):
     id = "api"
     name = "API tests"
@@ -438,6 +457,13 @@ class ApiTests(PytestSuite):
         steps[0].env["ANNI_ENGINE"] = str(exe)
         return steps
 
+    def evaluate(self, outcomes: list[StepOutcome]) -> SuiteResult:
+        result = super().evaluate(outcomes)
+        if result.status == PASSED and engine_is_older_than_its_code():
+            result.status = WARNING
+            result.summary += ", but on an engine older than the code: build the mixer, then again"
+        return result
+
 
 class TuiTests(PytestSuite):
     id = "tui"
@@ -452,13 +478,20 @@ class GuiTests(ApiTests):
     description = "GUI window (rendered off-screen) and the C# client against a sandbox mixer"
     paths = ("tests/gui",)
 
+    def evaluate(self, outcomes: list[StepOutcome]) -> SuiteResult:
+        result = super().evaluate(outcomes)
+        if result.status == PASSED and gui_is_older_than_its_code():
+            result.status = WARNING
+            result.summary += ", but on a GUI older than the code: build the GUI, then again"
+        return result
+
 
 SUITES: list[Suite] = [
     PythonLint(),
     BuildMixer(),
     BuildGui(),
     UnitTests(),
-    DspChecks(),
+    DspTests(),
     ApiTests(),
     TuiTests(),
     GuiTests(),
@@ -503,6 +536,8 @@ def run_cli(ids: list[str] | None = None, verbose: bool = False) -> int:
                 outcomes.append(StepOutcome(st, p.returncode, p.stdout + p.stderr))
                 if verbose:
                     print(p.stdout + p.stderr)
+                if st.required and p.returncode != 0:
+                    break
             result = s.evaluate(outcomes)
         print(
             f"[{icons.get(result.status, result.status)}] {s.name:<12} {result.summary}  "

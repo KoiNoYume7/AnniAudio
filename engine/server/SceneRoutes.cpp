@@ -48,7 +48,7 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
     svr.Post("/api/scenes/save", [this](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;
@@ -89,7 +89,7 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
     svr.Post("/api/scenes/apply", [this](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;
@@ -160,7 +160,7 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
     svr.Post("/api/presets/save", [this](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;
@@ -195,7 +195,7 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
     svr.Post("/api/presets/load", [this](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;

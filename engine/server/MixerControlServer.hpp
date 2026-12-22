@@ -23,6 +23,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace anniaudio::core {
 
@@ -32,8 +33,8 @@ class AudioMixerMatrix;
 // running AudioMixerMatrix. See docs/MIXER-CONTROL-API.md for the full design
 // and endpoint list.
 //
-// Defaults to loopback-only (127.0.0.1) with no authentication. Binding to any
-// other interface should always be paired with a non-empty apiKey.
+// Defaults to loopback-only (127.0.0.1) with no authentication. Who may use it:
+// ApiAccess.hpp. Binding to any other interface needs a non-empty apiKey.
 class MixerControlServer {
 public:
     explicit MixerControlServer(AudioMixerMatrix& matrix);
@@ -43,10 +44,10 @@ public:
     MixerControlServer& operator=(const MixerControlServer&) = delete;
 
     // Takes bindAddress:port for this server alone. Returns false if it cannot
-    // (another program, or another engine, has it; or an invalid address).
-    // Requests wait until serve(). If apiKey is non-empty, every request must
-    // carry an "X-API-Key" header matching it (SSE and WebSocket upgrades
-    // included).
+    // (another program, or another engine, has it; or an invalid address; or
+    // an address the network can reach, without an apiKey). Requests wait until
+    // serve(). If apiKey is non-empty, every request must carry an "X-API-Key"
+    // header matching it (SSE and WebSocket upgrades included).
     bool bind(uint16_t port, const std::string& bindAddress = "127.0.0.1",
               const std::string& apiKey = std::string{});
     // Starts answering requests on the port bind() took.
@@ -58,6 +59,10 @@ public:
 
     bool running() const noexcept { return m_running.load(); }
     uint16_t port() const noexcept { return m_port; }
+
+    // Web pages (their origin, "http://localhost:5199") that may use the API.
+    // Call before bind().
+    void setAllowedOrigins(std::vector<std::string> origins);
 
     void setAutosavePath(const std::string& path);
 

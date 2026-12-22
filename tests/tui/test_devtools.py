@@ -36,6 +36,7 @@ import httpx
 import pytest
 
 from anniaudio import devtools
+from anniaudio.app import AnniAudioApp
 from anniaudio.devtools import BuildProgress, Proc
 from anniaudio.paths import engine_path, repo_root
 from anniaudio.sandbox import SandboxMixer, free_port, safe_copy_of_live
@@ -96,6 +97,96 @@ def test_check_says_blocked_when_a_running_program_holds_the_build():
     assert r.status == checks.BLOCKED and "GUI is running" in r.summary
     r = outcome(checks.BuildGui(), r"C:\x\A.cs(1,1): error CS1002: ; expected")
     assert r.status == checks.FAILED
+
+
+def test_a_check_never_passes_on_an_old_test_program(monkeypatch, tmp_path, capsys):
+    """0.13.11: the DSP check ran the programs lying in the build folder, months
+    older than the code. Now it builds them first; if that fails it fails, and
+    the old program does not run."""
+    from anniaudio import checks
+
+    ran = tmp_path / "it-ran"
+    code = f"open({str(ran)!r}, 'w').close(); print('9 test(s), 0 failed')"
+    old = checks.Step("old program", [sys.executable, "-c", code], tmp_path)
+    broken = checks.Step(
+        "build", [sys.executable, "-c", "print('eq.cpp(3): error C2065: x'); exit(1)"], tmp_path
+    )
+    for suite in (checks.UnitTests(), checks.DspTests()):
+        monkeypatch.setattr(checks, "cmake_build", lambda targets: broken)
+        first, second = suite.steps()
+        assert first.required and suite.program in second.argv[0]
+
+        monkeypatch.setattr(suite, "steps", lambda: [broken, old])
+        monkeypatch.setattr(checks, "SUITES", [suite])
+        assert checks.run_cli() == 1
+        out = capsys.readouterr().out
+        assert "does not build" in out and not ran.exists()
+
+
+async def test_the_checks_view_does_not_run_an_old_test_program(monkeypatch, tmp_path):
+    """The same in the Checks view, which has its own loop over the steps."""
+    from anniaudio import checks
+    from anniaudio.views.tests import ChecksView, SuiteRun
+
+    ran = tmp_path / "it-ran"
+    code = f"open({str(ran)!r}, 'w').close()"
+    suite = checks.DspTests()
+    steps = [
+        checks.Step("build", [sys.executable, "-c", "exit(1)"], tmp_path, required=True),
+        checks.Step("old program", [sys.executable, "-c", code], tmp_path),
+    ]
+    monkeypatch.setattr(suite, "steps", lambda: steps)
+    app = AnniAudioApp(port=1)
+    async with app.run_test():
+        view = app.query_one(ChecksView)
+        run = SuiteRun(suite)
+        await view.run_one(run)
+    assert run.status == checks.FAILED and not ran.exists()
+
+
+def test_api_tests_on_an_old_engine_are_not_a_plain_pass(monkeypatch, tmp_path):
+    """A mixer running from the build folder blocks the build; the tests then
+    ran the engine from before, and passed as if it were today's."""
+    from anniaudio import checks
+
+    xml = tmp_path / "junit.xml"
+    xml.write_text('<testsuite><testcase classname="a" name="b"/></testsuite>', encoding="utf-8")
+    step = checks.Step("pytest", [], repo_root(), artifact=xml)
+    exe = tmp_path / "anniaudio-engine.exe"
+    exe.touch()
+    monkeypatch.setenv("ANNI_ENGINE", str(exe))
+    ran = [checks.StepOutcome(step, 0, "")]
+    assert checks.ApiTests().evaluate(ran).status == checks.PASSED
+    os.utime(exe, (0, 0))
+    r = checks.ApiTests().evaluate(ran)
+    assert r.status == checks.WARNING and "older than the code" in r.summary
+
+
+def test_gui_tests_on_an_old_gui_are_not_a_plain_pass(monkeypatch, tmp_path):
+    """The same for a GUI that runs from its build folder: its build is blocked."""
+    from anniaudio import checks
+
+    xml = tmp_path / "junit.xml"
+    xml.write_text('<testsuite><testcase classname="a" name="b"/></testsuite>', encoding="utf-8")
+    ran = [checks.StepOutcome(checks.Step("pytest", [], repo_root(), artifact=xml), 0, "")]
+    for project in ("AnniAudio.Gui", "AnniAudio.Client", "AnniAudio.Client.Tests"):
+        (tmp_path / "gui" / project / "obj").mkdir(parents=True)
+        (tmp_path / "gui" / project / "Code.cs").touch()
+    monkeypatch.setattr(checks, "repo_root", lambda: tmp_path)
+    for name in ("anniaudio-engine.exe", "AnniAudio.dll", "AnniAudio.Client.dll", "Tests.dll"):
+        (tmp_path / name).touch()
+    generated = tmp_path / "gui" / "AnniAudio.Gui" / "obj" / "Made.g.cs"
+    generated.touch()  # by the build itself: does not count
+    os.utime(generated, (time.time() + 99, time.time() + 99))
+    monkeypatch.setenv("ANNI_ENGINE", str(tmp_path / "anniaudio-engine.exe"))
+    monkeypatch.setenv("ANNI_GUI", str(tmp_path / "AnniAudio.exe"))
+    monkeypatch.setattr("anniaudio.paths.client_tests_path", lambda: tmp_path / "Tests.exe")
+    assert checks.GuiTests().evaluate(ran).status == checks.PASSED
+    for name in ("AnniAudio.dll", "AnniAudio.Client.dll", "Tests.dll"):
+        os.utime(tmp_path / name, (0, 0))
+        r = checks.GuiTests().evaluate(ran)
+        assert r.status == checks.WARNING and "GUI older than the code" in r.summary, name
+        os.utime(tmp_path / name)
 
 
 def test_the_plugin_build_links_only_when_asked():
@@ -251,6 +342,7 @@ LIVE = {
     "controlPort": 8850,
     "bindAddress": "0.0.0.0",
     "apiKey": "secret",
+    "allowedOrigins": ["http://localhost:5199"],
     "running": True,
     "inputs": [],
     "groups": [
@@ -285,7 +377,7 @@ def test_safe_copy_of_live():
     o = out["outputs"][0]
     assert o["muted"] and o["master"] == 0 and not o["windowsVolume"] and o["latencyMs"] == 200
     assert out["singleCable"]["device"] == "" and out["micPath"]["group"] == ""
-    for key in ("controlPort", "bindAddress", "apiKey", "running"):
+    for key in ("controlPort", "bindAddress", "apiKey", "allowedOrigins", "running"):
         assert key not in out
     assert out["groups"] == LIVE["groups"]
     assert LIVE["outputs"][0]["master"] == 80, "the live config itself is not changed"

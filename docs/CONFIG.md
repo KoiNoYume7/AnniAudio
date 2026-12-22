@@ -70,8 +70,9 @@ loads it but autosaves to your `main.json`, so the examples stay untouched.
 A mixer JSON file has these top-level fields:
 
 - `controlPort` (uint16, optional) — TCP port for the local control API. Default `8850`.
-- `bindAddress` (string, optional) — IP address the control API binds to. Default `127.0.0.1` (loopback only). Set to `0.0.0.0` to listen on all interfaces (LAN). When binding to anything other than loopback, always set `apiKey`.
+- `bindAddress` (string, optional) — IP address the control API binds to. Default `127.0.0.1` (loopback only). Set to `0.0.0.0` to listen on all interfaces (LAN). Anything other than loopback needs an `apiKey`: without one the engine stays on `127.0.0.1` and reports it as a problem (0.13.11).
 - `apiKey` (string, optional) — secret key. If non-empty, every API request (HTTP, SSE and WebSocket) must include an `X-API-Key` header matching this value. Empty means no authentication.
+- `allowedOrigins` (array of strings, optional) — web pages that may use the control API, by origin: `["http://localhost:5199"]`. Empty by default: no web page may, not even a local one (0.13.11). Stop the mixer before editing the file; it writes its own copy while it runs.
 - `running` (bool, runtime) — whether the matrix was running when the snapshot was taken.
 - `inputs` (array) — input sources.
 - `groups` (array) — mix buses / virtual cables.

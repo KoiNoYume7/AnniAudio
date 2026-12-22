@@ -74,10 +74,12 @@ def test_unknown_route_404(api):
     assert api.get("/api/nope").status_code == 404
 
 
-def test_cors_preflight(api):
+def test_options_lets_no_web_page_in(api):
+    """Until 0.13.11 the answer was "*": every web page may. Pages that may use
+    the API are tested in test_access.py."""
     r = api.options("/api/groups")
     assert r.status_code == 204
-    assert r.headers["access-control-allow-origin"] == "*"
+    assert "access-control-allow-origin" not in r.headers
 
 
 def test_bad_route_ids(api):

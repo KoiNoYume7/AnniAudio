@@ -44,6 +44,13 @@ nlohmann::json toJson(const ApplicationInfo& a);
 nlohmann::json toJson(const anniaudio::log::Entry& e);
 nlohmann::json stateJson(AudioMixerMatrix& matrix);
 
+// A request's body. Throws when it is not JSON or is nested deeper than anything
+// the API takes: copying such a value would use up the thread's stack.
+nlohmann::json parseBody(const std::string& body);
+// JSON as the API sends it: bytes that are not UTF-8 become a replacement
+// character. dump() alone throws on them, and texts from outside (a request's
+// path, Windows' error messages) can hold any.
+std::string jsonText(const nlohmann::json& j);
 void sendJson(httplib::Response& res, const nlohmann::json& j, int status = 200);
 void sendError(httplib::Response& res, int status, const std::string& message);
 
@@ -63,7 +70,7 @@ bool checkBool(const nlohmann::json& b, const char* k, httplib::Response& r);
 
 // Device and group names compare case-insensitively (ASCII).
 bool sameName(const std::string& a, const std::string& b);
-bool checkNumber(const nlohmann::json& b, const char* k, httplib::Response& r);
+bool checkAngle(const nlohmann::json& b, const char* k, httplib::Response& r);
 // Percent value in [0, maxPct].
 bool checkPercent(const nlohmann::json& body, const char* key, float maxPct, httplib::Response& res);
 bool checkInputFields(const nlohmann::json& body, httplib::Response& res);

@@ -66,9 +66,11 @@ def test_keep_default_is_saved_and_checked(api, sandbox):
     r = api.put("/api/single-cable", json={"keepDefault": False})
     assert r.status_code == 200, r.text
     assert r.json()["keepDefault"] is False
+    # Off is off at once: it said "waiting" until the next pass, up to 2 s (0.13.11).
+    assert r.json()["keeper"]["state"] == "off"
     assert wait_for(lambda: read_config(sandbox).get("singleCable", {}).get("keepDefault") is False)
     r = api.put("/api/single-cable", json={"keepDefault": True})
-    assert r.json()["keepDefault"] is True
+    assert r.json()["keepDefault"] is True and r.json()["keeper"]["state"] == "off"
     assert wait_for(lambda: read_config(sandbox).get("singleCable", {}).get("keepDefault") is True)
 
 

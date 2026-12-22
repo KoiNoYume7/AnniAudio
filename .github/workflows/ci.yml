@@ -115,6 +115,9 @@ jobs:
       - name: Unit tests
         working-directory: AnniAudio
         run: build\bin\Release\anniaudio-unit-tests.exe
+      - name: DSP tests
+        working-directory: AnniAudio
+        run: build\bin\Release\anniaudio-dsp-tests.exe
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"

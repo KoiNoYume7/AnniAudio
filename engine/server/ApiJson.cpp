@@ -22,6 +22,7 @@
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <stdexcept>
 
 namespace anniaudio::core::api {
 
@@ -171,10 +172,24 @@ nlohmann::json stateJson(AudioMixerMatrix& matrix)
     return j;
 }
 
+nlohmann::json parseBody(const std::string& body)
+{
+    constexpr int kMaxDepth = 32;
+    return nlohmann::json::parse(body, [](int depth, nlohmann::json::parse_event_t, nlohmann::json&) {
+        if (depth > kMaxDepth) throw std::invalid_argument("JSON nested too deeply");
+        return true;
+    });
+}
+
+std::string jsonText(const nlohmann::json& j)
+{
+    return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
 void sendJson(httplib::Response& res, const nlohmann::json& j, int status)
 {
     res.status = status;
-    res.set_content(j.dump(), "application/json");
+    res.set_content(jsonText(j), "application/json");
 }
 
 void sendError(httplib::Response& res, int status, const std::string& message)
@@ -265,9 +280,14 @@ bool checkBool(const nlohmann::json& b, const char* k, httplib::Response& r)
 {
     return checkType(b, k, nlohmann::json::value_t::boolean, "true or false", r);
 }
-bool checkNumber(const nlohmann::json& b, const char* k, httplib::Response& r)
+// Degrees. Without a limit a huge number became infinity, was saved as null, and
+// the next start skipped the whole input.
+bool checkAngle(const nlohmann::json& b, const char* k, httplib::Response& r)
 {
-    return checkType(b, k, nlohmann::json::value_t::number_float, "a number", r);
+    if (!b.contains(k)) return true;
+    if (b[k].is_number() && std::abs(b[k].get<double>()) <= 360.0) return true;
+    sendError(r, 400, std::string("'") + k + "' must be a number from -360 to 360");
+    return false;
 }
 
 // Percent value in [0, maxPct].
@@ -301,7 +321,7 @@ bool checkInputFields(const nlohmann::json& body, httplib::Response& res)
     if (!checkString(body, "name", res) || !checkString(body, "type", res) ||
         !checkString(body, "source", res) || !checkBool(body, "denoise", res) ||
         !checkString(body, "eqPreset", res) || !checkBool(body, "spatial", res) ||
-        !checkNumber(body, "azimuth", res) || !checkNumber(body, "elevation", res) ||
+        !checkAngle(body, "azimuth", res) || !checkAngle(body, "elevation", res) ||
         !checkString(body, "hrtfPath", res) || !checkBool(body, "muted", res) ||
         !checkPercent(body, "volume", kMaxInputPct, res))
         return false;

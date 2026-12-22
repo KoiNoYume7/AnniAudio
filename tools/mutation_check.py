@@ -54,8 +54,13 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from mutations import MUTATIONS, Mutation  # noqa: E402
 
-# config: data the code reads from the repo (hardware-check.json, app rules).
-SOURCES = ("engine", "CMakeLists.txt", "VERSION", "src", "config")
+# config, assets: data the code reads from the repo (hardware-check.json, app
+# rules, the 3D audio data).
+SOURCES = ("engine", "CMakeLists.txt", "VERSION", "src", "config", "assets")
+
+
+# `tests` naming a C++ test program instead of pytest arguments.
+PROGRAMS = {("unit",): "anniaudio-unit-tests", ("dsp",): "anniaudio-dsp-tests"}
 
 
 def sync_sources(src: Path) -> None:
@@ -94,16 +99,14 @@ def run(cmd: list[str], env: dict[str, str] | None = None, timeout: int = 1800) 
     return p.returncode, p.stdout + p.stderr
 
 
-def build(src: Path, out: Path, unit: bool) -> tuple[bool, str]:
+def build(src: Path, out: Path, programs: list[str]) -> tuple[bool, str]:
     if not (out / "CMakeCache.txt").exists():
         rc, log = run(
             ["cmake", "-S", str(src), "-B", str(out), "-G", "Visual Studio 17 2022", "-A", "x64"]
         )
         if rc:
             return False, log
-    targets = ["anniaudio-engine", "anniaudio-silent-player"] + (
-        ["anniaudio-unit-tests"] if unit else []
-    )
+    targets = ["anniaudio-engine", "anniaudio-silent-player", *programs]
     rc, log = run(["cmake", "--build", str(out), "--config", "Release", "--target", *targets])
     return rc == 0, log
 
@@ -111,8 +114,8 @@ def build(src: Path, out: Path, unit: bool) -> tuple[bool, str]:
 def run_tests(m_tests: tuple[str, ...], out: Path, src: Path) -> tuple[bool, list[str], str]:
     """(passed, failed test names, output)."""
     bin_dir = out / "bin" / "Release"
-    if m_tests == ("unit",):
-        rc, log = run([str(bin_dir / "anniaudio-unit-tests.exe")])
+    if m_tests in PROGRAMS:
+        rc, log = run([str(bin_dir / f"{PROGRAMS[m_tests]}.exe")])
         failed = re.findall(r"FAIL[^\n]*", log)
         return rc == 0, failed, log
     env = os.environ | {
@@ -253,10 +256,10 @@ def main() -> int:
     if any(m.file.startswith("src/") for m in chosen) and not imports_copy(src):
         print("the tests do not import the copied package; Python mutations would all survive")
         return 2
-    unit = any(m.tests == ("unit",) for m in chosen)
+    programs = sorted({PROGRAMS[m.tests] for m in chosen if m.tests in PROGRAMS})
 
     if not args.no_baseline:
-        ok, log = build(src, out, unit)
+        ok, log = build(src, out, programs)
         if not ok:
             print(log[-3000:])
             print("the unbroken engine does not build")
@@ -275,7 +278,7 @@ def main() -> int:
         original = apply(src, m)
         try:
             # A mutation of the Python package needs no build.
-            ok, log = (True, "") if m.file.startswith("src/") else build(src, out, unit)
+            ok, log = (True, "") if m.file.startswith("src/") else build(src, out, programs)
             if not ok:
                 result, failed = (
                     "does not build",
@@ -295,7 +298,7 @@ def main() -> int:
         print(f"{m.id:32} {result:10} {time.monotonic() - t0:5.0f} s  {', '.join(failed[:4])}")
 
     # Rebuild the unbroken engine, so the work folder ends in a clean state.
-    build(src, out, unit)
+    build(src, out, programs)
 
     report = [
         "# Mutation check",

@@ -31,7 +31,7 @@ long-term design that is not yet implemented, see `docs/DESIGN-FUTURE.md`.
 |---|---|---|
 | `engine/app/` | `anniaudio-engine.exe`: command entry points (`list`, `default`, `midi`, `mixer`) and data locations/migration (`AppPaths`) | Active |
 | `engine/core/` | `audio_core` static library: `AudioMixerMatrix`, `InputProcessor`, `GroupBus`, `OutputMixer`, `audio_utils`, `global_hotkeys`, `midi_input`, `log` | Active |
-| `engine/server/` | `audio_server` static library: `MixerControlServer` (REST + SSE), one `*Routes.cpp` per resource, `ApiJson` helpers | Active |
+| `engine/server/` | `audio_server` static library: `MixerControlServer` (REST + SSE + WebSocket), one `*Routes.cpp` per resource, `ApiAccess` (who may use it), `HttpServer` (httplib's server, able to end open connections), `ApiJson` helpers | Active |
 | `engine/dsp/` | `audio_dsp` static library: `EqChain`, `NoiseSuppressor`, `Spatializer` | Active |
 | `engine/cli/` | `anniaudioctl`, the standalone command-line client of the control API | Active |
 | `src/anniaudio/` | Python package: Textual TUI (mixer + developer tabs), async API client, sandbox mixer, checks | Active |
@@ -39,6 +39,7 @@ long-term design that is not yet implemented, see `docs/DESIGN-FUTURE.md`.
 | `integrations/loupedeck/` | Loupedeck / Logi Actions C# plugin that talks to the control API | Active |
 | `driver/` | WDM PortCls virtual audio driver source and `.inf` template (MS-PL); `driver/tools/` holds the build/sign/install scripts and the `anniaudio.ps1` control panel | Built but unsigned |
 | `engine/tests/unit/` | C++ unit tests (`anniaudio-unit-tests`), built by default | Active |
+| `engine/tests/dsp/` | Tests of `engine/dsp/` on known signals (`anniaudio-dsp-tests`), built by default | Active |
 | `engine/tests/` | Phase-0 POCs (`poc_*`) and verification tools (`test_input_processor`, `test_new_pipeline`, `test_mixer_matrix`) | Not built by default; see `docs/CONTRIBUTING.md` |
 | `config/` | Example mixer configs, app-rules template, presets, cables. Your own config lives in `%APPDATA%\AnniAudio` (see `docs/CONFIG.md`) | Examples |
 
@@ -177,7 +178,7 @@ SOFA files can be loaded via `libmysofa`.
 
 **Technology:** `cpp-httplib` — header-only HTTP server, MIT licensed: https://github.com/yhirose/cpp-httplib
 
-**Current implementation:** The mixer process (`anniaudio-engine mixer`) embeds an HTTP+SSE server bound to `127.0.0.1` on the configured `controlPort` (default **8850**, set by the `--port` CLI flag or a `controlPort` field in the mixer JSON). It is loopback-only and has no authentication. The full endpoint list is in `docs/MIXER-CONTROL-API.md`.
+**Current implementation:** The mixer process (`anniaudio-engine mixer`) embeds an HTTP + SSE + WebSocket server on the configured `controlPort` (default **8850**, set by the `--port` CLI flag or a `controlPort` field in the mixer JSON). It listens on `127.0.0.1` by default: programs on this PC need no key, web pages only get in from `allowedOrigins`, and the network only with a `bindAddress` and an `apiKey` (`docs/MIXER-CONTROL-API.md`, "Who may use it"). The full endpoint list is in `docs/MIXER-CONTROL-API.md`.
 
 The server runs a thread pool for HTTP handlers and a dedicated broadcast thread for SSE. Every state change broadcasts a full `state` event to connected clients.
 
@@ -209,7 +210,8 @@ The server runs a thread pool for HTTP handlers and a dedicated broadcast thread
 | Maintenance thread (`maintenanceLoop`, every 2 s) | `maintainDevices()`: single-cable app assignment, lost and returning devices, the automatic output, the mic path check, the watchdog's fallback plan |
 | Autosave thread (`autosaveLoop`) | Writes the config 250 ms after the last change; retries every 2 s while the file cannot be written |
 | HTTP worker pool | cpp-httplib request handlers; they call into `AudioMixerMatrix` |
-| Broadcast thread | Pushes the state to SSE and WebSocket clients on a change, at most every 200 ms |
+| Broadcast thread | Puts the newest state in each SSE and WebSocket client's mailbox: at once after a change, and every 200 ms when levels moved; it never sends itself, so it never waits for a client |
+| Sender thread (one per WebSocket client) | `wsSendLoop`: sends that client its newest state; ends the connection when the client has not read for 5 s (0.13.11) |
 
 Each audio thread calls `AvSetMmThreadCharacteristics(L"Pro Audio", ...)`. The DSP hot path is allocation-free: all DSP state, ring buffers, and mix buffers are allocated before the thread starts.
 
@@ -266,6 +268,9 @@ them needs a reason written next to it.
 - **Stopping**: the maintenance thread stops first (it changes the config
   too), then the autosave thread writes what is pending, then the devices
   close. A change that could not be saved is logged as an error.
+- **Stopping the server** (`MixerControlServer::stop`): it ends the open streams
+  itself, gives other requests one second, then cuts what is left. httplib would
+  wait for a program that no longer reads (0.13.11).
 - **Lock order**: `passMtx` (one maintenance pass at a time) → `scanMtx`
   (single-cable scan) → `mtx` → `saveMtx` / an object's own lock. Never the
   other way round.

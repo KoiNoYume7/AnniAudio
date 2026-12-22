@@ -290,6 +290,28 @@ ones (VB-Cable, VAC) and recommend one; never bundle them.
 - [ ] Unknown apps go to the default group (never silent), with an overlay notice
       "X → Group · change"; choices are remembered
 
+#### 0.13.11 to 0.13.20 — clean for the developer
+Agreed on 2026-12-22: before 0.14, AnniAudio becomes a clean product for its
+developer. No new features. The findings, the rules and the open decisions are in
+[POLISH-PLAN.md](POLISH-PLAN.md); this is the order:
+
+- [x] 0.13.11 Security: who may use the API; the DSP check tests the real code
+- [ ] 0.13.12 Speed: builds, engine, how long the checks take
+- [ ] 0.13.13 CI (see "CI" below); a quick and a full check
+- [ ] 0.13.14 Safety net: crash reports, safe saving, tests with real signals,
+      long-running tests
+- [ ] 0.13.15 Dead code and leftovers; the server's repeated blocks
+- [ ] 0.13.16 The engine's big functions (high risk)
+- [ ] 0.13.17 TUI, CLI and tools; one-cable and mic setup move into the engine
+- [ ] 0.13.18 Names and folders, nothing else
+- [ ] 0.13.19 Sound: limiter, EQ presets, denoise, conversion (high risk)
+- [ ] 0.13.20 Documentation, final review, the test checklist, a tag
+- [ ] **Gate to 0.14:** the full hardware check passes, and the user has tried every
+      function once
+
+The unticked features in the 0.13 list above are not part of these versions. Where
+they go is decided together with the rest of the path (round 3 in the plan).
+
 ### 0.14 — GUI: full mixer parity with the TUI
 Everything the TUI's Mixer view can do, in the GUI: simple mode stays the default,
 an **Advanced** view holds the rest. Developer views (Logs, Checks, Engine, Events,
@@ -338,9 +360,15 @@ API console) stay TUI-only.
 - [ ] Feedback through one channel (a GitHub issue form or a chat) plus
       diagnostic reports
 
-### CI (spread over the path; safety-critical)
+### CI (safety-critical)
+Mostly 0.13.13; the long-running and signal tests are 0.13.14. On v0.13.10 a run takes
+about 8 minutes and is green, but skips 184 of 432 tests for want of audio devices.
+- [ ] Try a virtual sound device on GitHub's own machines first; then test devices
+      inside the engine (options in [POLISH-PLAN.md](POLISH-PLAN.md), K1)
 - [ ] Self-hosted runner in a Hyper-V VM with a virtual cable: GitHub runners have no
-      audio devices and skip the audio tests (not the author's daily PC)
+      audio devices and skip the audio tests (not the author's daily PC). Only if the two
+      ways above are not enough; it must never run a stranger's pull request, since
+      the repository is public
 - [ ] Until then, a job summary that lists the skipped tests
 - [ ] Nightly soak test: 30–60 min of sandbox churn, watching for crashes, memory
       growth and lost autosaves

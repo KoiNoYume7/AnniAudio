@@ -23,12 +23,20 @@ namespace anniaudio::core {
 void AudioMixerMatrix::maintenanceLoop()
 {
     EnsureComInitializedOnThisThread();
+    std::string lastError;
     std::unique_lock<std::mutex> lk(m_impl->maintMtx);
     while (!m_impl->maintQuit) {
         m_impl->maintCv.wait_for(lk, Impl::kMaintenanceInterval, [this] { return m_impl->maintQuit; });
         if (m_impl->maintQuit) break;
         lk.unlock();
-        maintainDevices();
+        try {
+            maintainDevices();
+            lastError.clear();
+        } catch (const std::exception& e) {
+            // The sound goes on without this pass; the next one tries again.
+            if (lastError != e.what()) ANNI_LOGE("mixer", "device check failed: %s", e.what());
+            lastError = e.what();
+        }
         lk.lock();
     }
 }

@@ -95,7 +95,7 @@ void MixerControlServer::Impl::registerSingleCableRoutes()
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;
@@ -137,7 +137,7 @@ void MixerControlServer::Impl::registerSingleCableRoutes()
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;

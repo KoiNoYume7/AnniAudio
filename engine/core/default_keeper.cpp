@@ -42,8 +42,7 @@ const char* keeperStateName(KeeperState s)
 KeeperAction DefaultKeeper::decide(const KeeperView& v, Clock::time_point now)
 {
     if (!v.enabled) {
-        reset();
-        state_ = KeeperState::Off;
+        off();
         return {};
     }
     if (v.cableId != cableId_ && !v.cableId.empty()) {
@@ -101,6 +100,12 @@ void DefaultKeeper::reset()
     tookBackOnce_ = false;
     error_.clear();
     movedTo_.clear();
+}
+
+void DefaultKeeper::off()
+{
+    reset();
+    state_ = KeeperState::Off;
 }
 
 void DefaultKeeper::arm()

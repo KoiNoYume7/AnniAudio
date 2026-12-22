@@ -16,6 +16,59 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.11] - unreleased
+
+The first version of the clean-up before 0.14 (`docs/POLISH-PLAN.md`): who may use
+the control API, and checks that test today's code.
+
+### Security
+- **Any website could control the mixer.** The API answered requests from every web
+  page open in a browser on this PC: a page could change groups, read the log and
+  stop the engine. Web pages are now refused, by where the request comes from
+  (`Origin`, `Sec-Fetch-Site`), also when the page's own name points at this PC (DNS
+  rebinding) and on the WebSocket. Programs work as before, without a key.
+- **No network without a key.** With a `bindAddress` the network can reach and no
+  `apiKey`, the engine only logged a warning. It now listens on this PC only, keeps
+  playing, and reports the problem.
+
+### Fixed
+- **One frozen program held up all others.** The state went to the WebSocket clients
+  one after the other, so one that stopped reading (a frozen GUI) delayed every
+  client by 5 s. It then got nothing more without being told, and showed the past
+  for good. Each client now has its own sender. One that does not read for 5 s is
+  disconnected; the TUI and GUI connect again by themselves and are up to date.
+- **The engine could not stop while such a program was connected**: it waited up to
+  5 minutes for it, so `stop-mixer.bat` killed it after 10 s. It now ends its open
+  streams itself.
+- **One odd request could end the engine.** Asking for an address that is not valid
+  text (`/%FF`) crashed it while the Logs view (or any log stream) was open, and any
+  program or web page could do that. Such texts are now cleaned before they are sent,
+  and an error in one connection can no longer end the engine. The request log shows
+  addresses as they were sent, so they cannot fake log lines either.
+- **Three more inputs that could end the engine:** a very deeply nested request, and a
+  field of the wrong type in `hotkeys.json` (at every start) or in `app-rules.json`
+  (in one-cable mode). The request is refused; a wrong entry is skipped and the
+  others count. An error during the regular device check is logged and tried again.
+- A huge `azimuth` or `elevation` was accepted, saved as `null`, and the input was gone
+  after the next start. Angles go from -360 to 360 now; anything else is a 400.
+- **The DSP check was green without testing AnniAudio.** It ran programs built in
+  July, and two of the three never used the engine's code (the EQ one had its own
+  copy). It now builds and runs 13 tests of the engine's own EQ, denoise and 3D code.
+- With one-cable mode off, its keeper could still say "waiting" for up to 2 s after a
+  change or a start. It says "off" at once.
+- A wrong type in one of `controlPort`, `bindAddress` or `apiKey` made the engine
+  ignore the ones after it as well, the key included.
+- A browser page could not use `PUT` requests, nor any request with a key.
+
+### Added
+- `allowedOrigins` in the mixer config: web pages that may use the API, for example
+  a local web UI (`docs/CONFIG.md`). Empty by default.
+- DSP tests (`engine/tests/dsp`, `anniaudio-dsp-tests.exe`), also in CI.
+
+### Changed
+- The unit and DSP checks build what they run, and fail if it does not build. The API
+  and GUI tests end in a warning when the engine or GUI they ran is older than its code.
+
 ## [0.13.10] - unreleased
 
 The TUI's input delay, and an engine that its own clients could restart.

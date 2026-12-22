@@ -13,9 +13,22 @@ The bind address and API key are configurable in the mixer JSON (`bindAddress`, 
 This supersedes the earlier MIDI-CC-binding approach that lived directly inside
 `cmdMixer`.
 
-## Authentication
+## Who may use it
 
-By default the server listens on loopback only and requires no authentication.
+| Who | Allowed |
+|---|---|
+| Programs on this PC (TUI, GUI, plugin, CLI, `curl`) | yes, without a key |
+| Web pages, also local ones (`http://localhost:...`) | only when their origin is listed in `allowedOrigins` (config, empty by default) |
+| Other devices on the network | only with a `bindAddress` they can reach **and** an `apiKey` |
+
+Until 0.13.11 every website open in a browser on this PC could change the mixer,
+read its log and stop it. A request is refused with `403` when it carries an
+`Origin` that is not listed, when the browser marks it as coming from a page
+(`Sec-Fetch-Site: cross-site` or `same-site`), or, without a key, when its `Host`
+is a name other than `localhost` or a loopback address (DNS rebinding). The same
+goes for `/api/ws`. A listed page gets the CORS headers it needs. The rules are in
+`engine/server/ApiAccess.cpp`.
+
 If `apiKey` is set in the mixer config, every request must include the header:
 
 ```
@@ -25,7 +38,8 @@ X-API-Key: <apiKey>
 `anniaudioctl` accepts `--api-key <key>` for this. Requests without a matching
 key are rejected with `401 Unauthorized`. The same header must be sent during the
 WebSocket handshake (`/api/ws`). Binding to `0.0.0.0` (or any non-loopback
-address) without an `apiKey` produces a warning log but is not blocked.
+address) without an `apiKey` is not done: the engine runs, listens on
+`127.0.0.1` only and says so in `problems` (`/api/health`).
 
 ---
 
@@ -61,7 +75,7 @@ Nothing the TUI can do is unavailable to the API, and vice versa.
 
 **Loopback by default, opt-in LAN with auth.** The control server binds to
 `127.0.0.1` by default. `bindAddress` can be set to `0.0.0.0` (or a specific interface)
-to allow LAN access, but doing so without an `apiKey` is warned against. When
+to allow LAN access, which needs an `apiKey` (without one it stays on `127.0.0.1`). When
 `apiKey` is set, every request must carry an `X-API-Key` header matching it; the
 pre-routing handler rejects mismatches with `401`.
 
@@ -316,9 +330,9 @@ and nothing is changed.
 | `PUT`    | `/api/single-cable`     | `{ device?, defaultGroup?, restoreDefault?, keepDefault? }`    | Change single-cable mode; omitted fields keep their value. With a `device`, the engine puts every app actively playing on it, and not yet followed by an application input, into the group its app rule names (`app-rules.json`), else `defaultGroup`, as an application input by exe name; it checks every 2 s. An empty `device` turns the mode off. 400 if the device is not a connected output, is a mixer output, or the default group does not exist. `restoreDefault` is for clients: the Windows default output to switch back to when the mode is turned off (the engine fills it in when it takes the default back and it is empty). `keepDefault` (boolean, default true): once the cable has been the Windows default, a default that moves away is set back to the cable every 2 s pass and logged; a cable that never was the default is left alone, so turning the mode on never changes the default by itself. Returns the same as `GET` |
 | `GET`    | `/api/applications`     | —                                               | Running audio sessions (process id, `name`, `displayName`, `windowTitle`, `endpoint`, `isInput`, `isActive`, `isMuted`, `volume`, `isSystem`). One entry per process; the reported endpoint is the session actually playing (active preferred over inactive, render over capture). `windowTitle` is the app's main window title (resolved through same-exe parent processes for windowless audio children), for identification only |
 | `GET`    | `/api/events`           | —                                               | Server-Sent Events stream; pushes a `state` event on every change, plus a periodic heartbeat comment |
-| `WebSocket` | `/api/ws`            | —                                            | Same live state stream as SSE, delivered as WebSocket text frames (one JSON snapshot per change). Useful for browser/JS clients and future UI |
+| `WebSocket` | `/api/ws`            | —                                            | Same live state stream as SSE, delivered as WebSocket text frames (one JSON snapshot per change). Useful for browser/JS clients (their origin must be in `allowedOrigins`) and future UI. Each client is sent to on its own: one that stops reading delays nobody else; after 5 s its connection is closed, and when it connects again it gets the newest state (0.13.11) |
 
-| `POST`   | `/api/inputs`           | `{ name, type, source, denoise?, eqPreset?, spatial?, azimuth?, elevation?, hrtfPath? }` | Add an input source (type = `device` or `application`). An application's `source` is its executable name (`"spotify.exe"`): the input follows the app across restarts and is `offline` while it is not running. A decimal process id is still accepted and captures exactly that process; anything else (a path, a name without `.exe`) is a 400. `denoise` enables RNNoise suppression (48 kHz captures); `eqPreset` = `"voice"` enables the built-in voice EQ. `spatial` enables HRTF binaural positioning at `azimuth`/`elevation` (degrees; azimuth 0 = front, +90 = left, -90 = right; elevation 0 = ear level, +90 = above) — requires a stereo-or-wider output. `hrtfPath` is a SOFA dataset path; empty means bundled MIT KEMAR. All run engine-side before mixing |
+| `POST`   | `/api/inputs`           | `{ name, type, source, denoise?, eqPreset?, spatial?, azimuth?, elevation?, hrtfPath? }` | Add an input source (type = `device` or `application`). An application's `source` is its executable name (`"spotify.exe"`): the input follows the app across restarts and is `offline` while it is not running. A decimal process id is still accepted and captures exactly that process; anything else (a path, a name without `.exe`) is a 400. `denoise` enables RNNoise suppression (48 kHz captures); `eqPreset` = `"voice"` enables the built-in voice EQ. `spatial` enables HRTF binaural positioning at `azimuth`/`elevation` (degrees, -360 to 360; azimuth 0 = front, +90 = left, -90 = right; elevation 0 = ear level, +90 = above) — requires a stereo-or-wider output. `hrtfPath` is a SOFA dataset path; empty means bundled MIT KEMAR. All run engine-side before mixing |
 | `POST`   | `/api/inputs/{id}/level` | `{ volume?, muted? }` | An input's own volume (0–200 %) and/or mute (at least one), applied in place without rebuilding routes (safe at fader rates, ramped). Per-app volume for application inputs. Returns the input. `POST /api/inputs` and `PATCH` accept `volume` and `muted` too |
 | `POST`   | `/api/applications/volume` | `{ processId, volume?, muted? }` | Windows' own per-app volume (0–100 %) and/or mute of a running app, as the Windows volume mixer sets it: every playback session of the process. For apps that play through a group's cable (they have no input of their own). A system-wide setting of that app that Windows keeps. `404` when the process has no session. Returns the app as in `/api/applications` |
 | `PATCH`  | `/api/inputs/{id}`      | `{ name?, type?, source?, denoise?, eqPreset?, spatial?, azimuth?, elevation?, hrtfPath?, volume?, muted? }`| Partial update of an input (omitted fields keep their value); re-creates routes for any groups that use it. Use this to toggle `spatial` on/off or change `hrtfPath`; for smooth live direction changes prefer `POST /api/inputs/{id}/direction` |

@@ -79,6 +79,8 @@ public:
     bool tookBack(bool ok, const std::string& from, const std::string& why, Clock::time_point now);
     // The setting or the cable changed: start over (Waiting).
     void reset();
+    // One-cable mode, or keeping the default, is switched off.
+    void off();
     // The config loaded at startup asks for it: keep the cable the default
     // without seeing it as the default first.
     void arm();

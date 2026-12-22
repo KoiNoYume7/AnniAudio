@@ -37,7 +37,7 @@ void MixerControlServer::Impl::registerInputRoutes()
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;
@@ -95,7 +95,7 @@ void MixerControlServer::Impl::registerInputRoutes()
 
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;
@@ -170,7 +170,7 @@ void MixerControlServer::Impl::registerInputRoutes()
         if (!parseRouteId(req.matches[1], id, "input id", res)) return;
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;
@@ -202,7 +202,7 @@ void MixerControlServer::Impl::registerInputRoutes()
         if (!parseRouteId(req.matches[1], id, "input id", res)) return;
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;
@@ -223,7 +223,7 @@ void MixerControlServer::Impl::registerInputRoutes()
             sendError(res, 400, "body needs 'azimuth' and/or 'elevation'");
             return;
         }
-        if (!checkNumber(body, "azimuth", res) || !checkNumber(body, "elevation", res)) return;
+        if (!checkAngle(body, "azimuth", res) || !checkAngle(body, "elevation", res)) return;
 
         float az = body.value("azimuth", cur->azimuth);
         float el = body.value("elevation", cur->elevation);

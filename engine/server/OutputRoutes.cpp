@@ -38,7 +38,7 @@ void MixerControlServer::Impl::registerOutputRoutes()
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;
@@ -76,7 +76,7 @@ void MixerControlServer::Impl::registerOutputRoutes()
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;
@@ -99,7 +99,7 @@ void MixerControlServer::Impl::registerOutputRoutes()
     svr.Post("/api/outputs/sound-test", [this](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;
@@ -144,7 +144,7 @@ void MixerControlServer::Impl::registerOutputRoutes()
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;
@@ -172,7 +172,7 @@ void MixerControlServer::Impl::registerOutputRoutes()
         }
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;
@@ -198,7 +198,7 @@ void MixerControlServer::Impl::registerOutputRoutes()
         }
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;
@@ -241,7 +241,7 @@ void MixerControlServer::Impl::registerOutputRoutes()
     svr.Post("/api/outputs/master", [this](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body;
         try {
-            body = nlohmann::json::parse(req.body);
+            body = parseBody(req.body);
         } catch (const std::exception&) {
             sendError(res, 400, "invalid JSON body");
             return;

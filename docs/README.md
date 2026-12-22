@@ -27,6 +27,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Workflow, commit style, licence headers |
 | [VERSIONING.md](VERSIONING.md) | Version numbers, the changelog, tags |
 | [ROADMAP.md](ROADMAP.md) | Phases, what's done, what comes next |
+| [POLISH-PLAN.md](POLISH-PLAN.md) | The rest of 0.13: findings, rules, versions and open decisions (temporary) |
 | [../driver/README.md](../driver/README.md) | The virtual-cable driver: build, signing, installation |
 | [MULTI_CABLE.md](MULTI_CABLE.md) | How the driver creates several independent cables |
 
