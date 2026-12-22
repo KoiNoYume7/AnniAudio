@@ -47,5 +47,14 @@ class View(Vertical):
     def tones(self) -> Tones:
         return tones(self.app)
 
+    @property
+    def showing(self) -> bool:
+        """Whether this is the view on screen. A hidden view keeps its data but
+        draws nothing and polls nothing only it needs; on_shown catches up."""
+        return bool(self.display)
+
+    def on_shown(self) -> None:
+        """Called when the view is switched to (override to catch up)."""
+
     def on_theme_changed(self) -> None:
         """Re-render Rich content after a palette switch (override as needed)."""

@@ -339,6 +339,13 @@ def idle_reason(st: MixerState, i: Input) -> Note:
     return "", ""
 
 
+def is_old_app_cable(i: Input) -> bool:
+    """A device input named after a program: before 0.13.3 each group had a
+    cable and an app moved onto it got such an input. It records the cable, not
+    the app, so it reads as a device under an app's name."""
+    return i.type == "device" and i.name.lower().endswith(".exe") and looks_like_cable(i.source)
+
+
 def input_note(st: MixerState, i: Input) -> Note:
     """The state of an input row, in words."""
     if i.status == "error":

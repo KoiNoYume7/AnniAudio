@@ -60,6 +60,8 @@ def problems(state: MixerState | None) -> list[str]:
 class TopBar(Horizontal):
     """Three rows high; refreshed whenever the app's connection data changes."""
 
+    _bad: list[str] | None = None  # the problems shown (None: not drawn yet)
+
     @property
     def anni(self) -> AnniAudioApp:
         return cast("AnniAudioApp", self.app)
@@ -73,8 +75,9 @@ class TopBar(Horizontal):
         yield SteadyStatic(id="clock")
 
     def on_mount(self) -> None:
-        for attr in ("target", "connected", "mixer_state", "health"):
+        for attr in ("target", "connected", "health"):
             self.watch(self.app, attr, lambda *_: self.refresh_bar(), init=False)
+        self.watch(self.app, "mixer_state", lambda *_: self.refresh_problems(), init=False)
         self.app.theme_changed_signal.subscribe(self, lambda _: self.refresh_bar())
         self.set_interval(1.0, self._tick)
         self.refresh_bar()
@@ -106,11 +109,18 @@ class TopBar(Horizontal):
         cp.set_class(app.connected, "-ok")
         cp.set_class(not app.connected, "-bad")
 
-        bad = problems(app.mixer_state)
+        self.refresh_problems()
+        self._tick()
+
+    def refresh_problems(self) -> None:
+        """The problems pill: all of the bar that a state message can change."""
+        bad = problems(self.anni.mixer_state)
+        if bad == self._bad:
+            return
+        self._bad = bad
         pp = self.query_one("#problems-pill", Static)
         pp.update(f"⚠ {len(bad)} PROBLEM{'S' if len(bad) != 1 else ''}")
         pp.display = bool(bad)
         tip = "\n".join(bad) if bad else None
         if pp.tooltip != tip:
             pp.tooltip = tip
-        self._tick()

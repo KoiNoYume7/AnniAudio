@@ -67,6 +67,9 @@ class Target:
 
 
 VIEW_IDS = tuple(v.id for v in VIEWS)
+#: Health answers missed in a row (every 2 s) before a mixer whose state stream
+#: still runs is shown as not running.
+HEALTH_MISSES = 3
 
 
 class AnniAudioApp(AnniApp):
@@ -82,13 +85,16 @@ class AnniAudioApp(AnniApp):
         *(Binding(v.key, f"show_view('{v.id}')", v.title, show=False) for v in VIEWS),
     ]
 
-    # Connection and live data, watched by the views.
-    target: reactive[Target] = reactive(Target("live", DEFAULT_PORT), init=False)
-    connected: reactive[bool] = reactive(False)
-    mixer_state: reactive[MixerState | None] = reactive(None)
-    health: reactive[Health | None] = reactive(None)
+    # Connection and live data, watched by the views, which redraw what they
+    # show themselves. repaint=False matters: a reactive on the app repaints the
+    # whole screen on every change otherwise, and mixer_state changes five times
+    # a second (0.13.10: that was most of the TUI's input delay).
+    target: reactive[Target] = reactive(Target("live", DEFAULT_PORT), init=False, repaint=False)
+    connected: reactive[bool] = reactive(False, repaint=False)
+    mixer_state: reactive[MixerState | None] = reactive(None, repaint=False)
+    health: reactive[Health | None] = reactive(None, repaint=False)
     # Bumped whenever the client is replaced, so stream consumers restart.
-    generation: reactive[int] = reactive(0)
+    generation: reactive[int] = reactive(0, repaint=False)
 
     def __init__(
         self,
@@ -104,7 +110,10 @@ class AnniAudioApp(AnniApp):
         self.client = MixerClient(port=port, api_key=api_key)
         self.sandbox: SandboxMixer | None = None  # while a sandbox mixer runs
         self._announced: set[tuple[int, str]] = set()  # (engine pid, problem) said once
+        self._health_misses = 0
         self.live_target = self._initial
+        # Before the views mount: they read it to know whose groups they show.
+        self.set_reactive(AnniAudioApp.target, self._initial)
 
     # -- layout --------------------------------------------------------------
     def compose(self) -> ComposeResult:
@@ -141,7 +150,6 @@ class AnniAudioApp(AnniApp):
         self.theme_changed_signal.subscribe(self, self._theme_changed)
         for attr in ("target", "connected", "health"):
             self.watch(self, attr, lambda *_: self._refresh_side(), init=False)
-        self.target = self._initial
         self._mark_nav(self._start_view)
         self.call_after_refresh(self._focus_view, self._start_view)
         self._refresh_side()
@@ -195,6 +203,7 @@ class AnniAudioApp(AnniApp):
         if view not in VIEW_IDS:
             return
         self.query_one("#views", ContentSwitcher).current = view
+        self.query_one(f"#{view}", View).on_shown()
         self._mark_nav(view)
         self.call_after_refresh(self._focus_view, view)
 
@@ -247,9 +256,18 @@ class AnniAudioApp(AnniApp):
             h = None
         except Exception:  # anything else from a half-open connection
             h = None
-        if client is self.client:
-            self.announce_problems(h)
-            self.health = h
+        if client is not self.client:
+            return
+        if h is None and self.connected and self.health is not None:
+            # One late answer (a busy laptop) is not a stopped mixer while the
+            # state stream still runs: the sidebar said "not running" for it.
+            self._health_misses += 1
+            if self._health_misses < HEALTH_MISSES:
+                return
+        else:
+            self._health_misses = 0
+        self.announce_problems(h)
+        self.health = h
 
     def announce_problems(self, h: Health | None) -> None:
         """Say each startup problem once per engine (they repeat in every poll)."""

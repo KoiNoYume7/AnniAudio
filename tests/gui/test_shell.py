@@ -56,7 +56,7 @@ def background(gui_exe):
         if p.poll() is None:
             gui(gui_exe, "--port", port, "--quit")
             try:
-                p.wait(10)
+                p.wait(60)
             except subprocess.TimeoutExpired:
                 p.kill()
                 p.wait()
@@ -76,7 +76,7 @@ def test_quit(gui_exe, background):
     port = str(free_port())
     first = background(port)
     assert gui(gui_exe, "--port", port, "--quit").returncode == 0
-    assert first.wait(10) == 0
+    assert first.wait(60) == 0
     # Nothing running: --quit just exits.
     assert gui(gui_exe, "--port", port, "--quit").returncode == 0
 

@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from datetime import datetime
 from typing import Any, ClassVar
 
@@ -35,7 +36,20 @@ from ..widgets.steady import SteadyStatic
 from ..widgets.style import Tones
 from .base import View
 
-NOISY = {"peak", "rms"}
+#: Measured values: they move in every state message, so they are not changes.
+#: A new measured field belongs here too (0.13.10: the latencies were missing,
+#: which made 35 lines a second out of nothing).
+NOISY = {
+    "peak",
+    "rms",
+    "capture_ms",
+    "period_ms",
+    "buffer_ms",
+    "source_ms",
+    "path_ms",
+    "drift_ppm",
+}
+MAX_LINES = 2000
 
 
 def _fields(obj: Any) -> dict[str, Any]:
@@ -47,7 +61,7 @@ def _fields(obj: Any) -> dict[str, Any]:
 
 
 def diff_states(old: MixerState | None, new: MixerState | None) -> list[tuple[str, str]]:
-    """List of (kind, line) describing the difference, ignoring meters.
+    """List of (kind, line) describing the difference, ignoring measured values.
 
     kind is one of "added", "removed", "changed", "problem" or "info".
     """
@@ -99,6 +113,7 @@ def kind_style(t: Tones, kind: str) -> str:
         "changed": t.secondary,
         "problem": f"bold {t.error}",
         "info": t.warning,
+        "meters": t.faint,
     }.get(kind, t.foreground)
 
 
@@ -111,15 +126,18 @@ class EventsView(View):
         self.prev: MixerState | None = None
         self.events = 0
         self.changes = 0
+        self.unwritten: deque[tuple[str, str, str]] = deque(maxlen=MAX_LINES)
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="ev-bar", classes="toolbar"):
             yield Checkbox("Show meter-only events", value=False, id="ev-noisy")
             yield SteadyStatic(id="ev-count")
-        yield RichLog(id="ev-log", wrap=True, max_lines=5000, classes="panel")
+        yield RichLog(id="ev-log", wrap=True, max_lines=MAX_LINES, classes="panel")
 
     def on_mount(self) -> None:
-        self.query_one("#ev-log", RichLog).border_title = "State changes"
+        self.query_one(
+            "#ev-log", RichLog
+        ).border_title = "State changes: what became different in the mixer"
         self.watch(self.app, "mixer_state", self.on_state, init=False)
         self.update_count()
 
@@ -127,18 +145,29 @@ class EventsView(View):
         self.events += 1
         lines = diff_states(self.prev, new)
         self.prev = new
-        log = self.query_one(RichLog)
         ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
-        if not lines:
-            if self.query_one("#ev-noisy", Checkbox).value:
-                log.write(Text(f"{ts}  (meters only)", style=self.tones.faint))
-        else:
+        if lines:
             self.changes += 1
-            tn = self.tones
-            for kind, line in lines:
-                t = Text(f"{ts}  ", style=tn.faint)
-                t.append(line, style=kind_style(tn, kind))
-                log.write(t)
+            self.unwritten.extend((ts, kind, line) for kind, line in lines)
+        elif self.query_one("#ev-noisy", Checkbox).value:
+            self.unwritten.append((ts, "meters", "(meters only)"))
+        self.write_lines()
+
+    def on_shown(self) -> None:
+        self.write_lines()
+
+    def write_lines(self) -> None:
+        """Write what is waiting, if the view is on screen: writing wraps and
+        styles each line, which a hidden view would do for nobody."""
+        if not self.showing:
+            return
+        tn = self.tones
+        log = self.query_one(RichLog)
+        while self.unwritten:
+            ts, kind, line = self.unwritten.popleft()
+            t = Text(f"{ts}  ", style=tn.faint)
+            t.append(line, style=kind_style(tn, kind))
+            log.write(t)
         self.update_count()
 
     def update_count(self) -> None:
@@ -152,5 +181,6 @@ class EventsView(View):
 
     def action_clear(self) -> None:
         self.query_one(RichLog).clear()
+        self.unwritten.clear()
         self.events = self.changes = 0
         self.update_count()

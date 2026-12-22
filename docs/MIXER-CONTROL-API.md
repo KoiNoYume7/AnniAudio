@@ -374,7 +374,7 @@ every mutation (at debug level) is logged with component `http`.
 
 **Optional `knobIndex` field.** Each group may carry an optional `knobIndex: 0..5 | null` in its config/state, settable from the TUI or any API client. This gives the Loupedeck plugin (or any future physical controller) a stable mapping from a physical control to a specific group that survives groups being reordered, added, or removed.
 
-**SSE, not polling.** `/api/events` is the source of truth for "did anything change" for both the TUI and the Loupedeck plugin. Every structural or volume/mute change broadcasts a `state` event to all connected listeners.
+**SSE, not polling.** `/api/events` is the source of truth for "did anything change" for both the TUI and the Loupedeck plugin. Every structural or volume/mute change broadcasts a `state` event to all connected listeners. Each event is the whole state, so a client that reads slowly gets the newest one and not those it missed (0.13.10). An open stream holds a server thread; the pool grows from 16 to 128, so close streams you no longer read.
 
 **COM/WASAPI threading note.** HTTP worker threads that touch `IMMDeviceEnumerator`/`IMMDevice` (e.g. `/api/endpoints`, or preparing a new input for `POST /api/inputs`) must call `CoInitializeEx(nullptr, COINIT_MULTITHREADED)` once per thread before doing so, matching the apartment model already used by `InputProcessor` and `OutputMixer` audio threads. cpp-httplib's worker threads are plain OS threads with no COM initialization by default.
 

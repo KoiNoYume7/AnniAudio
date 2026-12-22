@@ -31,8 +31,10 @@ MixerUnavailable (no mixer listening / connection dropped).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib.util
 import json
+import ssl
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
@@ -87,11 +89,19 @@ class MixerClient:
         self.host = host
         self.base_url = f"http://{host}:{port}"
         headers = {"X-API-Key": api_key} if api_key else {}
-        self._http = httpx.AsyncClient(base_url=self.base_url, timeout=timeout, headers=headers)
+        # Plain http to this PC: an empty TLS context saves loading the
+        # certificate store twice at every start (it would refuse any https).
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self._http = httpx.AsyncClient(
+            base_url=self.base_url, timeout=timeout, headers=headers, verify=tls
+        )
         # Streams get their own client: no read timeout, and they must not
         # occupy connections needed by ordinary requests.
         self._stream_http = httpx.AsyncClient(
-            base_url=self.base_url, headers=headers, timeout=httpx.Timeout(5.0, read=None)
+            base_url=self.base_url,
+            headers=headers,
+            timeout=httpx.Timeout(5.0, read=None),
+            verify=tls,
         )
 
     async def __aenter__(self) -> MixerClient:
@@ -127,7 +137,14 @@ class MixerClient:
     ) -> Any:
         extra: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
         try:
-            r = await self._http.request(method, path, json=body, params=params, **extra)
+            try:
+                r = await self._http.request(method, path, json=body, params=params, **extra)
+            except (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError):
+                # The mixer closed a kept-open connection just as it was reused
+                # (it does so after 5 s idle): a read is simply asked again.
+                if method != "GET":
+                    raise
+                r = await self._http.request(method, path, json=body, params=params, **extra)
         except httpx.TransportError as e:
             raise MixerUnavailable(
                 f"mixer not reachable on {self.base_url} ({type(e).__name__})"
@@ -311,6 +328,12 @@ class MixerClient:
         self, path: str, params: dict[str, Any] | None = None
     ) -> AsyncIterator[dict[str, Any]]:
         """One SSE connection; yields each `data:` payload. Ends when the server closes."""
+        async for data in self._sse_data(path, params):
+            yield json.loads(data)
+
+    async def _sse_data(
+        self, path: str, params: dict[str, Any] | None = None
+    ) -> AsyncIterator[str]:
         try:
             async with self._stream_http.stream("GET", path, params=params) as r:
                 if r.status_code >= 400:
@@ -319,9 +342,39 @@ class MixerClient:
                     )
                 async for line in r.aiter_lines():
                     if line.startswith("data: "):
-                        yield json.loads(line[6:])
+                        yield line[6:]
         except httpx.TransportError as e:
             raise MixerUnavailable(f"stream {path} dropped ({type(e).__name__})") from e
+
+    async def _newest(self, path: str) -> AsyncIterator[dict[str, Any]]:
+        """Like _sse for messages that each hold everything: a consumer that is
+        slower than the mixer gets the newest one and never the ones it missed.
+        Otherwise they queue up and the screen falls further and further behind."""
+        newest: list[str] = []
+        arrived = asyncio.Event()
+
+        async def read() -> None:
+            async for data in self._sse_data(path):
+                newest[:] = [data]
+                arrived.set()
+
+        reader = asyncio.create_task(read())
+        reader.add_done_callback(lambda _: arrived.set())
+        try:
+            while True:
+                await arrived.wait()
+                arrived.clear()
+                if newest:
+                    yield json.loads(newest.pop())
+                elif reader.done():
+                    await reader  # raises what ended the stream, if anything
+                    return
+                if reader.done():
+                    arrived.set()
+        finally:
+            reader.cancel()
+            with contextlib.suppress(asyncio.CancelledError, MixerError):
+                await reader
 
     async def state_events(
         self,
@@ -336,7 +389,7 @@ class MixerClient:
         while True:
             try:
                 first = True
-                async for payload in self._sse("/api/events"):
+                async for payload in self._newest("/api/events"):
                     if first:
                         first = False
                         delay = retry_delay

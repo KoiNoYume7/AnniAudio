@@ -51,7 +51,8 @@ def level_style(t: Tones, level: str) -> str:
 
 
 BUFFER = 20000
-RENDER_LIMIT = 5000
+#: Lines drawn at most (the newest); a filter searches the whole buffer.
+RENDER_LIMIT = 1000
 _FILE_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}) (\w+)\s+\[([^\]]*)\] (.*)$")
 
 
@@ -146,6 +147,7 @@ class LogsView(View):
         self.shown = 0
         self.stream_state = "connecting"
         self.source = "stream"
+        self.stale = False  # entries came while hidden: drawn when shown
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="log-toolbar", classes="toolbar"):
@@ -171,7 +173,9 @@ class LogsView(View):
         yield SteadyStatic(id="log-status", classes="hint")
 
     def on_mount(self) -> None:
-        self.query_one("#log-view", RichLog).border_title = "Mixer log"
+        self.query_one(
+            "#log-view", RichLog
+        ).border_title = "Mixer log: what the engine did, and why"
         self.watch(self.app, "generation", lambda *_: self.restart_stream(), init=False)
         self.restart_stream()
         self.update_status()
@@ -209,6 +213,9 @@ class LogsView(View):
 
     def add_entry(self, e: LogEntry) -> None:
         self.entries.append(e)
+        if not self.showing:
+            self.stale = True
+            return
         if not self.paused and self.filter.matches(e):
             self.query_one(RichLog).write(
                 render_row(self.tones, e, self.filter.search), expand=True
@@ -216,7 +223,16 @@ class LogsView(View):
             self.shown += 1
         self.update_status()
 
+    def on_shown(self) -> None:
+        if self.stale and not self.paused:
+            self.rerender()
+        self.update_status()
+
     def rerender(self) -> None:
+        if not self.showing:
+            self.stale = True
+            return
+        self.stale = False
         log = self.query_one(RichLog)
         log.clear()
         matching = [e for e in self.entries if self.filter.matches(e)][-RENDER_LIMIT:]

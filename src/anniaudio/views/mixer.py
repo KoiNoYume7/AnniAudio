@@ -298,6 +298,7 @@ class MixerView(MixerModes):
                     await self.call_api(self.anni.client.delete_input(iid))
             await self.call_api(self.anni.client.delete_group(g.id), f"Deleted {g.name}")
             self.expanded.discard(g.id)
+            self.save_expanded()
         elif t.input is not None:
             i = t.input
             if not await self.app.push_screen_wait(

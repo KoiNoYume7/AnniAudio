@@ -36,6 +36,15 @@ from textual.widgets import Static
 _UNSET = object()
 
 
+def same_content(a: object, b: object) -> bool:
+    """Whether two contents look the same. Rich compares a Text's words and
+    spans but not its base style, so a name going from grey to white counted as
+    unchanged and kept its old colour (0.13.10)."""
+    if isinstance(a, Text) and isinstance(b, Text):
+        return a == b and a.style == b.style and a.justify == b.justify
+    return bool(a == b)
+
+
 class SteadyStatic(Static):
     """Static whose update() repaints only what it has to."""
 
@@ -43,7 +52,7 @@ class SteadyStatic(Static):
     _lines = -1
 
     def update(self, content: VisualType = "", *, layout: bool = True) -> None:
-        if self._shown is not _UNSET and content == self._shown:
+        if self._shown is not _UNSET and same_content(content, self._shown):
             return
         self._shown = content
         super().update(content, layout=layout and self._needs_layout(content))

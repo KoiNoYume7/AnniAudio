@@ -61,7 +61,7 @@ bottom, the running engine.
 | `2` | Logs | Live mixer log with level / component / text filters, follow, pause, export, and reading `%LOCALAPPDATA%\AnniAudio\logs\mixer.log` directly when the mixer is down |
 | `3` | Checks | Run lint, build (engine and GUI), unit, DSP, API, TUI and GUI checks; per-test failures and full output; rerun failed; cancel |
 | `4` | Engine | Engine process info; build; start (under the watchdog, which restarts it after a crash) / stop / restart (asks first: stopping interrupts audio, and the watchdog moves a cable that is the Windows default to a real device until it is back); start a sandbox mixer |
-| `5` | Events | What changed in the mixer state, event by event (meter-only updates hidden) |
+| `5` | Events | What became different in the mixer state, as API clients see it: a volume, a route, a device's status. Meters and measured latencies are left out |
 | `6` | API console | Send any request to the current mixer and read the pretty-printed response; snippets for common calls |
 
 Digits switch views unless you are typing in a field. Other keys:
@@ -177,6 +177,25 @@ Groups are listed above outputs. The `●` column shows the connections of the
 selection: with a group (or one of its inputs) selected, `●` marks the outputs
 it feeds; with an output selected, the groups that feed it. Warnings and
 errors from the TUI itself also appear in the Logs view under component `tui`.
+
+**Logs or Events?** Logs is what the engine *writes down*: what it did and why,
+including things that change no state (a retry, a refused request), and it is
+kept in `mixer.log`. Events is what *became different*, worked out by the TUI
+from one state message to the next; it names no reason and is gone when the TUI
+closes. "Why did my headset stop?" is a question for Logs; "does the API report
+my change?" for Events.
+
+**Speed.** State arrives five times a second, so (0.13.10): the app's reactive
+data never repaints the screen by itself (`repaint=False`), a view that is not
+on screen draws and polls nothing (`View.showing`, `on_shown` catches up), and
+when the TUI is busy it skips to the newest state (`MixerClient._newest`).
+`tests/tui/test_speed.py` checks these by counting redraws. Compare Rich
+`Text`s with `same_content` (`widgets/steady.py`): `==` ignores their colour.
+
+Which groups are open is remembered per live mixer in
+`%LOCALAPPDATA%\AnniAudio\state\settings.json`; a sandbox starts closed. An input
+marked *old app cable* is a leftover of the cable-per-group model (removed in
+0.13.3): it records a cable, not the app it is named after; `d` removes it.
 
 ### What the rows say
 

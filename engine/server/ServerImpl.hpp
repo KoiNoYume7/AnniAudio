@@ -124,6 +124,9 @@ struct MixerControlServer::Impl {
         std::lock_guard<std::mutex> lk(clientsMutex);
         for (auto& [id, client] : clients) {
             std::lock_guard<std::mutex> clk(client->mutex);
+            // Each message is the whole state, so a slow client only needs the
+            // newest: queued ones would pile up and it would show the past.
+            client->queue.clear();
             client->queue.push_back(chunk);
             client->cv.notify_all();
         }

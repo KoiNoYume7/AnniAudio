@@ -18,6 +18,7 @@
 
 """SSE state events and the log API."""
 
+import contextlib
 import json
 import threading
 import time
@@ -54,6 +55,20 @@ def test_state_events(api, sandbox):
     assert events, "expected the initial state event"
     assert "groups" in events[0]
     assert any(any(g["name"] == "Evented" for g in e.get("groups", [])) for e in events)
+
+
+def test_many_open_streams_leave_the_api_answering(sandbox):
+    """Each open stream holds a server thread. With 8 threads in all, a few
+    clients made /api/health go unanswered, and the watchdog restarted a
+    healthy engine (0.13.10)."""
+    with contextlib.ExitStack() as streams:
+        limits = httpx.Limits(max_connections=None)
+        client = streams.enter_context(httpx.Client(base_url=sandbox.base_url, limits=limits))
+        for path in ("/api/events", "/api/logs/stream?since=0") * 20:
+            r = streams.enter_context(client.stream("GET", path, timeout=10))
+            assert r.status_code == 200, path
+        for _ in range(5):  # as the watchdog asks: a new connection, 2 s
+            assert httpx.get(sandbox.base_url + "/api/health", timeout=2).status_code == 200
 
 
 def test_logs_tail(api):

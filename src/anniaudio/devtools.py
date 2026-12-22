@@ -31,6 +31,8 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import http.client
+import json
 import os
 import re
 import subprocess
@@ -125,13 +127,18 @@ def running(exe: str, procs: list[Proc] | None = None) -> list[Proc]:
 
 def health(port: int, timeout: float = 1.0) -> dict[str, object] | None:
     """The mixer's /api/health on `port`, or None when nothing answers."""
+    # http.client, not httpx.get: that loads the HTTPS certificates on every
+    # call (95 ms of CPU, and the Engine view asks every 3 s).
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
-        r = httpx.get(f"http://127.0.0.1:{port}/api/health", timeout=timeout)
-        r.raise_for_status()
-        j = r.json()
+        conn.request("GET", "/api/health")
+        r = conn.getresponse()
+        j = json.loads(r.read()) if r.status == 200 else None
         return j if isinstance(j, dict) else None
-    except (httpx.HTTPError, ValueError):
+    except (OSError, http.client.HTTPException, ValueError):
         return None
+    finally:
+        conn.close()
 
 
 def wait_up(port: int, seconds: float) -> dict[str, object] | None:

@@ -25,6 +25,7 @@ from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.widgets import Static
 
+from .steady import same_content
 from .style import tones
 
 
@@ -51,7 +52,7 @@ class MetricCard(Vertical):
         self._paint()
 
     def set(self, value: str, caption: Text | str = "") -> None:
-        if (value, caption) == (self._value, self._caption):
+        if value == self._value and same_content(caption, self._caption):
             return
         self._value, self._caption = value, caption
         self._paint()

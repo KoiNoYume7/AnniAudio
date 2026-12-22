@@ -31,6 +31,8 @@ from textual.app import ComposeResult
 from textual.containers import Grid, Vertical
 from textual.widgets import DataTable, Static
 
+from anni.settings import read_settings, write_setting
+
 from .. import routing
 from ..client import LatestWins, MixerError
 from ..models import (
@@ -43,9 +45,10 @@ from ..models import (
     Output,
     SingleCableStatus,
 )
+from ..paths import state_dir
 from ..widgets.cards import MetricCard
 from ..widgets.confirm import PickScreen, PromptScreen
-from ..widgets.steady import SteadyStatic
+from ..widgets.steady import SteadyStatic, same_content
 from ..widgets.style import Tones, fader, meter
 from ..widgets.table import RowCachedTable
 from .base import View
@@ -60,6 +63,7 @@ from .mixer_text import (
     idle_reason,
     input_note,
     inputs_note,
+    is_old_app_cable,
     latency_line,
     master_top,
     mic_caption,
@@ -209,18 +213,41 @@ class MixerTables(View):
 
         self.call_after_refresh(redraw)
 
+    def on_shown(self) -> None:
+        self.render_tables()
+        self.refresh_apps()
+
     def on_theme_changed(self) -> None:
         self.query_one("#mx-offline", Static).update(offline_splash(self.tones))
         self._group_keys = []  # force a full redraw with the new colours
         self._output_keys = []
         self.render_tables()
 
+    # -- remembered groups -------------------------------------------------------
+    def _expanded_key(self) -> str:
+        """Where the open groups are remembered; "" for a sandbox (its groups
+        are gone with it)."""
+        target = self.anni.target
+        return f"expanded_groups_{target.port}" if target.label == "live" else ""
+
+    def load_expanded(self) -> set[int]:
+        key = self._expanded_key()
+        saved = read_settings(state_dir()).get(key) if key else None
+        return {i for i in saved if isinstance(i, int)} if isinstance(saved, list) else set()
+
+    def save_expanded(self) -> None:
+        if key := self._expanded_key():
+            # Only groups that still exist: a new one must not open by itself
+            # because it got a deleted one's id.
+            known = {g.id for g in self.state.groups} if self.state else self.expanded
+            write_setting(key, sorted(self.expanded & known), state_dir())
+
     # -- data flow ---------------------------------------------------------------
     def on_target_changed(self) -> None:
         self.took_back = None
         self.handled.clear()
         self.pending_new.clear()
-        self.expanded.clear()
+        self.expanded = self.load_expanded()
         self.on_state(self.anni.mixer_state)
         self.refresh_endpoints()
 
@@ -258,6 +285,8 @@ class MixerTables(View):
     async def refresh_apps(self) -> None:
         if self.state is None:
             return
+        if not self.showing and self.state.single_cable.enabled:
+            return  # the engine assigns the apps; only this view shows them
         try:
             apps = await self.anni.client.applications()
         except MixerError:
@@ -304,8 +333,8 @@ class MixerTables(View):
     # -- rendering -----------------------------------------------------------------
     def render_tables(self) -> None:
         st = self.view
-        if st is None:
-            return
+        if st is None or not self.showing:
+            return  # hidden: on_shown draws the newest state
         self.rows = build_rows(st, self.expanded)
         rows: list[tuple[str, tuple[object, ...], int]] = []
         for n, r in enumerate(self.rows):
@@ -413,7 +442,7 @@ class MixerTables(View):
             for key, cells, _ in rows:
                 before = shown.get(key, ())
                 for n, (col, val) in enumerate(zip(cols, cells, strict=False)):
-                    if n >= len(before) or before[n] != val:
+                    if n >= len(before) or not same_content(before[n], val):
                         changes.append((key, str(col.value), val))
                 shown[key] = cells
             table.set_cells(changes)
@@ -476,6 +505,8 @@ class MixerTables(View):
             if i.spatial:
                 fx.append(f"3D{int(i.azimuth):+d}")
             kind = {"application": "app", "device": "device"}.get(i.type, i.type)
+            if is_old_app_cable(i):
+                kind = "old app cable"
             info = Text(f"{kind}{' · ' + ' '.join(fx) if fx else ''}  ", style=t.secondary)
             info.append_text(notes_text(t, [input_note(st, i)]))
             return (
@@ -591,6 +622,13 @@ class MixerTables(View):
             if i.error:
                 t.append(f"\n{i.error}", style=f"bold {tn.error}")
                 edge = tn.error
+            elif is_old_app_cable(i):
+                t.append(
+                    f"\nleft over from when each group had its own cable: it records "
+                    f"'{i.source}', not the app. d removes it; the app itself comes in as "
+                    "an app input.",
+                    style=f"bold {tn.warning}",
+                )
             elif idle := self.idle_reason(i):
                 t.append(f"\nnot captured: {idle}", style=f"bold {tn.warning}")
         if self._detail_edge != edge:  # setting a style repaints, even to the same value
@@ -777,6 +815,7 @@ class MixerTables(View):
         if isinstance(r, Row):
             gid = r.group.id
             self.expanded.symmetric_difference_update({gid})
+            self.save_expanded()
             self.render_tables()
             if r.kind != "group":  # collapsed under the cursor: go to the group row
                 keys = self._group_keys

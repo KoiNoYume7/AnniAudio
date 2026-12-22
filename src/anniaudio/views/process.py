@@ -103,7 +103,8 @@ class ProcessView(View):
         for attr in ("health", "connected", "target"):
             self.watch(self.app, attr, lambda *_: self.refresh_info(), init=False)
         self.set_interval(3, self.refresh_info)
-        self.refresh_info()
+        # Once the switcher has hidden the views that are not on screen.
+        self.call_after_refresh(self.refresh_info)
 
     @on(Button.Pressed)
     async def _button(self, event: Button.Pressed) -> None:
@@ -139,7 +140,11 @@ class ProcessView(View):
         self.refresh_info()
 
     def refresh_info(self) -> None:
-        self._refresh_info()
+        if self.showing:  # it lists processes and asks the live mixer: not while hidden
+            self._refresh_info()
+
+    def on_shown(self) -> None:
+        self.refresh_info()
 
     @work(exclusive=True, group="proc-info", exit_on_error=False)
     async def _refresh_info(self) -> None:

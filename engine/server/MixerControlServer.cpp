@@ -24,6 +24,11 @@
 
 namespace anniaudio::core {
 
+namespace {
+constexpr size_t kServerThreads = 16;
+constexpr size_t kMaxServerThreads = 128;
+} // namespace
+
 using namespace anniaudio::core::api;
 
 MixerControlServer::MixerControlServer(AudioMixerMatrix& matrix) : m_impl(std::make_unique<Impl>(matrix)) {}
@@ -45,7 +50,12 @@ bool MixerControlServer::bind(uint16_t port, const std::string& bindAddress, con
     m_impl->registerRoutes();
     m_impl->apiKey = apiKey;
 
-    m_impl->svr.new_task_queue = [] { return new httplib::ThreadPool(8); };
+    // Every open stream (/api/events, /api/ws, /api/logs/stream) and every
+    // kept-open connection holds a worker for as long as it lasts. With a fixed
+    // pool of 8, a few clients used them all up: /api/health went unanswered
+    // and the watchdog restarted a healthy engine (0.13.10). The pool now grows
+    // when no worker is free; extra workers end after a few idle seconds.
+    m_impl->svr.new_task_queue = [] { return new httplib::ThreadPool(kServerThreads, kMaxServerThreads); };
 
     if (!apiKey.empty()) {
         m_impl->svr.set_pre_routing_handler(

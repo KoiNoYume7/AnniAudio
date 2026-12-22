@@ -16,6 +16,39 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.10] - unreleased
+
+The TUI's input delay, and an engine that its own clients could restart.
+
+### Fixed
+- **The TUI was slow in every view.** Each state message (five a second)
+  repainted the whole screen, whatever had changed, because the app's live data
+  was declared in a way that makes Textual do so. Views that were not on screen
+  also kept drawing and polling. Measured on a copy of the live state: the
+  Events view went from 90 % of a CPU core to 6 %, the Mixer from 73 % to 20 %.
+- **A few clients could make the watchdog restart a healthy engine.** The
+  control server had 8 threads and every open stream held one, so with enough
+  clients `/api/health` went unanswered for 15 s and the engine was restarted,
+  interrupting the sound. The pool now grows to 128.
+- **The TUI showed a running mixer as not running** after a single late health
+  answer, or when the mixer closed an idle connection just as it was reused.
+  It now takes three misses while the state stream runs, and repeats such a read.
+- **Opening Events stuttered.** Measured latencies counted as changes: about 35
+  lines a second, written even while hidden and all drawn on opening.
+- **A device that came back kept its grey name** in the TUI (Rich's `Text`
+  comparison ignores the base colour).
+- A TUI slower than the mixer worked through every old state and showed the
+  past; engine and client now keep only the newest.
+
+### Added
+- The TUI remembers which groups are open (per live mixer).
+- Inputs left over from the cable-per-group model are marked *old app cable*:
+  they are named after an app but record a cable, and read as "device".
+
+### Changed
+- Logs draws the newest 1000 matching lines (5000 before); filters still search
+  the whole buffer. Logs and Events say in their titles what they show.
+
 ## [0.13.9] - unreleased
 
 The last little things before 0.14, found in the live mixer's log, in the
