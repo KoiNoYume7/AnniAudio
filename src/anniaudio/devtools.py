@@ -296,7 +296,7 @@ BUILDS: dict[str, Callable[[], checks.Suite]] = {
     "plugin": BuildPlugin,
 }
 
-LOCKED = re.compile(r"(LNK1104|MSB3021|MSB3026|MSB3027)\b")
+LOCKED = checks.LOCKED
 
 
 def locked_hint(target: str, output: str) -> str:

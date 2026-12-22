@@ -208,6 +208,7 @@ bool AudioMixerMatrix::load(const std::string& path)
     m_impl->ownVolumeOutputs.clear();
     m_impl->outputLatency.clear();
     m_impl->singleCable = {};
+    m_impl->keeper.reset();
     m_impl->micPath = {};
     if (j.contains("micPath") && j["micPath"].is_object()) {
         tolerant("micPath", [&] {
@@ -230,6 +231,9 @@ bool AudioMixerMatrix::load(const std::string& path)
             if (sc.contains("keepDefault") && sc["keepDefault"].is_boolean())
                 c.keepDefault = sc["keepDefault"].get<bool>();
             m_impl->singleCable = c;
+            // Agreed before this start: take the default back even if it
+            // moved while the engine was not running.
+            if (c.enabled() && c.keepDefault) m_impl->keeper.arm();
         });
     }
     // The automatic output's order, then where it plays now (before the

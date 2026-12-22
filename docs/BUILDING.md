@@ -144,6 +144,11 @@ What the tests are for, their rules and the gaps: [TESTING.md](TESTING.md).
 | `tui` | `tests/tui`: the API client and the TUI, driven by Textual's Pilot |
 | `gui-tests` | `tests/gui`: the C# client and the GUI window (rendered off-screen) against a sandbox mixer |
 
+A result is `ok`, `warn`, `FAIL`, `skip` or `BLKD` (blocked, 0.13.9): the
+build could not finish because a running program holds its output (the mixer
+running from `build\`, the GUI from its `bin\` folder): stop it and run the
+check again, or build elsewhere. Blocked is not a pass: `check` still exits 1.
+
 Builds alone: `.\anniaudio.bat build` (engine, GUI and plugin; or name
 some), with progress; `build plugin --no-link` does not reload the plugin.
 The TUI's Engine view does the same (`docs/TUI.md`, Developer zone).

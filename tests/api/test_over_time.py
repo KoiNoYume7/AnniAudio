@@ -108,6 +108,46 @@ def test_an_output_lost_again_and_again_comes_back_each_time(hooked):
     assert len(api.get("/api/state").json()["outputs"]) == 1
 
 
+def test_an_output_gone_before_it_starts_goes_offline_quietly(render_device):
+    """0.13.9: a device that is gone when a route starts it (a display's audio
+    with the screen off) is offline like an unplug: one info line, no error,
+    no retry on every route change; it comes back with its group."""
+    cfg = {
+        "outputs": [{"name": render_device, "master": 0, "muted": True}],
+        "inputs": [],
+        "groups": [],
+    }
+    with (
+        SandboxMixer(config=cfg, test_hooks=True) as sb,
+        httpx.Client(base_url=sb.base_url, timeout=10) as api,
+    ):
+        out = render_device
+        r = api.post("/api/groups", json={"name": "Main", "outputIds": [out]})
+        assert r.status_code == 201, r.text
+        gid = r.json()["id"]
+        # Nothing routed: the output stops (it starts again with a route).
+        assert api.patch(f"/api/groups/{gid}", json={"outputIds": []}).status_code == 200
+        assert wait_for(
+            lambda: find(api.get("/api/state").json()["outputs"], name=out)["status"] != "active"
+        )
+        assert api.post("/api/test/device-lost", json={"output": out}).status_code == 200
+        assert api.patch(f"/api/groups/{gid}", json={"outputIds": [out]}).status_code == 200
+        # More route changes while it is gone must not try (and log) again.
+        for v in (10, 20, 30):
+            api.patch(f"/api/groups/{gid}", json={"volume": v})
+        o = wait_for(
+            lambda: (
+                lambda o: o if o and o["status"] == "active" and o["mixingGroups"] == 1 else None
+            )(find(api.get("/api/state").json()["outputs"], name=out)),
+            15,
+        )
+        assert o, find(api.get("/api/state").json()["outputs"], name=out)
+        assert log_count(api, "the device went away before it started") == 1
+        errors = api.get("/api/logs", params={"level": "error", "limit": 2000}).json()["entries"]
+        assert errors == [], errors
+        assert sb.alive(), f"mixer died:\n{sb.output()}"
+
+
 def test_an_output_that_fails_to_open_says_why_and_is_tried_again(hooked):
     """A device that is there but cannot be opened (in exclusive use, a
     Bluetooth profile still setting up) shows as an error with the reason, and

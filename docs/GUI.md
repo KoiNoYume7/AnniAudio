@@ -94,6 +94,7 @@ apps, so it says so.
 | Part | What it does |
 |---|---|
 | Title bar | The connection: green *Connected · version*, amber *Connecting…*, red *Mixer not running* |
+| Problems | An amber bar when the mixer reports a problem (`/api/health` `problems`: a config it had to repair, one-cable mode unable to keep the cable the default), with *Copy diagnostics*. Read on connecting and every 10 s (0.13.9) |
 | Scenes | One button per saved scene; a click applies it (`POST /api/scenes/apply`). Refreshed every 10 s |
 | Groups | One row per group: icon in the group's colour, the sources feeding it, fader (0–200 %), meter, mute |
 | Outputs | One row per output: the device and its state (*Playing*, *Ready*, *Not connected*), fader, meter, mute. An output that follows Windows' volume ends at 100 %. The Automatic output shows the device it plays on. Outputs that aren't connected are dimmed |

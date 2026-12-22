@@ -23,12 +23,13 @@ PowerShell and CI. Each command does what the Engine view's key does."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sys
 from datetime import datetime
 
 from . import devtools, hardware_check, hardware_runner
 from .checks import FAILED
-from .client import MixerClient
+from .client import MixerClient, MixerError
 from .hardware_runner import StepReport, StepRun, Watcher
 from .mixer_process import start_mixer
 
@@ -181,6 +182,9 @@ async def _hardware_check(port: int, steps: list[hardware_check.Step]) -> int:
                     + (f" ({r.detail})" if r.detail else "")
                 )
             reports.append(StepReport(step, picked, results))
+        if not version:  # also when no step ran
+            with contextlib.suppress(MixerError):
+                version = (await client.health()).version
     now = datetime.now()
     path = hardware_runner.write_report(hardware_runner.report_markdown(reports, version, now), now)
     print(f"\nreport: {path}")

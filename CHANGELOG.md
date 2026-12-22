@@ -16,6 +16,56 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.9] - unreleased
+
+The last little things before 0.14, found in the live mixer's log, in the
+code, and by the tests that never ran on the user's PC (a third cable,
+Line 3, now lets them run).
+
+### Fixed
+- **A display's audio spammed errors when it was gone.** When a device was
+  gone before an output could start it (a monitor's audio with the screen
+  off, a headset just disconnected), every route change tried again and
+  logged `render Start … failed` as an error, several times a second. It is
+  now offline like an unplug: one info line, retried with the back-off, back
+  with its groups.
+- **One-cable mode did not take the default back after a restart.** The
+  keeper only acted once it had seen the cable as the default in the running
+  engine; after a reboot, or with Line 3 made the default while the mixer was
+  stopped, it only waited. A config loaded at startup with `keepDefault` on
+  now counts as agreed.
+- **Presets with a bare name were saved in the engine's working folder** (a
+  stray `main` file in the repo came from that). A preset name is now
+  relative to the live config's `mixers\` folder and gets `.json`; an empty
+  path saves the autosave file (it was refused); the answer names the full
+  path, so the TUI's "Saved to" says where.
+- **The hardware check report said "all expectations met" when no step was
+  run**, and showed the version as "v?" then. It now says whether all were met,
+  some were not, a step was stopped before it was judged, or none was run.
+- A test from 0.13.8 compared the whole one-cable state block, which the
+  keeper had grown; it never ran because every cable was in use.
+
+### Added
+- **The GUI shows what the engine reports as wrong** (`/api/health`
+  `problems`): an amber bar with *Copy diagnostics*, read on connecting and
+  every 10 s. The shared C# client reads `problems`.
+- **`check` says *blocked*** (`BLKD`, ⊘ in the Checks view) when a build could
+  not finish because a running program holds its output: the mixer running
+  from `build\` (the linker's `LNK1168` counted as a real error) or the GUI
+  running from its `bin\` folder. Blocked still exits 1.
+- The Windows volume test runs on the test cable when
+  `ANNI_TEST_WINDOWS_VOLUME` is not set (it was always skipped).
+- Tests leave the cables of a stopped live mixer alone too (they read its
+  config when it does not answer); before, a stopped mixer's cables counted
+  as free.
+- `POST /api/test/device-lost` on an open output that is not playing makes
+  its next start fail as a gone device would.
+
+### Changed
+- CLAUDE.md's opening no longer describes groups as cables or per-app routing.
+- The mutation tool copies `config/` into its work copy too (a mutation of the
+  hardware check could not load its steps there).
+
 ## [0.13.8] - unreleased
 
 The last patch of the 0.13 tidy-up: one-cable mode keeps the cable the Windows

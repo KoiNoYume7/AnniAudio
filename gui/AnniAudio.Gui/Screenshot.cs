@@ -43,6 +43,7 @@ public static class Screenshot
             groups = vm.Groups.Select(Row),
             outputs = vm.Outputs.Select(Row),
             scenes = vm.Scenes,
+            problems = vm.Problems.Length > 0 ? vm.Problems.Split('\n') : [],
         };
         await File.WriteAllTextAsync(Path.ChangeExtension(path, ".json"),
             JsonSerializer.Serialize(shown, new JsonSerializerOptions { WriteIndented = true }));

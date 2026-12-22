@@ -36,6 +36,7 @@ from textual.widgets import Button, DataTable, RichLog, Static, Tree
 
 from .. import checks
 from ..checks import (
+    BLOCKED,
     CANCELLED,
     FAILED,
     PASSED,
@@ -55,6 +56,7 @@ ICONS = {
     PASSED: "✔",
     FAILED: "✘",
     WARNING: "!",
+    BLOCKED: "⊘",
     SKIPPED: "–",
     RUNNING: "…",
     PENDING: "·",
@@ -67,6 +69,7 @@ def status_style(t: Tones, status: str) -> str:
         PASSED: t.success,
         FAILED: f"bold {t.error}",
         WARNING: t.warning,
+        BLOCKED: f"bold {t.warning}",
         SKIPPED: t.faint,
         RUNNING: f"bold {t.secondary}",
         PENDING: t.faint,
@@ -215,7 +218,7 @@ class ChecksView(View):
         if res is None:
             tree.root.add_leaf(Text("run the suite to see failures here", style=self.tones.faint))
             return
-        bad = res.status in (FAILED, WARNING)
+        bad = res.status in (FAILED, WARNING, BLOCKED)
         tree.root.set_label(f"{run.suite.name}: {res.summary}")
         if not res.failures:
             tree.root.add_leaf(
@@ -312,14 +315,20 @@ class ChecksView(View):
             self.proc = None
             self.query_one("#run-cancel", Button).disabled = True
         summary = {
-            s: sum(1 for i in ids if self.runs[i].status == s) for s in (PASSED, FAILED, WARNING)
+            s: sum(1 for i in ids if self.runs[i].status == s)
+            for s in (PASSED, FAILED, WARNING, BLOCKED)
         }
         sev: SeverityLevel = (
-            "error" if summary[FAILED] else "warning" if summary[WARNING] else "information"
+            "error"
+            if summary[FAILED]
+            else "warning"
+            if summary[WARNING] or summary[BLOCKED]
+            else "information"
         )
+        blocked = f", {summary[BLOCKED]} blocked" if summary[BLOCKED] else ""
         self.app.notify(
             f"Checks done: {summary[PASSED]} passed, {summary[FAILED]} failed, "
-            f"{summary[WARNING]} warnings",
+            f"{summary[WARNING]} warnings{blocked}",
             severity=sev,
         )
 

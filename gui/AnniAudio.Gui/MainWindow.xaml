@@ -237,6 +237,19 @@ SPDX-License-Identifier: GPL-3.0-or-later
                     </InfoBar.ActionButton>
                 </InfoBar>
                 <InfoBar
+                    x:Name="ProblemBar"
+                    x:Uid="ProblemBar"
+                    Margin="0,12,0,0"
+                    IsClosable="False"
+                    IsOpen="{x:Bind ViewModel.HasProblems, Mode=OneWay}"
+                    Visibility="{x:Bind ViewModel.HasProblems, Mode=OneWay}"
+                    Message="{x:Bind ViewModel.Problems, Mode=OneWay}"
+                    Severity="Warning">
+                    <InfoBar.ActionButton>
+                        <Button x:Uid="ProblemDiagnostics" Click="OnCopyDiagnostics" />
+                    </InfoBar.ActionButton>
+                </InfoBar>
+                <InfoBar
                     x:Uid="MessageBar"
                     Margin="0,12,0,0"
                     CloseButtonClick="OnMessageClosed"

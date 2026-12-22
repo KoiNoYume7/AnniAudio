@@ -92,6 +92,9 @@ public sealed record MixerHealth
     public bool Ok { get; init; }
     public string Version { get; init; } = "";
     public uint Pid { get; init; }
+    // What the engine worked around or cannot do right now, as sentences (a
+    // config it had to repair, one-cable mode unable to keep the default).
+    public string[] Problems { get; init; } = [];
 }
 
 // Linear 0..1 (or above) peak to a 0..1 meter position on a dB scale: -60 dB

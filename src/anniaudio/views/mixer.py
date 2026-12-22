@@ -416,7 +416,8 @@ class MixerView(MixerModes):
     async def action_save_preset(self) -> None:
         path = await self.app.push_screen_wait(
             PromptScreen(
-                "Save preset", hint="path to a .json file; empty saves to the autosave file"
+                "Save preset",
+                hint="a name (saved in the mixers folder); empty saves the autosave file",
             )
         )
         if path is not None:

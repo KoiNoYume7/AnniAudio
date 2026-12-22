@@ -170,3 +170,13 @@ TEST_CASE("default keeper: another cable has to be the default first")
     CHECK(!k.decide(other, t0 + 2s).takeBack);
     CHECK(k.state() == KeeperState::Waiting);
 }
+
+TEST_CASE("default keeper: a config loaded at startup takes back a default that moved meanwhile")
+{
+    // Line 3 became the default while the engine was stopped (0.13.9).
+    DefaultKeeper k;
+    k.arm();
+    const auto act = k.decide(movedTo("Line 3"), Clock::now());
+    CHECK(act.takeBack);
+    CHECK(act.from == "Line 3");
+}

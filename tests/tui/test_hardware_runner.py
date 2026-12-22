@@ -212,6 +212,25 @@ def test_report(tmp_path):
     assert path.read_text(encoding="utf-8") == text
 
 
+def test_a_report_says_when_nothing_or_not_everything_was_judged():
+    """0.13.9: stopped before the first step, or in the middle of one, is not
+    "all expectations met"; an unknown version says so instead of "v?"."""
+    steps = load_steps()
+    when = datetime(2026, 12, 21, 16, 14)
+    text = report_markdown([], "", when)
+    assert "no step was run" in text and "all expectations met" not in text
+    assert "version unknown" in text and "v?" not in text
+    skipped = [StepReport(steps[0], "", [], skipped=True)]
+    assert "no step was run" in report_markdown(skipped, "0.13.9", when)
+    run = StepRun(steps[0], OUT, snap(0, state()))  # stopped before "done"
+    open_ = [StepReport(steps[0], OUT, run.results)]
+    assert "not judged" in report_markdown(open_, "0.13.9", when)
+    run = StepRun(step(Expect("engine-not-restarted"), pick=""), "", snap(0, state()))
+    run.done(0)
+    done = [StepReport(run.step, "", run.finish())]
+    assert "all expectations met in 1 step(s)" in report_markdown(done, "0.13.9", when)
+
+
 # -- against a sandbox ---------------------------------------------------------------
 
 

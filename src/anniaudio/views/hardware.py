@@ -239,6 +239,8 @@ class HardwareCheckScreen(Screen[None]):
             if step is not None:
                 self.reports.append(StepReport(step, self.run.picked, self.run.finish()))
         now = datetime.now()
+        h = self.app.health  # type: ignore[attr-defined]
+        self.version = self.version or (h.version if h else "")  # also when no step ran
         text = hardware_runner.report_markdown(self.reports, self.version, now)
         self.report_path = str(hardware_runner.write_report(text, now))
         self.phase = END

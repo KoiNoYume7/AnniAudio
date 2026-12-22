@@ -45,6 +45,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private Connection _connection = Connection.Connecting;
     private string _version = "";
     private string _message = "";
+    private string _problems = "";
     private string _notice = "";
     private bool _hasState;
     private bool _pending;
@@ -101,6 +102,20 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     public bool HasMessage => Message.Length > 0;
+
+    // What the engine reports as wrong (/api/health problems), one per line;
+    // empty: nothing. Read on connecting and every 10 s (0.13.9: until then
+    // the GUI showed none of them).
+    public string Problems
+    {
+        get => _problems;
+        private set
+        {
+            if (SetProperty(ref _problems, value)) OnPropertyChanged(nameof(HasProblems));
+        }
+    }
+
+    public bool HasProblems => Problems.Length > 0;
 
     // Good news for the user (diagnostics copied); empty: none.
     public string Notice
@@ -206,10 +221,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private async Task OnConnectionAsync(bool up)
     {
         Connection = up ? Connection.Connected : Connection.Offline;
+        if (!up) Problems = "";
         if (!up || _api is null) return;
         try
         {
-            _version = (await _api.HealthAsync()).Version;
+            var health = await _api.HealthAsync();
+            _version = health.Version;
+            Problems = string.Join("\n", health.Problems);
             OnPropertyChanged(nameof(ConnectionText));
         }
         catch (MixerException)
@@ -246,6 +264,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         try
         {
             SetScenes(await _api.ScenesAsync());
+            Problems = string.Join("\n", (await _api.HealthAsync()).Problems);
         }
         catch (MixerException)
         {

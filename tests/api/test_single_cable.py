@@ -118,6 +118,34 @@ def test_a_cable_that_is_not_the_default_is_not_taken(api, cable_device):
     api.put("/api/single-cable", json={"device": ""})
 
 
+@pytest.mark.parametrize(("keep", "expected"), [(True, "not-allowed"), (False, "off")])
+def test_a_config_loaded_at_startup_keeps_the_cable_the_default(cable_device, keep, expected):
+    """0.13.9: one-cable mode loaded with keepDefault on counts as agreed, so a
+    default that moved while the engine was not running is taken back. The
+    test cable is not the default and a sandbox may not change it: the keeper
+    says it would (not-allowed), instead of waiting to see the cable as the
+    default first as 0.13.8 did."""
+    import httpx
+
+    from anniaudio.sandbox import SandboxMixer
+
+    cfg = {
+        "inputs": [],
+        "groups": [{"id": 1, "name": "System", "inputIds": [], "outputIds": []}],
+        "outputs": [],
+        "singleCable": {"device": cable_device, "defaultGroup": "System", "keepDefault": keep},
+    }
+    with SandboxMixer(config=cfg) as sb:
+
+        def keeper():
+            return httpx.get(sb.base_url + "/api/single-cable", timeout=10).json()["keeper"]
+
+        if httpx.get(sb.base_url + "/api/single-cable", timeout=10).json()["isDefault"]:
+            pytest.skip(f"{cable_device} is the Windows default output right now")
+        assert wait_for(lambda: keeper()["state"] == expected)
+        assert keeper()["tookBack"] == 0
+
+
 def test_turn_on_and_off(api, sandbox, cable_device):
     group_id(api, "System")
     r = api.put("/api/single-cable", json={"device": cable_device, "defaultGroup": "system"})
@@ -126,11 +154,8 @@ def test_turn_on_and_off(api, sandbox, cable_device):
     assert sc["enabled"] and sc["present"] and sc["defaultGroup"] == "System"
     if not sc["isDefault"]:
         assert any("not the Windows default" in p for p in sc["problems"])
-    assert state(api)["singleCable"] == {
-        "device": cable_device,
-        "defaultGroup": "System",
-        "enabled": True,
-    }
+    st = state(api)["singleCable"]  # compare what matters: the block grows (0.13.8 keeper)
+    assert (st["device"], st["defaultGroup"], st["enabled"]) == (cable_device, "System", True)
     saved = wait_for(
         lambda: read_config(sandbox).get("singleCable", {}).get("device") == cable_device
     )

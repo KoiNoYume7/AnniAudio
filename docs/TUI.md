@@ -104,7 +104,7 @@ with their keys:
 
 | Row | Keys |
 |---|---|
-| Build | `b` engine, `g` GUI, `p` plugin (linked and reloaded in Logi Options+). The line above the output shows progress: files compiled, projects done, the current one, errors and warnings (from MSBuild's output; how many files a build compiles is not known beforehand). A build whose output is in use says so: the running mixer locks the engine exe, the GUI its folder |
+| Build | `b` engine, `g` GUI, `p` plugin (linked and reloaded in Logi Options+). The line above the output shows progress: files compiled, projects done, the current one, errors and warnings (from MSBuild's output; how many files a build compiles is not known beforehand). A build whose output is in use says so: the running mixer locks the engine exe, the GUI its folder (the Checks view marks such a check *blocked* ⊘, not failed) |
 | Mixer | `s` start (under the watchdog), `S` stop, `R` restart; stop and restart ask first. Stop asks the engine to shut down; if it has not after 10 s it ends the watchdog first and then the engine (until 0.13.7 it killed the engine alone, and the watchdog started it again) |
 | GUI | `u` start (a running one comes forward), `U` quit |
 | Sandbox | `x` an empty sandbox, `X` one from the live config (see Sandbox); the same key stops it |
@@ -128,7 +128,9 @@ routed to it**, the Automatic output follows, the inputs come back, the
 engine did not restart, nothing is left failing, nothing logged an error.
 Times for coming back count from when you say you are done, so a PC asleep
 for an hour is fine. It never plays a sound or changes the mixer. The report
-goes to `%LOCALAPPDATA%\AnniAudio\hardware-check\`. The steps are data:
+goes to `%LOCALAPPDATA%\AnniAudio\hardware-check\`; its first line says
+whether all expectations were met, some were not, a step was stopped before
+it was judged, or no step was run at all. The steps are data:
 `config/hardware-check.json`. `anniaudio.bat hardware-check` runs the same
 check in a console.
 
@@ -158,7 +160,7 @@ screen and the view's key bindings come from the same list
 | `N` / `E` | Denoise (RNNoise) / voice EQ on the selected input row |
 | `H` / `Y` | 3D (HRTF) on / aim it (azimuth, optional elevation) |
 | `n` | Put newly seen apps in groups (the Groups panel says `N new app(s) · press n`): pick an app, then its group (captured by exe name; the choice is saved as its app rule in `%APPDATA%\AnniAudio\app-rules.json`), or ignore it from now on. When the app plays on a real device, it asks first, since you would hear it twice (directly and through the mixer). Apps that closed or were added with `a` meanwhile leave the list; with nothing waiting it says why |
-| `S` / `s` | Scenes / save preset |
+| `S` / `s` | Scenes / save preset (a name is saved as `<name>.json` next to the live config, in `mixers\`; empty saves the autosave file) |
 | `P` | Mic path: pick the cable your processed mic plays into (its recording side is found by name, else asked), the group that carries the mic (or a new `Mic` group) and, for an empty group, the microphone (added with noise removal and voice EQ). On the live mixer it offers to make the cable's recording side the Windows default recording device (and back when turned off) |
 | `L` | Output latency: `0` = automatic (the lowest that works: two device periods, more after glitches), or 10–200 ms (200 is the most robust). The detail line shows the setting and device period, the measured time from a source's recording to the device's playback (what is queued at the device and at the sources) and the clock correction |
 | `D` | On the `Automatic output`: pick the device it plays on now (it goes to the front of its order; plugging in another device still takes over). Its detail line shows the device it is on |

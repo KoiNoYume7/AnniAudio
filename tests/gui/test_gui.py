@@ -52,6 +52,24 @@ def test_shows_the_mixer(gui_exe, sandbox, mixer, render_device, tmp_path):
     assert "gui-test" in shown["scenes"]
 
 
+def test_shows_what_the_engine_reports_as_wrong(gui_exe, tmp_path):
+    """0.13.9: /api/health problems (here: a config the engine could not read)
+    show in the window; until then only the TUI and the log said so."""
+    from anniaudio.sandbox import SandboxMixer
+
+    sb = SandboxMixer()
+    try:
+        sb.config_path.parent.mkdir(parents=True, exist_ok=True)
+        sb.config_path.write_text("not json at all", encoding="utf-8")
+        sb.start(fresh=False)
+        shown = shoot(gui_exe, tmp_path, "--port", str(sb.port))
+        assert shown["connection"] == "connected"
+        assert len(shown["problems"]) == 1 and "an empty mixer" in shown["problems"][0]
+    finally:
+        sb.stop()
+    assert shoot(gui_exe, tmp_path, "--port", str(free_port()))["problems"] == []
+
+
 def test_mixer_not_running(gui_exe, tmp_path):
     shown = shoot(gui_exe, tmp_path, "--port", str(free_port()))
     assert shown["connection"] == "offline"

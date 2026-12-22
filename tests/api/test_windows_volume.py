@@ -21,8 +21,9 @@
 The shared sandbox runs with --no-windows-volume, so it never touches a Windows
 volume. The linked tests start their own mixers and only *read* Windows'
 volume: adding an output and loading a config must not change it. The one test
-that changes a volume (and restores it) runs only when ANNI_TEST_WINDOWS_VOLUME
-names a device to use.
+that changes a volume (and restores it) uses ANNI_TEST_WINDOWS_VOLUME, else
+the test cable (a virtual cable the live mixer does not use: nobody hears it,
+so its Windows volume is free to change; 0.13.9, until then it was skipped).
 """
 
 import os
@@ -135,12 +136,14 @@ def test_loading_a_config_keeps_the_windows_volume(linked, render_device):
     assert output(ref, render_device)["master"] == pytest.approx(windows["master"], abs=0.01)
 
 
-@pytest.mark.skipif(
-    not os.environ.get("ANNI_TEST_WINDOWS_VOLUME"),
-    reason="changes a Windows volume: set ANNI_TEST_WINDOWS_VOLUME to a device to use",
-)
-def test_changes_go_both_ways(linked):
-    device = os.environ["ANNI_TEST_WINDOWS_VOLUME"]
+@pytest.fixture
+def volume_device(request):
+    """The device whose Windows volume the test may change."""
+    return os.environ.get("ANNI_TEST_WINDOWS_VOLUME") or request.getfixturevalue("cable_device")
+
+
+def test_changes_go_both_ways(linked, volume_device):
+    device = volume_device
     a = linked()
     b = linked()
     for c in (a, b):

@@ -93,6 +93,20 @@ struct MixerControlServer::Impl {
         return (parent / "scenes").string();
     }
 
+    // Presets live next to the autosave file (config/mixers/). A preset path
+    // is relative to that folder, and gets .json when it has no extension.
+    // Until 0.13.9 it was relative to the engine's working folder, so a bare
+    // name ("main") landed in whatever folder the engine was started from.
+    std::string presetPath(const std::string& path) const
+    {
+        namespace fs = std::filesystem;
+        fs::path dir =
+            autosavePath.empty() ? fs::path("config/mixers") : fs::path(autosavePath).parent_path();
+        fs::path p = dir / fs::path(path);
+        if (!p.has_extension()) p += ".json";
+        return p.string();
+    }
+
     std::string scenePath(const std::string& name) const
     {
         return (std::filesystem::path(this->sceneDir()) / (name + ".json")).string();

@@ -76,6 +76,28 @@ def test_a_build_blocked_by_a_running_program_says_so():
     assert devtools.locked_hint("engine", "error C2065: undeclared") == ""
 
 
+def test_check_says_blocked_when_a_running_program_holds_the_build():
+    """0.13.9: the running mixer or GUI holding its build output is "blocked",
+    not "failed" (LNK1168 counted as a real error until then); a real error
+    still fails."""
+    from anniaudio import checks
+
+    def outcome(suite, text):
+        step = checks.Step("build", [], repo_root())
+        return suite.evaluate([checks.StepOutcome(step, 1, text)])
+
+    link = r"LINK : fatal error LNK1168: cannot open C:\b\anniaudio-engine.exe for writing"
+    r = outcome(checks.BuildMixer(), link)
+    assert r.status == checks.BLOCKED and "mixer is running" in r.summary
+    r = outcome(checks.BuildMixer(), link + "\nx.cpp(3): error C2065: 'y': undeclared identifier")
+    assert r.status == checks.FAILED
+    copy = r"C:\x\Microsoft.Common.targets(5,5): error MSB3027: Could not copy AnniAudio.dll"
+    r = outcome(checks.BuildGui(), copy)
+    assert r.status == checks.BLOCKED and "GUI is running" in r.summary
+    r = outcome(checks.BuildGui(), r"C:\x\A.cs(1,1): error CS1002: ; expected")
+    assert r.status == checks.FAILED
+
+
 def test_the_plugin_build_links_only_when_asked():
     linked = devtools.BuildPlugin(link=True).steps()
     unlinked = devtools.BuildPlugin(link=False).steps()

@@ -301,7 +301,7 @@ private:
     std::atomic<float> masterPeak_{ 0.0f };
     std::atomic<float> masterRms_{ 0.0f };
     std::atomic<bool> deviceLost_{ false };
-    std::atomic<bool> injectLoss_{ false }; // injectDeviceLoss()
+    std::atomic<bool> injectLoss_{ false }; // injectDeviceLoss(): playing, or at the next start
     std::string lastError_;
     bool deviceMissing_ = false;
     std::string failInit_; // failNextInit(); used by the thread that calls init()
@@ -651,10 +651,22 @@ bool OutputMixer::Impl::start()
     stopEvent_ = CreateEvent(nullptr, FALSE, FALSE, nullptr);
     if (!stopEvent_) return false;
 
-    HRESULT hr = renderAC_->Start();
+    HRESULT hr = injectLoss_.exchange(false) ? AUDCLNT_E_DEVICE_INVALIDATED : renderAC_->Start();
     if (FAILED(hr)) {
         CloseHandle(stopEvent_);
         stopEvent_ = nullptr;
+        if (deviceWentAway(hr)) {
+            // Gone before it could start (a display's audio with the screen
+            // off, a headset just disconnected): lost like an unplug while
+            // playing, so the maintenance pass makes it offline and retries
+            // with its back-off. Until 0.13.9 every route change tried to
+            // start it again and logged an error each time.
+            ANNI_LOGI("output", "'%s': the device went away before it started (0x%08X)", outputName_.c_str(),
+                      (unsigned)hr);
+            lastError_ = "device disconnected";
+            deviceLost_.store(true);
+            return false;
+        }
         return fail("render Start for '%s' failed 0x%08X", outputName_.c_str(), (unsigned)hr);
     }
 

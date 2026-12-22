@@ -382,4 +382,55 @@ MUTATIONS: list[Mutation] = [
         tests=("tests/tui/test_mixer_view.py", "-k", "announced"),
         caught_by=("test_a_default_taken_back_is_announced",),
     ),
+    Mutation(
+        id="gone-at-start-is-an-error",
+        bug="0.13.9: a device gone before its output starts logs an error on every route change",
+        file="engine/core/OutputMixer.cpp",
+        find="""        if (deviceWentAway(hr)) {
+            // Gone before it could start""",
+        replace="""        if (deviceWentAway(hr + 1)) {
+            // Gone before it could start""",
+        tests=("tests/api/test_over_time.py", "-k", "gone_before"),
+        caught_by=("test_an_output_gone_before_it_starts_goes_offline_quietly",),
+    ),
+    Mutation(
+        id="keeper-not-armed-at-startup",
+        bug="0.13.9: after a restart one-cable mode never takes a moved default back",
+        file="engine/core/AudioMixerMatrix_config.cpp",
+        find="""            if (c.enabled() && c.keepDefault) m_impl->keeper.arm();""",
+        replace="""            // (not armed at startup)""",
+        tests=("tests/api/test_single_cable.py", "-k", "startup"),
+        caught_by=("test_a_config_loaded_at_startup_keeps_the_cable_the_default",),
+    ),
+    Mutation(
+        id="preset-in-working-folder",
+        bug="0.13.9: a preset with a bare name is saved in the engine's working folder",
+        file="engine/server/SceneRoutes.cpp",
+        find="""        } else {
+            path = presetPath(path);
+        }""",
+        replace="""        }""",
+        tests=("tests/api/test_persistence.py", "-k", "next_to_the_live_config"),
+        caught_by=("test_a_preset_name_is_saved_next_to_the_live_config",),
+    ),
+    Mutation(
+        id="empty-hardware-check-all-met",
+        bug="0.13.9: a hardware check with no step run reports all expectations met",
+        file="src/anniaudio/hardware_runner.py",
+        find="""    if not ran:
+        return "no step was run"
+""",
+        replace="",
+        tests=("tests/tui/test_hardware_runner.py", "-k", "nothing_or_not_everything"),
+        caught_by=("test_a_report_says_when_nothing_or_not_everything_was_judged",),
+    ),
+    Mutation(
+        id="locked-link-is-a-failure",
+        bug="0.13.9: a running mixer holding the engine exe makes the build check fail",
+        file="src/anniaudio/checks.py",
+        find="""LNK1104|LNK1168|MSB3021""",
+        replace="""LNK1104|MSB3021""",
+        tests=("tests/tui/test_devtools.py", "-k", "says_blocked"),
+        caught_by=("test_check_says_blocked_when_a_running_program_holds_the_build",),
+    ),
 ]

@@ -25,6 +25,7 @@ added muted at 0% master, so nothing is audible.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -32,7 +33,7 @@ import subprocess
 import httpx
 import pytest
 
-from anniaudio.paths import engine_path
+from anniaudio.paths import engine_path, live_config_path
 
 CABLE_HINTS = ("virtual audio cable", "vb-audio", "cable input")
 LIVE = "http://127.0.0.1:8850"
@@ -42,10 +43,17 @@ def live_cable_use() -> set[str]:
     """The cables the live mixer relies on: its single cable and its mic cable.
     Tests leave them alone: a test player on the live single cable would be
     added to the live mixer, and test audio on the mic cable would reach apps
-    as the user's mic. Read-only GET; empty when no mixer runs."""
+    as the user's mic. Read-only: a GET of the live state, or while no mixer
+    runs (the user rebuilding it) the live config file, so a stopped mixer's
+    cables are left alone too (until 0.13.9 they counted as free)."""
     try:
         s = httpx.get(LIVE + "/api/state", timeout=2).json()
     except (httpx.HTTPError, ValueError):
+        try:
+            s = json.loads(live_config_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return set()
+    if not isinstance(s, dict):
         return set()
     used: set[str] = set()
     for key, field in (("singleCable", "device"), ("micPath", "output")):

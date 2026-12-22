@@ -878,8 +878,8 @@ bool AudioMixerMatrix::injectOutputLoss(const std::string& outputName, std::stri
         return false;
     }
     auto* m = m_impl->findOutputMixer(outputName);
-    if (!m || !m->running()) {
-        if (error) *error = "'" + outputName + "' is not a playing output";
+    if (!m || m->deviceLost()) {
+        if (error) *error = "'" + outputName + "' is not an open output";
         return false;
     }
     ANNI_LOGW("mixer", "test hook: output '%s' loses its device", outputName.c_str());

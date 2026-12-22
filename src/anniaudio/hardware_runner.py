@@ -264,13 +264,30 @@ class StepReport:
     skipped: bool = False
 
 
+def summary(reports: list[StepReport]) -> str:
+    """One line for the report's head. A check stopped before its first step
+    or in the middle of one says so (until 0.13.9 it said "all expectations
+    met" with nothing judged)."""
+    ran = [r for r in reports if not r.skipped]
+    results = [x for r in ran for x in r.results]
+    failed = sum(1 for x in results if x.status == FAILED)
+    open_ = sum(1 for x in results if x.status == WAITING)
+    if not ran:
+        return "no step was run"
+    if failed:
+        return f"{failed} expectation(s) not met"
+    if open_:
+        return f"stopped during a step: {open_} expectation(s) not judged"
+    return f"all expectations met in {len(ran)} step(s)"
+
+
 def report_markdown(reports: list[StepReport], version: str, when: datetime) -> str:
-    failed = sum(1 for r in reports for x in r.results if x.status == FAILED)
     lines = [
         "# AnniAudio hardware check",
         "",
-        f"{when:%Y-%m-%d %H:%M} · engine v{version or '?'} · "
-        + ("all expectations met" if not failed else f"{failed} expectation(s) not met"),
+        f"{when:%Y-%m-%d %H:%M} · engine "
+        + (f"v{version}" if version else "version unknown (the mixer did not answer)")
+        + f" · {summary(reports)}",
         "",
     ]
     for rep in reports:

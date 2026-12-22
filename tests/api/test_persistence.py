@@ -20,6 +20,7 @@
 
 import json
 import time
+from pathlib import Path
 
 import pytest
 from helpers import find, read_config, state, wait_for
@@ -96,10 +97,26 @@ def test_unknown_scene(api):
 
 def test_preset_save_keeps_autosave_target(api, sandbox):
     before = api.get("/api/health").json()["autosavePath"]
-    r = api.post("/api/presets/save", json={"path": "config/mixers/copy.json"})
+    mixers = Path(before).parent
+    r = api.post("/api/presets/save", json={"path": "copy.json"})
     assert r.status_code == 200, r.text
-    assert (sandbox.dir / "config" / "mixers" / "copy.json").exists()
+    assert Path(r.json()["path"]) == mixers / "copy.json" and (mixers / "copy.json").exists()
     assert api.get("/api/health").json()["autosavePath"] == before
+
+
+def test_a_preset_name_is_saved_next_to_the_live_config(api, sandbox):
+    """0.13.9: a bare name goes to the mixers folder as <name>.json, never to
+    the engine's working folder (a stray 'main' file in the repo came from
+    that); an empty path saves the autosave file (it was refused)."""
+    mixers = Path(api.get("/api/health").json()["autosavePath"]).parent
+    r = api.post("/api/presets/save", json={"path": "evening"})
+    assert r.status_code == 200, r.text
+    assert (mixers / "evening.json").exists()
+    assert not (sandbox.dir / "evening").exists() and not (sandbox.dir / "evening.json").exists()
+    assert api.post("/api/presets/load", json={"path": "evening"}).status_code == 200
+    r = api.post("/api/presets/save", json={"path": ""})
+    assert r.status_code == 200, r.text
+    assert Path(r.json()["path"]) == Path(api.get("/api/health").json()["autosavePath"])
 
 
 def test_preset_load_applies_without_retargeting(api, sandbox):
@@ -109,7 +126,7 @@ def test_preset_load_applies_without_retargeting(api, sandbox):
     )
     original = preset.read_text(encoding="utf-8")
 
-    r = api.post("/api/presets/load", json={"path": "config/mixers/preset.json"})
+    r = api.post("/api/presets/load", json={"path": "preset.json"})
     assert r.status_code == 200, r.text
     g = find(state(api)["groups"], name="FromPreset")
     assert g and g["volume"] == pytest.approx(55)

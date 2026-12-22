@@ -21,7 +21,10 @@
 // a driver, another program), apps play past the mixer; the engine sets the
 // cable as default again and says so. Only a default that moved away is taken
 // back: the cable must have been the default first, so a user who declined
-// making it the default is left alone. If it moves away again within
+// making it the default is left alone. A config loaded at startup with the
+// setting on counts as agreed (arm()): after a restart or a reboot the
+// default may already have moved, and it is taken back too (0.13.9; until
+// then the keeper waited for a default it never saw). If it moves away again within
 // kFightWindow of a take-back, the keeper stops and only reports, so it never
 // fights the user or another program; it keeps again once the cable is the
 // default again (set by someone else) or the setting changes.
@@ -76,6 +79,9 @@ public:
     bool tookBack(bool ok, const std::string& from, const std::string& why, Clock::time_point now);
     // The setting or the cable changed: start over (Waiting).
     void reset();
+    // The config loaded at startup asks for it: keep the cable the default
+    // without seeing it as the default first.
+    void arm();
 
     KeeperState state() const { return state_; }
     uint32_t count() const { return count_; }             // take-backs so far

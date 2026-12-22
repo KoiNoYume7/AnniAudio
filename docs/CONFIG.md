@@ -297,7 +297,9 @@ deleted one is added again the next time it plays).
 **Keeping the cable the default** (`keepDefault`, on by default, 0.13.8).
 When the Windows default moves away from the cable (headphones plugged in, a
 driver, another program), apps play past the mixer. Once the cable has been
-the default, the engine sets it back within 2 s, logs it and the TUI says so;
+the default (or, since 0.13.9, when the config is loaded at startup with
+the setting on: after a restart or a reboot the default may already have
+moved), the engine sets it back within 2 s, logs it and the TUI says so;
 if the default had none to go back to, `restoreDefault` is filled in with the
 device it replaced. A cable that never was the default (you declined making
 it one) is left alone. If the default moves away again within 30 s of a

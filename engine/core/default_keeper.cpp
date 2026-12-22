@@ -103,6 +103,12 @@ void DefaultKeeper::reset()
     movedTo_.clear();
 }
 
+void DefaultKeeper::arm()
+{
+    reset();
+    armed_ = true;
+}
+
 std::string DefaultKeeper::problem(const std::string& cable) const
 {
     if (state_ == KeeperState::GaveUp)

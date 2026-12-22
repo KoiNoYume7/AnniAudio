@@ -167,15 +167,19 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
         }
 
         std::string path = body.value("path", std::string{});
-        if (path.empty()) path = autosavePath;
         if (path.empty()) {
-            sendError(res, 400, "missing 'path' and no autosave path configured");
-            return;
-        }
-
-        if (!isSafePresetPath(path)) {
+            // The autosave file itself (until 0.13.9 its absolute path failed
+            // the relative-path check below).
+            if (autosavePath.empty()) {
+                sendError(res, 400, "missing 'path' and no autosave path configured");
+                return;
+            }
+            path = autosavePath;
+        } else if (!isSafePresetPath(path)) {
             sendError(res, 400, "path must be a relative path with no '..' segments");
             return;
+        } else {
+            path = presetPath(path);
         }
 
         if (!matrix.save(path)) {
@@ -185,7 +189,7 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
         // Saving a copy never changes where autosave writes: the live config
         // stays the file the mixer was started with.
         ANNI_LOGI("mixer-api", "preset saved to '%s'", path.c_str());
-        sendJson(res, nlohmann::json{ { "saved", path } });
+        sendJson(res, nlohmann::json{ { "saved", path }, { "path", path } });
     });
 
     svr.Post("/api/presets/load", [this](const httplib::Request& req, httplib::Response& res) {
@@ -206,6 +210,7 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
             sendError(res, 400, "path must be a relative path with no '..' segments");
             return;
         }
+        path = presetPath(path);
 
         if (!std::filesystem::exists(utf8Path(path))) {
             sendError(res, 404, "preset not found");
@@ -221,7 +226,7 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
         if (!autosavePath.empty()) matrix.save(autosavePath);
         ANNI_LOGI("mixer-api", "preset '%s' loaded", path.c_str());
         markDirty();
-        sendJson(res, nlohmann::json{ { "loaded", path } });
+        sendJson(res, nlohmann::json{ { "loaded", path }, { "path", path } });
     });
 }
 

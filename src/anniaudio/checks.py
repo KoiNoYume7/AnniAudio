@@ -46,6 +46,19 @@ PASSED, FAILED, WARNING, SKIPPED, RUNNING, PENDING, CANCELLED = (
     "pending",
     "cancelled",
 )
+# Could not be checked because something in the way, not because the code is
+# wrong: a build whose output a running program holds (0.13.9; until then a
+# running mixer or GUI made the build checks look failed).
+BLOCKED = "blocked"
+
+# A build output in use: the linker (LNK1104 cannot open, LNK1168 cannot open
+# for writing) or MSBuild's copy (MSB3021/3026/3027).
+LOCKED = re.compile(r"\b(LNK1104|LNK1168|MSB3021|MSB3026|MSB3027)\b")
+
+
+def locked_only(errors: list[str]) -> bool:
+    """Every error is an output in use (and there is at least one)."""
+    return bool(errors) and all(LOCKED.search(e) for e in errors)
 
 
 @dataclass
@@ -202,7 +215,7 @@ class BuildMixer(Suite):
                 if re.search(r": (fatal )?error [A-Z]+\d+", ln)
             }
         )
-        compile_errors = [e for e in errors if "LNK1104" not in e]
+        compile_errors = [e for e in errors if not LOCKED.search(e)]
         warnings = {
             ln.strip()
             for ln in o.output.splitlines()
@@ -214,10 +227,11 @@ class BuildMixer(Suite):
                 f"built ({len(warnings)} warning(s))" if warnings else "built cleanly",
                 [Failure("warning", w) for w in sorted(warnings)],
             )
-        if errors and not compile_errors:
+        if locked_only(errors):
             return SuiteResult(
-                WARNING,
-                "compiled; link skipped because anniaudio-engine.exe is in use (mixer running)",
+                BLOCKED,
+                "compiled, but anniaudio-engine.exe is in use (the mixer is running from this "
+                "build): stop it to link, or build elsewhere",
             )
         return SuiteResult(
             FAILED,
@@ -264,6 +278,11 @@ class BuildGui(Suite):
                 WARNING if warnings else PASSED,
                 f"built ({len(warnings)} warning(s))" if warnings else "built cleanly",
                 [Failure("warning", w) for w in warnings],
+            )
+        if locked_only(errors):
+            return SuiteResult(
+                BLOCKED,
+                "its files are in use (the GUI is running from this build): quit it to build",
             )
         return SuiteResult(
             FAILED,
@@ -463,7 +482,7 @@ def run_cli(ids: list[str] | None = None, verbose: bool = False) -> int:
 
     selected = [s for s in SUITES if not ids or s.id in ids]
     worst = 0
-    icons = {PASSED: "ok  ", FAILED: "FAIL", WARNING: "warn", SKIPPED: "skip"}
+    icons = {PASSED: "ok  ", FAILED: "FAIL", WARNING: "warn", SKIPPED: "skip", BLOCKED: "BLKD"}
     for s in selected:
         t0 = time.monotonic()
         steps = s.steps()
@@ -494,6 +513,6 @@ def run_cli(ids: list[str] | None = None, verbose: bool = False) -> int:
                 print(f"       - {f.name}")
                 for line in f.detail.strip().splitlines()[:8]:
                     print(f"           {line}")
-        if result.status == FAILED:
-            worst = 1
+        if result.status in (FAILED, BLOCKED):
+            worst = 1  # blocked was not checked either
     return worst

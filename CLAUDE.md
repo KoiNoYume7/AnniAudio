@@ -11,9 +11,9 @@ Operating manual for AnniAudio. Read this before changing anything.
 ## What this is
 
 A system-wide audio suite for Windows 11. The part under active development is the
-**mixer**: a live routing matrix (inputs → groups/cables → outputs) with per-app
-routing, DSP (RNNoise + EQ + HRTF spatialization), per-output send gains, scenes,
-and a REST+SSE control API. Clients drive that API: the WinUI 3 GUI (`gui/`, simple
+**mixer**: a live routing matrix (inputs → groups → outputs; apps reach it
+through one virtual cable in one-cable mode), DSP (RNNoise + EQ + HRTF
+spatialization), per-output send gains, scenes, and a REST+SSE control API. Clients drive that API: the WinUI 3 GUI (`gui/`, simple
 mode), the Textual TUI (`src/anniaudio/`, mixer + dev tools), a Loupedeck C# plugin,
 and any HTTP client. Default branch of work: `dev`.
 

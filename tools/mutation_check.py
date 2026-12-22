@@ -54,7 +54,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from mutations import MUTATIONS, Mutation  # noqa: E402
 
-SOURCES = ("engine", "CMakeLists.txt", "VERSION", "src")
+# config: data the code reads from the repo (hardware-check.json, app rules).
+SOURCES = ("engine", "CMakeLists.txt", "VERSION", "src", "config")
 
 
 def sync_sources(src: Path) -> None:

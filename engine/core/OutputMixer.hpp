@@ -73,7 +73,8 @@ public:
     size_t groupBusCount() const;
 
     // Tests only (--test-hooks): the render thread acts as if the device had
-    // disappeared, as on a real unplug or driver reset.
+    // disappeared, as on a real unplug or driver reset; on an output that is
+    // not playing, its next start fails as on a device gone before it started.
     void injectDeviceLoss();
     // Tests only: the next init() fails with this reason, as a device that is
     // connected but cannot be opened does.

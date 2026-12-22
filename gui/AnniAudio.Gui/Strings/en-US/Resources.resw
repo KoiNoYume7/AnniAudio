@@ -95,6 +95,12 @@ SPDX-License-Identifier: GPL-3.0-or-later
   <data name="OfflineBar.Title" xml:space="preserve">
     <value>The mixer isn't running</value>
   </data>
+  <data name="ProblemBar.Title" xml:space="preserve">
+    <value>The mixer reports a problem</value>
+  </data>
+  <data name="ProblemDiagnostics.Content" xml:space="preserve">
+    <value>Copy diagnostics</value>
+  </data>
   <data name="MessageBar.Title" xml:space="preserve">
     <value>That didn't work</value>
   </data>
