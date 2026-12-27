@@ -199,3 +199,28 @@ def test_log_file_written(api, sandbox):
     assert wait_for(
         lambda: "747474" in sandbox.log_path.read_text(encoding="utf-8", errors="replace")
     )
+
+
+def test_a_client_after_a_quiet_time_misses_no_change(api, sandbox):
+    """With nobody listening the engine builds no state (0.13.12). It must not
+    compare the next client's state with one from before that: here the group
+    goes back to the name it had when the last client left."""
+    gid = api.post("/api/groups", json={"name": "Before"}).json()["id"]
+
+    def rename(name):
+        assert api.patch(f"/api/groups/{gid}", json={"name": name}).status_code == 200
+
+    def names(ws):
+        return [g["name"] for g in ws.state()["groups"]]
+
+    for _ in range(5):  # a broadcast between the two steps would hide the mistake
+        with WsClient(sandbox.port) as ws:
+            assert names(ws) == ["Before"]
+            time.sleep(0.25)  # the broadcast has sent it as well
+        time.sleep(0.25)  # it noticed that the client left
+        rename("Meanwhile")
+        with WsClient(sandbox.port) as ws:
+            assert names(ws) == ["Meanwhile"]
+            rename("Before")
+            while names(ws) != ["Before"]:
+                pass  # the timeout of WsClient ends a wait for nothing

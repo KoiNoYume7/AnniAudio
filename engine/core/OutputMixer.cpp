@@ -673,7 +673,10 @@ bool OutputMixer::Impl::start()
     started_.store(true);
     running_.store(true);
     wrote_ = false;
-    thread_ = std::thread([this]() { run(); });
+    thread_ = std::thread([this]() {
+        log::nameThisThread(L"output");
+        run();
+    });
     return true;
 }
 

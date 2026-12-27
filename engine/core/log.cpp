@@ -28,6 +28,8 @@
 #include <mutex>
 #include <thread>
 
+#include <windows.h>
+
 namespace anniaudio::log {
 
 namespace {
@@ -185,7 +187,10 @@ void init(const std::string& filePath, Level consoleLevel, size_t maxBytes, int 
     s.keep = keep < 1 ? 1 : keep;
     s.quit = false;
     s.writerRunning = true;
-    s.writer = std::thread(writerLoop);
+    s.writer = std::thread([] {
+        nameThisThread(L"log writer");
+        writerLoop();
+    });
 }
 
 void shutdown()
@@ -285,6 +290,11 @@ uint64_t lastSeq()
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mtx);
     return s.seq;
+}
+
+void nameThisThread(const wchar_t* name)
+{
+    SetThreadDescription(GetCurrentThread(), name);
 }
 
 } // namespace anniaudio::log

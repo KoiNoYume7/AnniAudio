@@ -411,10 +411,7 @@ bool AudioMixerMatrix::load(const std::string& path)
         m_impl->problems.push_back(problem);
     }
 
-    m_impl->rebuildLocked();
-    for (auto& kv : m_impl->outputs) {
-        if (!kv.second->running()) kv.second->start();
-    }
+    m_impl->rebuildLocked(); // starts the outputs that a group uses
     return true;
 }
 

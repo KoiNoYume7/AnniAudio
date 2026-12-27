@@ -265,7 +265,10 @@ void MixerControlServer::Impl::registerStateRoutes()
             std::lock_guard<std::mutex> lk(client->mutex);
             if (client->next.empty()) client->next = std::move(now);
         }
-        sender = std::thread([&client, &ws] { wsSendLoop(*client, ws); });
+        sender = std::thread([&client, &ws] {
+            log::nameThisThread(L"state to a client");
+            wsSendLoop(*client, ws);
+        });
         while (ws.is_open()) {
             std::string msg;
             auto rr = ws.read(msg);

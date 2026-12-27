@@ -153,6 +153,16 @@ struct MixerControlServer::Impl {
         }
     }
 
+    bool anyoneListens()
+    {
+        {
+            std::lock_guard<std::mutex> lk(clientsMutex);
+            if (!clients.empty()) return true;
+        }
+        std::lock_guard<std::mutex> lk(wsClientsMutex);
+        return !wsClients.empty();
+    }
+
     static void wsSendLoop(WsClient& client, httplib::ws::WebSocket& ws);
     void endStreams();
 
@@ -174,6 +184,13 @@ struct MixerControlServer::Impl {
                 dirtyCv.wait_for(lk, std::chrono::milliseconds(200),
                                  [this] { return dirty || !svr.is_running(); });
                 dirty = false;
+            }
+
+            // Nobody listens: no state to build. Forget the last one, so that the
+            // next client is told of every change from its first state on.
+            if (!anyoneListens()) {
+                lastBroadcastState.clear();
+                continue;
             }
 
             std::string current = api::jsonText(api::stateJson(matrix));

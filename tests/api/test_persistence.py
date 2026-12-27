@@ -22,8 +22,11 @@ import json
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 from helpers import find, read_config, state, wait_for
+
+from anniaudio.sandbox import SandboxMixer
 
 
 def test_autosave_writes_change(api, sandbox):
@@ -148,3 +151,16 @@ def test_preset_load_missing(api):
     assert (
         api.post("/api/presets/load", json={"path": "config/mixers/nope.json"}).status_code == 404
     )
+
+
+def test_an_output_without_a_group_stays_closed_after_a_start(render_device):
+    """Until 0.13.12 every start opened all outputs and played silence on those
+    no group uses, until the next change of a route closed them."""
+    muted = {"name": render_device, "master": 0.0, "muted": True}
+    group = {"id": 1, "name": "G", "inputIds": [], "outputIds": []}
+    for routed, status in (([], "idle"), ([render_device], "active")):
+        cfg = {"inputs": [], "groups": [group | {"outputIds": routed}], "outputs": [muted]}
+        with SandboxMixer(config=cfg) as sb:
+            s = httpx.get(sb.base_url + "/api/state", timeout=10).json()
+            o = find(s["outputs"], name=render_device)
+            assert o["status"] == status and o["muted"], o

@@ -109,7 +109,7 @@ class ChecksView(View):
         super().__init__(id=id)
         self.runs = {s.id: SuiteRun(s) for s in checks.SUITES}
         self.selected = checks.SUITES[0].id
-        self.proc: asyncio.subprocess.Process | None = None
+        self.procs: list[asyncio.subprocess.Process] = []  # running now
         self.cancelled = False
 
     def compose(self) -> ComposeResult:
@@ -274,10 +274,11 @@ class ChecksView(View):
 
     @on(Button.Pressed, "#run-cancel")
     def action_cancel(self) -> None:
-        if self.proc is None:
+        if not self.busy():
             return
         self.cancelled = True
-        kill_tree(self.proc.pid)
+        for proc in self.procs:
+            kill_tree(proc.pid)
 
     def busy(self) -> bool:
         return any(r.status == RUNNING for r in self.runs.values())
@@ -312,7 +313,6 @@ class ChecksView(View):
                 await self.run_one(self.runs[sid])
         finally:
             ticker.stop()
-            self.proc = None
             self.query_one("#run-cancel", Button).disabled = True
         summary = {
             s: sum(1 for i in ids if self.runs[i].status == s)
@@ -343,11 +343,10 @@ class ChecksView(View):
             run.status = SKIPPED
         else:
             outcomes: list[StepOutcome] = []
-            for step in steps:
-                self.emit(run, f"$ {' '.join(step.argv)}")
-                code, text = await self.exec_step(run, step)
-                outcomes.append(StepOutcome(step, code, text))
-                if self.cancelled or (step.required and code != 0):
+            for batch in checks.batches(steps):
+                done = await asyncio.gather(*(self.exec_step(run, s) for s in batch))
+                outcomes += done
+                if self.cancelled or any(o.step.required and o.returncode != 0 for o in done):
                     break
             if self.cancelled:
                 run.status = CANCELLED
@@ -365,9 +364,10 @@ class ChecksView(View):
         if self.selected == run.suite.id:
             self.query_one("#tests-output", RichLog).write(self._style_line(line))
 
-    async def exec_step(self, run: SuiteRun, step: Step) -> tuple[int, str]:
+    async def exec_step(self, run: SuiteRun, step: Step) -> StepOutcome:
+        self.emit(run, f"$ {' '.join(step.argv)}")
         try:
-            self.proc = await asyncio.create_subprocess_exec(
+            proc = await asyncio.create_subprocess_exec(
                 *step.argv,
                 cwd=step.cwd,
                 env=checks.step_env(step),
@@ -378,12 +378,16 @@ class ChecksView(View):
             )
         except OSError as e:
             self.emit(run, f"could not start: {e}")
-            return 127, str(e)
+            return StepOutcome(step, 127, str(e))
+        self.procs.append(proc)
+        if self.cancelled:  # while it was starting
+            kill_tree(proc.pid)
         chunks: list[str] = []
-        assert self.proc.stdout is not None
-        async for raw in self.proc.stdout:
+        assert proc.stdout is not None
+        async for raw in proc.stdout:
             line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
             chunks.append(line)
             self.emit(run, line)
-        code = await self.proc.wait()
-        return code, "\n".join(chunks)
+        code = await proc.wait()
+        self.procs.remove(proc)
+        return StepOutcome(step, code, "\n".join(chunks))

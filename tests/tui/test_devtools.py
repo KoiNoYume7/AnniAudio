@@ -35,7 +35,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from anniaudio import devtools
+from anniaudio import checks, devtools
 from anniaudio.app import AnniAudioApp
 from anniaudio.devtools import BuildProgress, Proc
 from anniaudio.paths import engine_path, repo_root
@@ -81,7 +81,6 @@ def test_check_says_blocked_when_a_running_program_holds_the_build():
     """0.13.9: the running mixer or GUI holding its build output is "blocked",
     not "failed" (LNK1168 counted as a real error until then); a real error
     still fails."""
-    from anniaudio import checks
 
     def outcome(suite, text):
         step = checks.Step("build", [], repo_root())
@@ -103,8 +102,6 @@ def test_a_check_never_passes_on_an_old_test_program(monkeypatch, tmp_path, caps
     """0.13.11: the DSP check ran the programs lying in the build folder, months
     older than the code. Now it builds them first; if that fails it fails, and
     the old program does not run."""
-    from anniaudio import checks
-
     ran = tmp_path / "it-ran"
     code = f"open({str(ran)!r}, 'w').close(); print('9 test(s), 0 failed')"
     old = checks.Step("old program", [sys.executable, "-c", code], tmp_path)
@@ -125,7 +122,6 @@ def test_a_check_never_passes_on_an_old_test_program(monkeypatch, tmp_path, caps
 
 async def test_the_checks_view_does_not_run_an_old_test_program(monkeypatch, tmp_path):
     """The same in the Checks view, which has its own loop over the steps."""
-    from anniaudio import checks
     from anniaudio.views.tests import ChecksView, SuiteRun
 
     ran = tmp_path / "it-ran"
@@ -147,8 +143,6 @@ async def test_the_checks_view_does_not_run_an_old_test_program(monkeypatch, tmp
 def test_api_tests_on_an_old_engine_are_not_a_plain_pass(monkeypatch, tmp_path):
     """A mixer running from the build folder blocks the build; the tests then
     ran the engine from before, and passed as if it were today's."""
-    from anniaudio import checks
-
     xml = tmp_path / "junit.xml"
     xml.write_text('<testsuite><testcase classname="a" name="b"/></testsuite>', encoding="utf-8")
     step = checks.Step("pytest", [], repo_root(), artifact=xml)
@@ -162,10 +156,57 @@ def test_api_tests_on_an_old_engine_are_not_a_plain_pass(monkeypatch, tmp_path):
     assert r.status == checks.WARNING and "older than the code" in r.summary
 
 
+@pytest.mark.parametrize("suite_id", ["api", "tui", "gui-tests"])
+def test_a_suite_in_parts_runs_every_test_file_once(suite_id, monkeypatch, tmp_path):
+    """0.13.12: independent parts of a suite run at the same time. Each file
+    belongs to exactly one part, and one nobody listed to the rest."""
+    # steps() removes old reports: not those of a check that is running now.
+    monkeypatch.setattr(checks.tempfile, "gettempdir", lambda: str(tmp_path))
+    suite = checks.suite(suite_id)
+    assert isinstance(suite, checks.PytestSuite)
+    folder = suite.paths[0]
+    steps = suite.steps()
+    if isinstance(steps, str):
+        pytest.skip(steps)
+    named, ignored = [], []
+    for step in steps:
+        for a in step.argv:
+            if a.startswith("--ignore="):
+                ignored.append(a.removeprefix("--ignore="))
+            elif a.startswith(folder + "/"):
+                named.append(a)
+    assert sorted(named) == sorted(ignored) and len(set(named)) == len(named)
+    assert sum(folder in s.argv for s in steps) == 1, "one step runs everything not listed"
+    for f in named:
+        assert (repo_root() / f).exists(), f"{f} is listed but does not exist"
+    assert len({s.artifact for s in steps}) == len(steps), "each part has its own report"
+
+
+def test_steps_that_run_together():
+    def step(name, together):
+        return checks.Step(name, [], repo_root(), together=together)
+
+    steps = [step("build", False), step("a", True), step("b", True), step("speed", False)]
+    names = [[s.name for s in b] for b in checks.batches(steps)]
+    assert names == [["build"], ["a", "b"], ["speed"]]
+
+
+def test_a_part_without_a_report_is_a_failure(tmp_path):
+    xml = tmp_path / "ok.xml"
+    xml.write_text(
+        '<testsuites><testsuite><testcase classname="t" name="ok"/></testsuite></testsuites>',
+        encoding="utf-8",
+    )
+    good = checks.StepOutcome(checks.Step("a", [], repo_root(), artifact=xml), 0, "")
+    gone = checks.Step("b", [], repo_root(), artifact=tmp_path / "missing.xml")
+    suite = checks.TuiTests()
+    assert suite.evaluate([good, good]).summary == "2 passed"
+    r = suite.evaluate([good, checks.StepOutcome(gone, 3, "crashed")])
+    assert r.status == checks.FAILED and "crashed" in r.failures[0].detail
+
+
 def test_gui_tests_on_an_old_gui_are_not_a_plain_pass(monkeypatch, tmp_path):
     """The same for a GUI that runs from its build folder: its build is blocked."""
-    from anniaudio import checks
-
     xml = tmp_path / "junit.xml"
     xml.write_text('<testsuite><testcase classname="a" name="b"/></testsuite>', encoding="utf-8")
     ran = [checks.StepOutcome(checks.Step("pytest", [], repo_root(), artifact=xml), 0, "")]

@@ -67,6 +67,15 @@ found that every unplug was logged as an error (fixed in 0.13.7).
   refusals.
 - **The GUI's look** beyond the off-screen screenshots and the rows they show.
 
+### Measuring the engine's processor time
+
+`python tools/engine_load.py [engine.exe ...]` (about 50 s per engine) runs a sandbox
+with a load that is always the same: four silent players on a free virtual cable and
+one group on up to two muted outputs, first alone, then with a GUI's and a TUI's
+requests. It prints percent of one core, by thread name. Give it two engines to
+compare them; `--budget 10` fails above 10 %. It is not part of `check`: other work
+on the PC changes the result, so run it on its own.
+
 ### Known holes (no test notices these yet)
 
 - **Device opens outside the maintenance pass** (adding an output, changing

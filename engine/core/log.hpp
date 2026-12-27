@@ -74,6 +74,9 @@ bool waitForNew(uint64_t afterSeq, std::chrono::milliseconds timeout);
 
 uint64_t lastSeq();
 
+// Names the calling thread, for debuggers, crash reports and tools/engine_load.py.
+void nameThisThread(const wchar_t* name);
+
 const char* levelName(Level level);                // "debug", "info", "warn", "error"
 bool parseLevel(const std::string& s, Level& out); // inverse of levelName
 

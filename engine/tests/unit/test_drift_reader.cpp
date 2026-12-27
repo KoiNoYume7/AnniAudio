@@ -162,6 +162,26 @@ TEST_CASE("drift reader: equal clocks play cleanly at the target")
     CHECK(s.silentBlocks <= 3); // only while priming
 }
 
+TEST_CASE("drift reader: left stays left and right stays right, at their level")
+{
+    MultiReaderRingBuffer ring;
+    ring.init(48000 * 2);
+    DriftReader reader;
+    reader.reset(ring);
+    std::vector<float> in(4800 * 2);
+    for (size_t f = 0; f < in.size() / 2; ++f) {
+        in[f * 2] = 0.25f;
+        in[f * 2 + 1] = -0.5f;
+    }
+    ring.write(in.data(), in.size());
+    std::vector<float> out(480 * 2);
+    CHECK(reader.read(ring, out.data(), 480, { 10, 40 }) == 480);
+    float worst = 0.0f;
+    for (size_t f = 0; f < 480; ++f)
+        worst = std::max({ worst, std::fabs(out[f * 2] - 0.25f), std::fabs(out[f * 2 + 1] + 0.5f) });
+    CHECK(worst < 1e-5f);
+}
+
 TEST_CASE("drift reader: follows a capture clock 500 ppm fast")
 {
     Sim s(500.0, 480, 512);

@@ -244,6 +244,9 @@ before opening any device.
   `python -m mypy` (strict, `src/`); licence headers:
   `python tools/license_headers.py --check`; C++ formatting:
   `python tools/clang_format.py --check` (`--fix` to apply; style in `.clang-format`).
+- `python tools/engine_load.py old.exe new.exe` compares the processor time of two
+  engines under a fixed silent load (sandbox, never the live mixer). Name a new
+  engine thread with `log::nameThisThread(L"...")` so it shows up there.
 - C++ builds with `/W4 /WX` (`anni_strict_warnings` in `engine/CMakeLists.txt`):
   a warning is a build failure.
 - Python setup: a venv in `.venv` with `pip install -e ..\Anni -e .[dev]` (the

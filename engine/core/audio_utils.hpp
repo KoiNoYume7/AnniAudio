@@ -36,6 +36,8 @@
 #include <string>
 #include <vector>
 
+#include "process_utils.hpp"
+
 namespace anniaudio::core {
 
 // A filesystem path from a UTF-8 string (config paths, scene names, JSON
@@ -78,7 +80,13 @@ std::vector<EndpointInfo> enumEndpoints(IMMDeviceEnumerator* enumerator);
 
 // Enumerate active audio sessions across all active endpoints and return one
 // ApplicationInfo per distinct process ID. Caller must have COM initialized.
-std::vector<ApplicationInfo> enumAudioSessions(IMMDeviceEnumerator* enumerator);
+// `processes`: a recent list, if there is one (it finds the window of an app that
+// plays from a child process; making the list is a third of the work here).
+std::vector<ApplicationInfo> enumAudioSessions(IMMDeviceEnumerator* enumerator,
+                                               const std::vector<ProcessEntry>* processes = nullptr);
+// The same for one endpoint, without window titles: a fraction of the work, for
+// what the engine asks every 2 s.
+std::vector<ApplicationInfo> enumSessionsOn(IMMDeviceEnumerator* enumerator, const EndpointInfo& endpoint);
 // Windows' own per-app volume (0..1) and/or mute, as the volume mixer sets it:
 // every playback session of the process, on every output. A system-wide
 // setting of that app (Windows keeps it). Returns the sessions changed.

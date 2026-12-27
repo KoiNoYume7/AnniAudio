@@ -22,6 +22,7 @@ plan.
 | [Mic cable as part of single-cable mode](#mic-cable-as-part-of-single-cable-mode) | M | 0.14 (at the latest 0.15) |
 | [Volume keys in the engine (follow the app in front)](#volume-keys-in-the-engine-follow-the-app-in-front) | M | 0.14 |
 | [Faster engine builds](#faster-engine-builds) | S–M | when needed |
+| [Adaptive audio](#adaptive-audio) | L | open (not 0.13) |
 
 ## TUI (personal developer tool)
 
@@ -48,8 +49,8 @@ plan.
 
 ### Faster engine builds
 
-- **What:** a compiler cache (sccache) and/or precompiled headers, if builds are
-  still slow after Ninja.
+- **What:** a compiler cache (sccache), if builds are still too slow. Precompiled
+  headers and compiling several files at once came in 0.13.12 (11 → 4 minutes).
 - **Size:** S–M. **Target:** when needed.
 
 ## Engine and single-cable mode
@@ -87,3 +88,15 @@ plan.
   `gui.json` to the engine (with a one-time copy), API and docs, tests with
   simulated keys only.
 - **Size:** M. **Target:** 0.14.
+
+## Adaptive audio
+
+- **What:** AnniAudio adapts to the situation: preferred outputs per group, scenes
+  that also save where groups play, and routines that apply or suggest a change
+  when conditions are met (devices, apps, a running game). Fixed rules only, no AI.
+- **Why:** the automatic output only knows "the newest device". It cannot keep a
+  movie on the TV while music and chat move to headphones that just connected.
+- **The full vision:** [`ADAPTIVE-AUDIO.md`](ADAPTIVE-AUDIO.md), with use cases,
+  principles and open questions. A concept in progress: nothing in it is decided.
+- **Size:** L (several versions). **Target:** open. Not in 0.13; which parts must be
+  settled before the config format freezes at 1.0 is one of the open questions.

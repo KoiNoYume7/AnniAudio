@@ -35,7 +35,8 @@ struct ProcessEntry {
     uint64_t createdAt = 0; // FILETIME ticks; 0 if unknown (e.g. elevated process)
 };
 
-// Every running process (a Toolhelp snapshot, about a millisecond).
+// Every running process (a Toolhelp snapshot: 20 ms with 365 processes, so not
+// for anything that runs often).
 std::vector<ProcessEntry> listProcesses();
 
 // True if `source` names an executable ("spotify.exe") rather than a process ID.

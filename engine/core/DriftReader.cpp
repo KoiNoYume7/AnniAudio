@@ -21,6 +21,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include <emmintrin.h>
+
 namespace anniaudio::core {
 
 namespace {
@@ -156,6 +158,7 @@ uint32_t DriftReader::read(MultiReaderRingBuffer& ring, float* dst, uint32_t fra
     if (window_.size() < need * kChannels) window_.resize(need * kChannels);
     ring.peek(window_.data(), need * kChannels, cursor_);
     const auto& table = kernels();
+    static_assert(kChannels == 2 && kTaps % 4 == 0);
     // Output k sits at tap kTaps/2 - 1 + fraction of its window.
     blockStart_ = static_cast<double>(cursor_ / kChannels) + frac_ + (kTaps / 2 - 1);
     double pos = frac_;
@@ -163,19 +166,22 @@ uint32_t DriftReader::read(MultiReaderRingBuffer& ring, float* dst, uint32_t fra
         const auto i = static_cast<size_t>(pos);
         const double pf = (pos - static_cast<double>(i)) * kPhases;
         const auto ph = static_cast<size_t>(pf);
-        const auto a = static_cast<float>(pf - static_cast<double>(ph));
+        const __m128 a = _mm_set1_ps(static_cast<float>(pf - static_cast<double>(ph)));
         const Kernel& k0 = table[ph];
         const Kernel& k1 = table[std::min<size_t>(ph + 1, kPhases)];
         const float* s = window_.data() + i * kChannels;
-        float l = 0.0f;
-        float r = 0.0f;
-        for (uint32_t j = 0; j < kTaps; ++j) {
-            const float c = k0[j] + a * (k1[j] - k0[j]);
-            l += s[j * 2] * c;
-            r += s[j * 2 + 1] * c;
+        // Four taps at a time (SSE2, which every x64 processor has): this loop
+        // is most of what mixing costs. Each half holds left, right, left, right.
+        __m128 first = _mm_setzero_ps();
+        __m128 second = _mm_setzero_ps();
+        for (uint32_t j = 0; j < kTaps; j += 4) {
+            const __m128 c0 = _mm_loadu_ps(&k0[j]);
+            const __m128 c = _mm_add_ps(c0, _mm_mul_ps(a, _mm_sub_ps(_mm_loadu_ps(&k1[j]), c0)));
+            first = _mm_add_ps(first, _mm_mul_ps(_mm_loadu_ps(s + j * 2), _mm_unpacklo_ps(c, c)));
+            second = _mm_add_ps(second, _mm_mul_ps(_mm_loadu_ps(s + j * 2 + 4), _mm_unpackhi_ps(c, c)));
         }
-        dst[k * 2] = l;
-        dst[k * 2 + 1] = r;
+        const __m128 sum = _mm_add_ps(first, second);
+        _mm_storel_pi(reinterpret_cast<__m64*>(dst + k * 2), _mm_add_ps(sum, _mm_movehl_ps(sum, sum)));
         pos += ratio_;
     }
     const auto advance = static_cast<size_t>(pos);

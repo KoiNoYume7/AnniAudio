@@ -22,8 +22,14 @@ namespace anniaudio::core {
 
 AudioMixerMatrix::AudioMixerMatrix() : m_impl(std::make_unique<Impl>())
 {
-    m_impl->saveThread = std::thread([this] { autosaveLoop(); });
-    m_impl->maintThread = std::thread([this] { maintenanceLoop(); });
+    m_impl->saveThread = std::thread([this] {
+        log::nameThisThread(L"autosave");
+        autosaveLoop();
+    });
+    m_impl->maintThread = std::thread([this] {
+        log::nameThisThread(L"device check");
+        maintenanceLoop();
+    });
 }
 
 AudioMixerMatrix::~AudioMixerMatrix()
@@ -542,16 +548,8 @@ bool AudioMixerMatrix::removeGroupOutput(GroupId groupId, const std::string& out
 bool AudioMixerMatrix::start()
 {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    m_impl->rebuildLocked();
-    bool any = false;
-    for (auto& kv : m_impl->outputs) {
-        if (!kv.second->running()) {
-            if (kv.second->start()) any = true;
-        } else {
-            any = true;
-        }
-    }
-    return any;
+    m_impl->rebuildLocked(); // starts the outputs that a group uses, and only those
+    return running();
 }
 
 void AudioMixerMatrix::stop()
@@ -741,7 +739,12 @@ int AudioMixerMatrix::setApplicationLevel(uint32_t pid, std::optional<float> vol
 std::vector<ApplicationInfo> AudioMixerMatrix::listApplications() const
 {
     auto en = ownEnumerator();
-    return en ? enumAudioSessions(en.Get()) : std::vector<ApplicationInfo>{};
+    std::shared_ptr<const std::vector<ProcessEntry>> known;
+    {
+        std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+        known = m_impl->lastProcesses;
+    }
+    return en ? enumAudioSessions(en.Get(), known.get()) : std::vector<ApplicationInfo>{};
 }
 
 void AudioMixerMatrix::Impl::rebuildLocked()

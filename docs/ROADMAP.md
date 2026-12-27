@@ -296,7 +296,7 @@ developer. No new features. The findings, the rules and the open decisions are i
 [POLISH-PLAN.md](POLISH-PLAN.md); this is the order:
 
 - [x] 0.13.11 Security: who may use the API; the DSP check tests the real code
-- [ ] 0.13.12 Speed: builds, engine, how long the checks take
+- [x] 0.13.12 Speed: builds, engine, how long the checks take
 - [ ] 0.13.13 CI (see "CI" below); a quick and a full check
 - [ ] 0.13.14 Safety net: crash reports, safe saving, tests with real signals,
       long-running tests

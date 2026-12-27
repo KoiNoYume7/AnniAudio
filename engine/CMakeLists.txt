@@ -32,6 +32,12 @@ add_compile_definitions(
 )
 
 # Vendored header-only libraries (httplib, nlohmann) are included as <httplib/httplib.h> etc.
+# The compiler works on several files of a target at once. `--parallel` alone
+# only builds several targets at once, and most files are in two of them.
+if(MSVC)
+    add_compile_options(/MP)
+endif()
+
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
 # --- RNNoise static library (Phase 0 POC + production use) ---
@@ -141,6 +147,8 @@ add_library(audio_server STATIC
     server/MicPathRoutes.cpp)
 target_include_directories(audio_server PUBLIC server)
 target_link_libraries(audio_server PUBLIC audio_core ws2_32)
+# Every file here needs these two large headers; read them once.
+target_precompile_headers(audio_server PRIVATE <httplib/httplib.h> <nlohmann/json.hpp>)
 anni_strict_warnings(audio_server)
 
 # --- anniaudio-engine: the mixer process -----------------------------------

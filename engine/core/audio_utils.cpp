@@ -18,6 +18,7 @@
 
 #include "audio_utils.hpp"
 #include "log.hpp"
+#include "process_utils.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -558,32 +559,6 @@ static BOOL CALLBACK collectWindowTitle(HWND hwnd, LPARAM lp)
     return TRUE;
 }
 
-// pid -> (parent pid, exe name) for every running process. Used to find a
-// window title for processes that render audio in a windowless child (e.g.
-// browser audio utility processes).
-struct ProcParent {
-    DWORD ppid = 0;
-    std::string exe;
-};
-static std::unordered_map<DWORD, ProcParent> processParentTable()
-{
-    std::unordered_map<DWORD, ProcParent> table;
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return table;
-    PROCESSENTRY32W pe = {};
-    pe.dwSize = sizeof(pe);
-    if (Process32FirstW(snap, &pe)) {
-        do {
-            ProcParent pp;
-            pp.ppid = pe.th32ParentProcessID;
-            pp.exe = wideToUtf8(pe.szExeFile);
-            table[pe.th32ProcessID] = std::move(pp);
-        } while (Process32NextW(snap, &pe));
-    }
-    CloseHandle(snap);
-    return table;
-}
-
 int setApplicationLevel(IMMDeviceEnumerator* enumerator, uint32_t pid, std::optional<float> volume,
                         std::optional<bool> muted, std::string* error)
 {
@@ -631,96 +606,123 @@ int setApplicationLevel(IMMDeviceEnumerator* enumerator, uint32_t pid, std::opti
     return changed;
 }
 
-std::vector<ApplicationInfo> enumAudioSessions(IMMDeviceEnumerator* enumerator)
+// The best session per process id, and how good it is.
+struct FoundSession {
+    ApplicationInfo info;
+    int score = 0;
+};
+using FoundSessions = std::unordered_map<DWORD, FoundSession>;
+
+static void collectSessions(IMMDevice& dev, EDataFlow flow, const std::string& endpointName,
+                            FoundSessions& found)
+{
+    ComPtr<IAudioSessionManager2> mgr;
+    if (FAILED(dev.Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
+                            reinterpret_cast<void**>(mgr.GetAddressOf()))))
+        return;
+
+    ComPtr<IAudioSessionEnumerator> sessions;
+    if (FAILED(mgr->GetSessionEnumerator(&sessions))) return;
+
+    int sessionCount = 0;
+    sessions->GetCount(&sessionCount);
+    for (int s = 0; s < sessionCount; ++s) {
+        ComPtr<IAudioSessionControl> ctrl;
+        if (FAILED(sessions->GetSession(s, &ctrl))) continue;
+
+        ComPtr<IAudioSessionControl2> ctrl2;
+        if (FAILED(ctrl.As(&ctrl2))) continue;
+
+        DWORD pid = 0;
+        if (FAILED(ctrl2->GetProcessId(&pid))) continue;
+
+        // Skip sessions whose process has already exited; they linger
+        // in the enumerator until the session manager expires them.
+        AudioSessionState sessionState = AudioSessionStateInactive;
+        if (SUCCEEDED(ctrl->GetState(&sessionState)) && sessionState == AudioSessionStateExpired) continue;
+
+        // One entry per process id. Apps can hold sessions on several
+        // endpoints at once (e.g. before and after being re-routed);
+        // report the endpoint of the session that is actually playing,
+        // preferring active over inactive, then render over capture.
+        bool active = (sessionState == AudioSessionStateActive);
+        int score = (active ? 2 : 0) + (flow == eRender ? 1 : 0);
+        auto existing = found.find(pid);
+        if (existing != found.end() && existing->second.score >= score) continue;
+
+        ComPtr<ISimpleAudioVolume> vol;
+        BOOL muted = FALSE;
+        float volume = 1.0f;
+        if (SUCCEEDED(ctrl.As(&vol))) {
+            vol->GetMute(&muted);
+            vol->GetMasterVolume(&volume);
+        }
+
+        wchar_t* disp = nullptr;
+        std::string displayName;
+        if (SUCCEEDED(ctrl->GetDisplayName(&disp)) && disp) {
+            displayName = wideToUtf8(disp);
+            CoTaskMemFree(disp);
+        }
+
+        std::string name = processNameFromId(pid);
+        if (name.empty()) name = exeNameFromSessionIdentifier(ctrl2.Get());
+        if (name.empty()) {
+            name = displayName.empty() ? (flow == eRender ? "Unknown app" : "Unknown capture") : displayName;
+        }
+
+        ApplicationInfo info;
+        info.processId = pid;
+        info.name = name;
+        info.displayName = displayName;
+        info.endpoint = endpointName;
+        info.isInput = (flow == eCapture);
+        info.isActive = active;
+        info.isMuted = (muted != FALSE);
+        info.volume = volume;
+        info.isSystem = (pid == 0);
+
+        found[pid] = { std::move(info), score };
+    }
+}
+
+// By name, the system sounds last.
+static std::vector<ApplicationInfo> listed(FoundSessions found)
 {
     std::vector<ApplicationInfo> out;
-    if (!enumerator) return out;
+    out.reserve(found.size());
+    for (auto& kv : found) out.push_back(std::move(kv.second.info));
+    std::sort(out.begin(), out.end(), [](const ApplicationInfo& a, const ApplicationInfo& b) {
+        if (a.isSystem != b.isSystem) return a.isSystem < b.isSystem;
+        return a.name < b.name;
+    });
+    return out;
+}
 
-    std::unordered_map<DWORD, ApplicationInfo> best;
-    std::unordered_map<DWORD, int> bestScore;
+std::vector<ApplicationInfo> enumSessionsOn(IMMDeviceEnumerator* enumerator, const EndpointInfo& endpoint)
+{
+    FoundSessions found;
+    ComPtr<IMMDevice> dev;
+    if (enumerator && SUCCEEDED(enumerator->GetDevice(utf8ToWide(endpoint.id).c_str(), &dev)))
+        collectSessions(*dev.Get(), endpoint.isRender ? eRender : eCapture, endpoint.name, found);
+    return listed(std::move(found));
+}
 
-    EDataFlow flows[2] = { eRender, eCapture };
-    for (EDataFlow flow : flows) {
+std::vector<ApplicationInfo> enumAudioSessions(IMMDeviceEnumerator* enumerator,
+                                               const std::vector<ProcessEntry>* processes)
+{
+    if (!enumerator) return {};
+
+    FoundSessions found;
+    for (EDataFlow flow : { eRender, eCapture }) {
         ComPtr<IMMDeviceCollection> col;
         if (FAILED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &col))) continue;
         UINT devCount = 0;
         col->GetCount(&devCount);
         for (UINT d = 0; d < devCount; ++d) {
             ComPtr<IMMDevice> dev;
-            if (FAILED(col->Item(d, &dev))) continue;
-            std::string endpointName = friendlyName(dev.Get());
-
-            ComPtr<IAudioSessionManager2> mgr;
-            if (FAILED(dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
-                                     reinterpret_cast<void**>(mgr.GetAddressOf()))))
-                continue;
-
-            ComPtr<IAudioSessionEnumerator> sessions;
-            if (FAILED(mgr->GetSessionEnumerator(&sessions))) continue;
-
-            int sessionCount = 0;
-            sessions->GetCount(&sessionCount);
-            for (int s = 0; s < sessionCount; ++s) {
-                ComPtr<IAudioSessionControl> ctrl;
-                if (FAILED(sessions->GetSession(s, &ctrl))) continue;
-
-                ComPtr<IAudioSessionControl2> ctrl2;
-                if (FAILED(ctrl.As(&ctrl2))) continue;
-
-                DWORD pid = 0;
-                if (FAILED(ctrl2->GetProcessId(&pid))) continue;
-
-                // Skip sessions whose process has already exited; they linger
-                // in the enumerator until the session manager expires them.
-                AudioSessionState sessionState = AudioSessionStateInactive;
-                if (SUCCEEDED(ctrl->GetState(&sessionState)) && sessionState == AudioSessionStateExpired)
-                    continue;
-
-                // One entry per process id. Apps can hold sessions on several
-                // endpoints at once (e.g. before and after being re-routed);
-                // report the endpoint of the session that is actually playing,
-                // preferring active over inactive, then render over capture.
-                bool active = (sessionState == AudioSessionStateActive);
-                int score = (active ? 2 : 0) + (flow == eRender ? 1 : 0);
-                auto existing = best.find(pid);
-                if (existing != best.end() && bestScore[pid] >= score) continue;
-
-                ComPtr<ISimpleAudioVolume> vol;
-                BOOL muted = FALSE;
-                float volume = 1.0f;
-                if (SUCCEEDED(ctrl.As(&vol))) {
-                    vol->GetMute(&muted);
-                    vol->GetMasterVolume(&volume);
-                }
-
-                wchar_t* disp = nullptr;
-                std::string displayName;
-                if (SUCCEEDED(ctrl->GetDisplayName(&disp)) && disp) {
-                    displayName = wideToUtf8(disp);
-                    CoTaskMemFree(disp);
-                }
-
-                std::string name = processNameFromId(pid);
-                if (name.empty()) name = exeNameFromSessionIdentifier(ctrl2.Get());
-                if (name.empty()) {
-                    name = displayName.empty() ? (flow == eRender ? "Unknown app" : "Unknown capture")
-                                               : displayName;
-                }
-
-                ApplicationInfo info;
-                info.processId = pid;
-                info.name = name;
-                info.displayName = displayName;
-                info.endpoint = endpointName;
-                info.isInput = (flow == eCapture);
-                info.isActive = active;
-                info.isMuted = (muted != FALSE);
-                info.volume = volume;
-                info.isSystem = (pid == 0);
-
-                best[pid] = std::move(info);
-                bestScore[pid] = score;
-            }
+            if (SUCCEEDED(col->Item(d, &dev)))
+                collectSessions(*dev.Get(), flow, friendlyName(dev.Get()), found);
         }
     }
 
@@ -731,9 +733,21 @@ std::vector<ApplicationInfo> enumAudioSessions(IMMDeviceEnumerator* enumerator)
     // without ever walking up into explorer.exe.
     std::unordered_map<DWORD, std::string> titles;
     EnumWindows(collectWindowTitle, reinterpret_cast<LPARAM>(&titles));
-    auto parents = processParentTable();
-    for (auto& kv : best) {
-        ApplicationInfo& info = kv.second;
+    // An app the given list does not know has just started: take a new one.
+    const auto knows = [&](DWORD pid) {
+        return std::any_of(processes->begin(), processes->end(),
+                           [pid](const ProcessEntry& p) { return p.pid == pid; });
+    };
+    std::vector<ProcessEntry> fresh;
+    if (!processes || !std::all_of(found.begin(), found.end(),
+                                   [&](const auto& kv) { return kv.first == 0 || knows(kv.first); })) {
+        fresh = listProcesses();
+        processes = &fresh;
+    }
+    std::unordered_map<DWORD, const ProcessEntry*> parents;
+    for (const auto& p : *processes) parents[p.pid] = &p;
+    for (auto& kv : found) {
+        ApplicationInfo& info = kv.second.info;
         DWORD cur = kv.first;
         for (int hop = 0; hop < 4; ++hop) {
             auto t = titles.find(cur);
@@ -743,20 +757,14 @@ std::vector<ApplicationInfo> enumAudioSessions(IMMDeviceEnumerator* enumerator)
             }
             auto p = parents.find(cur);
             if (p == parents.end()) break;
-            auto pp = parents.find(p->second.ppid);
+            auto pp = parents.find(p->second->parentPid);
             if (pp == parents.end()) break;
-            if (_stricmp(pp->second.exe.c_str(), info.name.c_str()) != 0) break;
-            cur = p->second.ppid;
+            if (_stricmp(pp->second->exe.c_str(), info.name.c_str()) != 0) break;
+            cur = p->second->parentPid;
         }
     }
 
-    out.reserve(best.size());
-    for (auto& kv : best) out.push_back(std::move(kv.second));
-    std::sort(out.begin(), out.end(), [](const ApplicationInfo& a, const ApplicationInfo& b) {
-        if (a.isSystem != b.isSystem) return a.isSystem < b.isSystem;
-        return a.name < b.name;
-    });
-    return out;
+    return listed(std::move(found));
 }
 
 } // namespace anniaudio::core

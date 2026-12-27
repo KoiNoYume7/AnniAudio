@@ -210,7 +210,7 @@ The server runs a thread pool for HTTP handlers and a dedicated broadcast thread
 | Maintenance thread (`maintenanceLoop`, every 2 s) | `maintainDevices()`: single-cable app assignment, lost and returning devices, the automatic output, the mic path check, the watchdog's fallback plan |
 | Autosave thread (`autosaveLoop`) | Writes the config 250 ms after the last change; retries every 2 s while the file cannot be written |
 | HTTP worker pool | cpp-httplib request handlers; they call into `AudioMixerMatrix` |
-| Broadcast thread | Puts the newest state in each SSE and WebSocket client's mailbox: at once after a change, and every 200 ms when levels moved; it never sends itself, so it never waits for a client |
+| Broadcast thread | Puts the newest state in each SSE and WebSocket client's mailbox: at once after a change, and every 200 ms when levels moved; it never sends itself, so it never waits for a client. With no client it builds no state |
 | Sender thread (one per WebSocket client) | `wsSendLoop`: sends that client its newest state; ends the connection when the client has not read for 5 s (0.13.11) |
 
 Each audio thread calls `AvSetMmThreadCharacteristics(L"Pro Audio", ...)`. The DSP hot path is allocation-free: all DSP state, ring buffers, and mix buffers are allocated before the thread starts.
@@ -271,9 +271,9 @@ them needs a reason written next to it.
 - **Stopping the server** (`MixerControlServer::stop`): it ends the open streams
   itself, gives other requests one second, then cuts what is left. httplib would
   wait for a program that no longer reads (0.13.11).
-- **Lock order**: `passMtx` (one maintenance pass at a time) → `scanMtx`
-  (single-cable scan) → `mtx` → `saveMtx` / an object's own lock. Never the
-  other way round.
+- **Lock order**: `passMtx` (one maintenance pass at a time, the
+  single-cable scan included) → `mtx` → `saveMtx` / an object's own lock. Never
+  the other way round.
 
 ---
 

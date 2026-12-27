@@ -16,6 +16,36 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.12] - unreleased
+
+Speed: builds, the engine and the checks. Nothing sounds or works differently.
+Measured on the same laptop (i7-1355U), before and after.
+
+### Changed
+- **A full engine build takes 4 minutes instead of 11** (246 s, was 682 s): the compiler
+  works on several files at once, and the two large libraries are read once for
+  all files of the control server.
+- **The engine needs about a third to a half less processor time** (4 apps on 2 outputs:
+  4.9 % of one core with the GUI connected, was 9.2 %; 7.8 % with the TUI as well, was 11.1 %):
+  - One-cable mode looked every 2 s for apps on every device, window titles included.
+    It now looks at the cable only.
+  - The control server woke up 1000 times a second to see whether it should stop. Ten
+    times are enough; new connections are noticed at once as before.
+  - The mixing filter computes four values at a time (same formula), at half the cost.
+  - With no program connected, the state is not built at all.
+- `/api/applications` answers in 18 ms instead of 39 ms.
+- **The API, TUI and GUI tests take 5 to 6 minutes together instead of 9.** Independent
+  parts of the API and TUI tests run at the same time, each with its own test mixer.
+
+### Fixed
+- After every start the engine opened all outputs and played silence on those that no
+  group uses, until a route was changed. They stay closed now (status `idle`).
+
+### Added
+- `tools/engine_load.py` measures the engine's processor time with a load that is always
+  the same, by thread, and compares two engines. The engine's threads have names
+  for it.
+
 ## [0.13.11] - unreleased
 
 The first version of the clean-up before 0.14 (`docs/POLISH-PLAN.md`): who may use

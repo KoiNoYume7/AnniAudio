@@ -202,7 +202,10 @@ public:
             return false;
         }
 
-        thread_ = std::thread([this]() { this->run(); });
+        thread_ = std::thread([this]() {
+            log::nameThisThread(L"hotkeys");
+            this->run();
+        });
 
         // Wait for the worker to create the window and register the hotkeys.
         DWORD r = WaitForSingleObject(readyEvent_, 5000);

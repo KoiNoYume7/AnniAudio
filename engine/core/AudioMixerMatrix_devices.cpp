@@ -41,9 +41,8 @@ void AudioMixerMatrix::maintenanceLoop()
     }
 }
 
-void AudioMixerMatrix::assignCableApps()
+void AudioMixerMatrix::assignCableApps(const std::vector<EndpointInfo>& eps)
 {
-    std::lock_guard<std::mutex> scan(m_impl->scanMtx);
     SingleCableConfig sc;
     {
         std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
@@ -52,14 +51,13 @@ void AudioMixerMatrix::assignCableApps()
         m_impl->reloadRulesIfChanged();
     }
 
-    // Listing sessions takes a while; do it without holding the matrix lock.
-    EnsureComInitializedOnThisThread();
-    if (!m_impl->scanEnumerator) {
-        CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                         IID_PPV_ARGS(&m_impl->scanEnumerator));
-        if (!m_impl->scanEnumerator) return;
-    }
-    const auto sessions = enumAudioSessions(m_impl->scanEnumerator.Get());
+    // Only the cable's sessions: listing those of every device, as until 0.13.12,
+    // was most of what the engine did besides mixing. Without the matrix lock.
+    const auto cable = std::find_if(eps.begin(), eps.end(), [&](const EndpointInfo& e) {
+        return e.isRender && sameNameCi(e.name, sc.device);
+    });
+    const auto sessions = cable != eps.end() ? enumSessionsOn(m_impl->passEnumerator.Get(), *cable)
+                                             : std::vector<ApplicationInfo>{};
 
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     if (m_impl->singleCable.device != sc.device) return; // changed meanwhile; next pass
@@ -113,21 +111,22 @@ void AudioMixerMatrix::assignCableApps()
 void AudioMixerMatrix::maintainDevices()
 {
     std::lock_guard<std::mutex> pass(m_impl->passMtx); // one pass at a time
-    assignCableApps();
-
     EnsureComInitializedOnThisThread();
     if (!m_impl->passEnumerator)
         CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                          IID_PPV_ARGS(&m_impl->passEnumerator));
     const auto eps =
         m_impl->passEnumerator ? enumEndpoints(m_impl->passEnumerator.Get()) : std::vector<EndpointInfo>{};
+    assignCableApps(eps);
     bool anyApp = false;
     {
         std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
         anyApp = std::any_of(m_impl->inputs.begin(), m_impl->inputs.end(),
                              [](const auto& kv) { return Impl::followsApp(kv.second.cfg); });
     }
-    const auto procs = anyApp ? listProcesses() : std::vector<ProcessEntry>{};
+    const auto processes = std::make_shared<const std::vector<ProcessEntry>>(
+        anyApp ? listProcesses() : std::vector<ProcessEntry>{});
+    const auto& procs = *processes;
 
     // What step 2 opens.
     struct OutputJob {
@@ -151,6 +150,8 @@ void AudioMixerMatrix::maintainDevices()
     // ---- 1. Under the lock: what changed, what to open ----
     {
         std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+
+        m_impl->lastProcesses = anyApp ? processes : nullptr;
 
         // The automatic output follows the newest connected device.
         bool orderChanged = false;

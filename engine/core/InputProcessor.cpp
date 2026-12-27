@@ -575,7 +575,10 @@ bool InputProcessor::Impl::start()
 
     started_.store(true);
     running_.store(true);
-    thread_ = std::thread([this]() { run(); });
+    thread_ = std::thread([this]() {
+        log::nameThisThread(L"input");
+        run();
+    });
     return true;
 }
 

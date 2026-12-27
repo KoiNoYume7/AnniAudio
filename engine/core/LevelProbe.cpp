@@ -67,7 +67,10 @@ public:
             return fail("cannot start reading '" + device + "'");
         hold_.reset();
         running_.store(true);
-        thread_ = std::thread([this] { run(); });
+        thread_ = std::thread([this] {
+            log::nameThisThread(L"mic check");
+            run();
+        });
         ANNI_LOGD("probe", "checking the level of '%s'", device.c_str());
         return true;
     }

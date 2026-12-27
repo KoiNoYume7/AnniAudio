@@ -70,6 +70,7 @@ class Step:
     env: dict[str, str] = field(default_factory=dict)
     artifact: Path | None = None  # e.g. a JUnit XML file the step writes
     required: bool = False  # when it fails, the suite's later steps do not run
+    together: bool = False  # runs at the same time as its neighbours that say so too
 
 
 @dataclass
@@ -77,6 +78,17 @@ class StepOutcome:
     step: Step
     returncode: int
     output: str
+
+
+def batches(steps: list[Step]) -> list[list[Step]]:
+    """The steps in order, those that run at the same time in one list."""
+    out: list[list[Step]] = []
+    for s in steps:
+        if s.together and out and out[-1][-1].together:
+            out[-1].append(s)
+        else:
+            out.append([s])
+    return out
 
 
 @dataclass
@@ -334,43 +346,57 @@ class DspTests(CppTests):
 
 
 class PytestSuite(Suite):
-    paths: tuple[str, ...] = ()
+    """Tests in `paths`. The files in `parts` run at the same time as the rest,
+    each part in its own process with its own sandbox mixer. Whatever is in no
+    part belongs to the rest, so a new test file is never left out. Files that
+    need the same device (the test cable) stay in one part; those in `alone`
+    use short fixed waits that a busy PC could upset, and run last, on their own."""
 
-    def steps(self) -> list[Step]:
-        root = repo_root()
-        xml = Path(tempfile.gettempdir()) / f"anniaudio-{self.id}-junit.xml"
+    paths: tuple[str, ...] = ()
+    parts: ClassVar[dict[str, tuple[str, ...]]] = {}
+    alone: tuple[str, ...] = ()
+
+    def _pytest(self, name: str, args: list[str], together: bool) -> Step:
+        xml = Path(tempfile.gettempdir()) / f"anniaudio-{self.id}-{name}-junit.xml"
         xml.unlink(missing_ok=True)
+        argv = [sys.executable, "-m", "pytest", *args, "-q", "--color=no"]
+        argv += ["-p", "no:cacheprovider", f"--junitxml={xml}"]
         env = {"PYTHONIOENCODING": "utf-8"}
-        return [
-            Step(
-                "pytest",
-                [
-                    sys.executable,
-                    "-m",
-                    "pytest",
-                    *self.paths,
-                    "-q",
-                    "--color=no",
-                    "-p",
-                    "no:cacheprovider",
-                    f"--junitxml={xml}",
-                ],
-                root,
-                env,
-                xml,
-            )
-        ]
+        return Step(f"pytest ({name})", argv, repo_root(), env, xml, together=together)
+
+    def steps(self) -> list[Step] | str:
+        def files(names: tuple[str, ...]) -> list[str]:
+            return [f"{self.paths[0]}/{n}" for n in names]
+
+        listed = [f for names in self.parts.values() for f in files(names)] + files(self.alone)
+        rest = [*self.paths, *(f"--ignore={f}" for f in listed)]
+        steps = [self._pytest(n, files(names), True) for n, names in self.parts.items()]
+        steps.append(self._pytest("rest" if listed else "all", rest, True))
+        if self.alone:
+            steps.append(self._pytest("alone", files(self.alone), False))
+        return steps
 
     def evaluate(self, outcomes: list[StepOutcome]) -> SuiteResult:
-        o = outcomes[0]
-        if "No module named pytest" in o.output:
-            return SuiteResult(SKIPPED, "pytest not installed (pip install -e .[dev])")
-        xml = o.step.artifact
-        if not xml or not xml.exists():
-            return SuiteResult(
-                FAILED, "pytest produced no report", [Failure("pytest", _tail(o.output))]
-            )
-        return parse_junit(xml, o)
+        counts = {"passed": 0, "failed": 0, "skipped": 0}
+        failures: list[Failure] = []
+        for o in outcomes:
+            if "No module named pytest" in o.output:
+                return SuiteResult(SKIPPED, "pytest not installed (pip install -e .[dev])")
+            xml = o.step.artifact
+            if xml and xml.exists():
+                part = parse_junit(xml, o)
+            else:
+                problem = Failure(o.step.name, _tail(o.output))
+                part = SuiteResult(FAILED, "pytest produced no report", [problem])
+            if part.status == FAILED and not part.counts.get("failed"):
+                counts["failed"] += 1  # it broke without a failed test: never green
+            for k, n in part.counts.items():
+                counts[k] += n
+            failures += part.failures
+        summary = ", ".join(f"{n} {k}" for k, n in counts.items() if n or k == "passed")
+        if counts["failed"]:
+            return SuiteResult(FAILED, summary, failures, counts)
+        return SuiteResult(PASSED if counts["passed"] else SKIPPED, summary, failures, counts)
 
 
 def parse_junit(xml: Path, outcome: StepOutcome) -> SuiteResult:
@@ -446,15 +472,27 @@ class ApiTests(PytestSuite):
     name = "API tests"
     description = "control API against a sandbox mixer (muted, separate port; live mixer untouched)"
     paths = ("tests/api",)
+    parts: ClassVar[dict[str, tuple[str, ...]]] = {
+        "cable": (
+            "test_auto_output.py",
+            "test_everyday.py",
+            "test_levels.py",
+            "test_mic_path.py",
+            "test_single_cable.py",
+            "test_windows_volume.py",
+        ),
+        "over time": ("test_over_time.py", "test_watchdog.py"),
+    }
 
-    def steps(self) -> list[Step] | str:  # type: ignore[override]
+    def steps(self) -> list[Step] | str:
         from .paths import engine_path
 
         exe = engine_path()
         if not exe.exists():
             return f"mixer not built ({exe})"
         steps = super().steps()
-        steps[0].env["ANNI_ENGINE"] = str(exe)
+        for step in steps if isinstance(steps, list) else []:
+            step.env["ANNI_ENGINE"] = str(exe)
         return steps
 
     def evaluate(self, outcomes: list[StepOutcome]) -> SuiteResult:
@@ -470,6 +508,8 @@ class TuiTests(PytestSuite):
     name = "TUI tests"
     description = "Python client and Textual app tests"
     paths = ("tests/tui",)
+    parts: ClassVar[dict[str, tuple[str, ...]]] = {"app": ("test_app.py",)}
+    alone = ("test_speed.py",)
 
 
 class GuiTests(ApiTests):
@@ -477,6 +517,7 @@ class GuiTests(ApiTests):
     name = "GUI tests"
     description = "GUI window (rendered off-screen) and the C# client against a sandbox mixer"
     paths = ("tests/gui",)
+    parts: ClassVar[dict[str, tuple[str, ...]]] = {}
 
     def evaluate(self, outcomes: list[StepOutcome]) -> SuiteResult:
         result = super().evaluate(outcomes)
@@ -512,6 +553,19 @@ def step_env(step: Step) -> dict[str, str]:
 def run_cli(ids: list[str] | None = None, verbose: bool = False) -> int:
     import subprocess
     import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    def run(st: Step) -> StepOutcome:
+        p = subprocess.run(
+            st.argv,
+            cwd=st.cwd,
+            env=step_env(st),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        return StepOutcome(st, p.returncode, p.stdout + p.stderr)
 
     selected = [s for s in SUITES if not ids or s.id in ids]
     worst = 0
@@ -523,20 +577,13 @@ def run_cli(ids: list[str] | None = None, verbose: bool = False) -> int:
             result = SuiteResult(SKIPPED, steps)
         else:
             outcomes = []
-            for st in steps:
-                p = subprocess.run(
-                    st.argv,
-                    cwd=st.cwd,
-                    env=step_env(st),
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                )
-                outcomes.append(StepOutcome(st, p.returncode, p.stdout + p.stderr))
+            for batch in batches(steps):
+                with ThreadPoolExecutor(len(batch)) as pool:
+                    done = list(pool.map(run, batch))
+                outcomes += done
                 if verbose:
-                    print(p.stdout + p.stderr)
-                if st.required and p.returncode != 0:
+                    print("".join(o.output for o in done))
+                if any(o.step.required and o.returncode != 0 for o in done):
                     break
             result = s.evaluate(outcomes)
         print(

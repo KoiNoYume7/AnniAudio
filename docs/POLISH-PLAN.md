@@ -94,16 +94,17 @@ It never falls back to an old program.
 
 | # | Finding | How sure | Version |
 |---|---|---|---|
-| P1 | The engine compiles one file at a time. Six at once took the server part from 398 to 150 s in the same low-priority test | measured | 0.13.12 |
-| P2 | The two big libraries (httplib, JSON) are compiled again for every server file; a precompiled header avoids that | read | 0.13.12 |
-| P3 | The engine uses 21–46 % of one core while playing. The busiest thread takes about 5 %, the rest is spread over 40 threads | measured | 0.13.12 |
-| P4 | The full state is built and compared 5 times a second, also when nobody listens | read | 0.13.12 |
-| P5 | `/api/applications` takes 97–123 ms and the TUI asks every 2.5 s | measured | 0.13.12 |
+| P1 | The engine compiles one file at a time. Six at once took the server part from 398 to 150 s in the same low-priority test | measured | 0.13.12, done: a full build 682 → 246 s |
+| P2 | The two big libraries (httplib, JSON) are compiled again for every server file; a precompiled header avoids that | read | 0.13.12, done, see P1 |
+| P3 | The engine uses 21–46 % of one core while playing. The busiest thread takes about 5 %, the rest is spread over 40 threads | measured | 0.13.12, done: with a fixed test load 11.1 → 7.8 %. What is left: mixing, and one Windows thread per captured app |
+| P4 | The full state is built and compared 5 times a second, also when nobody listens | read | 0.13.12, done; it was only 0.1 % |
+| P5 | `/api/applications` takes 97–123 ms and the TUI asks every 2.5 s | measured | 0.13.12, done: 39 → 18 ms |
 | P6 | The TUI's Mixer view still uses about 20 % of a core | measured | 0.13.17 |
-| P7 | The GUI used 70–95 % of a core, but that was the `gui-design` experiment. The `dev` build still has to be measured | measured | 0.13.12 |
-| P8 | The checks take about 9 minutes one after another: API 5:19, TUI 2:42, GUI 0:59. The suites are independent, but the GUI's timed out once when all three ran together | measured | 0.13.12 |
+| P7 | The GUI used 70–95 % of a core, but that was the `gui-design` experiment. The `dev` build still has to be measured | measured | 0.13.12, done: 0.7 % in the tray after the start; with the window open not measured yet |
+| P8 | The checks take about 9 minutes one after another: API 5:19, TUI 2:42, GUI 0:59. The suites are independent, but the GUI's timed out once when all three ran together | measured | 0.13.12, done: the same three take 5 to 6 minutes, in parts that run together (5:06 and 6:12 measured) |
 
-Each gets a budget (see "Staying clean"). A measurement always notes the version, the
+Each gets a budget (see "Staying clean"). The engine's: `python tools/engine_load.py
+--budget 10` on the user's laptop. A measurement always notes the version, the
 machine, and how many inputs, groups and outputs were running, or it cannot be compared.
 
 ### Sound

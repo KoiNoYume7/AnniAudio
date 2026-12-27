@@ -442,7 +442,8 @@ private:
     void maybeAutosave() const; // marks the config dirty; written by autosaveLoop()
     void autosaveLoop();
     void maintenanceLoop();
-    void assignCableApps(); // single-cable mode: put new apps on the cable in groups
+    void assignCableApps(
+        const std::vector<EndpointInfo>& eps); // single-cable mode: put new apps on the cable in groups
     bool rebuildGroupRoutesLocked(GroupId id);
     bool addOutputLocked(const std::string& outputHint, std::string* error = nullptr,
                          bool* missing = nullptr);

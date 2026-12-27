@@ -83,6 +83,9 @@ bool MixerControlServer::bind(uint16_t port, const std::string& bindAddress, con
     // a port that is already listening: a second engine then started next to
     // the first one, both playing. Without it the bind fails instead.
     m_impl->svr.set_socket_options([](socket_t) {});
+    // How long stop() may take to be noticed. A new connection is seen at once
+    // either way; httplib's 1 ms on Windows woke the processor 1000 times a second.
+    m_impl->svr.set_idle_interval(std::chrono::milliseconds(100));
     if (!m_impl->svr.bind_to_port(bindAddress, port)) {
         ANNI_LOGE("mixer-api", "could not bind %s:%u (port in use?)", bindAddress.c_str(), port);
         return false;
@@ -94,8 +97,14 @@ bool MixerControlServer::bind(uint16_t port, const std::string& bindAddress, con
 void MixerControlServer::serve()
 {
     m_running = true;
-    m_impl->listenThread = std::thread([this] { m_impl->svr.listen_after_bind(); });
-    m_impl->broadcastThread = std::thread([this] { m_impl->broadcastLoop(); });
+    m_impl->listenThread = std::thread([this] {
+        log::nameThisThread(L"http listen");
+        m_impl->svr.listen_after_bind();
+    });
+    m_impl->broadcastThread = std::thread([this] {
+        log::nameThisThread(L"state broadcast");
+        m_impl->broadcastLoop();
+    });
 }
 
 void MixerControlServer::stop()

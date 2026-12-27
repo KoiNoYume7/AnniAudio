@@ -63,6 +63,10 @@ comes from the `VERSION` file; CMake reconfigures on its own when it changes.
 
 Our targets compile with `/W4 /WX`, so a warning fails the build.
 
+Since 0.13.12 the compiler works on several files at once (`/MP`), and httplib and
+nlohmann/json are a precompiled header of `audio_server`. A full build takes about
+4 minutes on the user's laptop (i7-1355U, low priority), 11 before.
+
 **A running mixer locks `anniaudio-engine.exe`.** The build then compiles but
 fails to link with `LNK1104`. Stop the mixer first (`.\stop-mixer.bat`; it
 autosaves, so nothing is lost), build, and start it again. While it is stopped,
@@ -143,6 +147,11 @@ What the tests are for, their rules and the gaps: [TESTING.md](TESTING.md).
 | `api` | `tests/api`: the control API against a sandbox mixer |
 | `tui` | `tests/tui`: the API client and the TUI, driven by Textual's Pilot |
 | `gui-tests` | `tests/gui`: the C# client and the GUI window (rendered off-screen) against a sandbox mixer |
+
+The API and TUI tests run in parts at the same time (0.13.12), each with its own
+sandbox mixer. Tests that need the virtual cable stay in one part, because they
+share it. Which files go where: `parts` and `alone` in `src/anniaudio/checks.py`; a
+new test file runs without being listed. A part that ends without a report fails.
 
 A result is `ok`, `warn`, `FAIL`, `skip` or `BLKD` (blocked, 0.13.9): the
 build could not finish because a running program holds its output (the mixer

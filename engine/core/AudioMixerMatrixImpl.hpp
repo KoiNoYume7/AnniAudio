@@ -295,9 +295,12 @@ struct AudioMixerMatrix::Impl {
     }
     std::vector<std::string> problems; // reportProblem(); under mtx
     ComPtr<IMMDeviceEnumerator> passEnumerator;
+    // What the last pass (every 2 s) saw running, null when it had no need to
+    // look; under mtx. Lists for display use it instead of making their own.
+    std::shared_ptr<const std::vector<ProcessEntry>> lastProcesses;
 
-    // Single-cable mode. The scan runs on the maintenance thread, mostly
-    // outside `mtx` (listing audio sessions is slow-ish); scanMtx serialises it.
+    // Single-cable mode. The scan is part of the maintenance pass, mostly outside
+    // `mtx` (listing audio sessions takes a few ms).
     SingleCableConfig singleCable;
     MicPathConfig micPath;
     // What the watchdog does with the Windows defaults while the engine is
@@ -393,8 +396,6 @@ struct AudioMixerMatrix::Impl {
             micProbeError = why;
         }
     }
-    std::mutex scanMtx;
-    ComPtr<IMMDeviceEnumerator> scanEnumerator;
     std::string rulesUser, rulesFallback;
     std::string rulesLoadedFrom;
     std::filesystem::file_time_type rulesStamp{};
