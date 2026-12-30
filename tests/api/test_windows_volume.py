@@ -30,7 +30,7 @@ import os
 
 import httpx
 import pytest
-from helpers import find, read_config, state, wait_for
+from helpers import find, one_device, read_config, state, wait_for
 
 from anniaudio.sandbox import SandboxMixer
 
@@ -139,7 +139,11 @@ def test_loading_a_config_keeps_the_windows_volume(linked, render_device):
 @pytest.fixture
 def volume_device(request):
     """The device whose Windows volume the test may change."""
-    return os.environ.get("ANNI_TEST_WINDOWS_VOLUME") or request.getfixturevalue("cable_device")
+    if wanted := os.environ.get("ANNI_TEST_WINDOWS_VOLUME"):
+        return wanted
+    cable, out = (request.getfixturevalue(f) for f in ("cable_device", "render_device"))
+    # The shared sandbox may still play into `out`, and then the other is busy.
+    return out if one_device(cable, out) else cable
 
 
 def test_changes_go_both_ways(linked, volume_device):

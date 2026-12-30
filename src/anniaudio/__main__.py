@@ -20,7 +20,8 @@
 
 mixer                    the mixer UI (default; opens on the Mixer view)
 dev                      the same app, opened on the Logs view
-check [suite ...]        run the project checks headless and print a summary
+check [quick|suite ...]  run the project checks headless and print a summary
+                         (quick: about a minute, while working; without: all)
 build [engine|gui|plugin ...]          build (default: all; --no-link: plugin not reloaded)
 engine status|start|stop|restart       the live mixer and its watchdog
 gui status|start|stop|restart          the GUI
@@ -73,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "suites",
         nargs="*",
-        help="what the command works on: suite ids (check), targets (build), an action "
+        help="what the command works on: quick or suite ids (check), targets (build), an action "
         "(engine, gui), a folder name, step ids (hardware-check)",
     )
     ap.add_argument("-v", "--verbose", action="store_true", help="print full tool output")

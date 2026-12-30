@@ -20,7 +20,8 @@ other connected client (Loupedeck, CLI, a second TUI).
 .\anniaudio.bat dev              # same app, opened on the Logs view
 .\anniaudio.bat --view engine    # open on another view (mixer logs checks engine events api)
 .\anniaudio.bat --port 8851      # another mixer
-.\anniaudio.bat check            # run all checks headless (CI-style summary)
+.\anniaudio.bat check quick      # the quick check while working (about a minute)
+.\anniaudio.bat check            # the full check before a commit
 .\anniaudio.bat check api tui    # only some suites: lint build gui unit dsp api tui gui-tests
 ```
 
@@ -59,7 +60,7 @@ bottom, the running engine.
 |---|---|---|
 | `1` | Mixer | Summary cards, groups and outputs with faders and meters, routing, DSP, scenes |
 | `2` | Logs | Live mixer log with level / component / text filters, follow, pause, export, and reading `%LOCALAPPDATA%\AnniAudio\logs\mixer.log` directly when the mixer is down |
-| `3` | Checks | Run lint, build (engine and GUI), unit, DSP, API, TUI and GUI checks; per-test failures and full output; rerun failed; cancel |
+| `3` | Checks | Run lint, build (engine and GUI), unit, DSP, API, TUI and GUI checks: `c` quick check, `a` full check, `Enter` the selected one; per-test failures, what did not run and why, and full output; rerun failed; cancel |
 | `4` | Engine | Engine process info; build; start (under the watchdog, which restarts it after a crash) / stop / restart (asks first: stopping interrupts audio, and the watchdog moves a cable that is the Windows default to a real device until it is back); start a sandbox mixer |
 | `5` | Events | What became different in the mixer state, as API clients see it: a volume, a route, a device's status. Meters and measured latencies are left out |
 | `6` | API console | Send any request to the current mixer and read the pretty-printed response; snippets for common calls |

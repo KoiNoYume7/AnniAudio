@@ -193,8 +193,15 @@ class Mix:
         return json.loads(read_shared(self.sb.config_path))
 
 
+def only_in(*situations: str):
+    """Run a test in these situations only (it makes no sense in the others)."""
+    return pytest.mark.parametrize("mix", situations, indirect=True)
+
+
 @pytest.fixture(params=SITUATIONS)
 def mix(request, render_device, cable_device):
+    if request.param == "cable_output":
+        request.getfixturevalue("both_outputs")
     cfg = situation_config(request.param, render_device, cable_device)
     with (
         SandboxMixer(config=cfg, test_hooks=True) as sb,
@@ -322,7 +329,7 @@ def add_output(m: Mix, name: str) -> None:
 # -- routing ----------------------------------------------------------------------
 
 
-def test_route_a_group_to_another_output_and_back(mix):
+def test_route_a_group_to_another_output_and_back(both_outputs, mix):
     before = mix.group("Main")["outputIds"]
     add_output(mix, mix.cable)
     r = mix.api.patch("/api/groups/1", json={"outputIds": [*before, mix.cable]})
@@ -331,6 +338,14 @@ def test_route_a_group_to_another_output_and_back(mix):
     r = mix.api.patch("/api/groups/1", json={"outputIds": before})
     assert r.status_code == 200, r.text
     assert mix.group("Main")["outputIds"] == before
+
+
+@only_in("unplugged")
+def test_a_group_on_an_unplugged_output_gets_another(mix):
+    for outs in ([MISSING, mix.out], [MISSING]):  # and back
+        r = mix.api.patch("/api/groups/3", json={"outputIds": outs})
+        assert r.status_code == 200, r.text
+        assert mix.group("Ghost")["outputIds"] == outs
 
 
 def test_routing_to_unknown_outputs_is_refused_and_named(mix):
@@ -382,7 +397,7 @@ def test_output_level_and_mute(mix):
 # -- adding and removing ----------------------------------------------------------
 
 
-def test_add_and_remove_an_output(mix):
+def test_add_and_remove_an_output(both_outputs, mix):
     add_output(mix, mix.cable)
     r = mix.api.patch(
         "/api/groups/1", json={"outputIds": [*mix.group("Main")["outputIds"], mix.cable]}
@@ -396,9 +411,8 @@ def test_add_and_remove_an_output(mix):
     refused(mix, "DELETE", "/api/outputs", {"name": "zz no such output"})
 
 
+@only_in("unplugged", "old_config")
 def test_remove_an_unplugged_output(mix):
-    if not find(mix.state()["outputs"], name=MISSING):
-        pytest.skip("no unplugged output in this situation")
     r = mix.api.request("DELETE", "/api/outputs", json={"name": MISSING})
     assert r.status_code == 204, r.text
     assert MISSING not in mix.group("Main")["outputIds"]
@@ -472,17 +486,8 @@ def test_one_cable_mode(mix):
     assert r.status_code == 200 and not mix.state()["singleCable"]["enabled"]
 
 
-def test_mic_path_into_a_cable(mix, endpoints):
-    capture = next(
-        (
-            e["name"]
-            for e in endpoints
-            if not e["isRender"] and e["name"].lower() == mix.cable.lower()
-        ),
-        None,
-    )
-    if capture is None:
-        pytest.skip("the cable has no recording side")
+def test_mic_path_into_a_cable(both_outputs, mix, cable_capture):
+    capture = cable_capture
     r = mix.api.put(
         "/api/mic-path", json={"group": "Main", "output": mix.cable, "capture": capture}
     )
@@ -534,9 +539,8 @@ def test_an_old_group_cable_is_ignored_logged_and_dropped(render_device, cable_d
         assert "its own cable 'Media (Virtual Audio Cable)' is no longer used" in log
 
 
+@only_in("clean")
 def test_setting_a_group_cable_is_refused(mix):
-    if mix.situation != "clean":
-        pytest.skip("one situation is enough")
     r = refused(mix, "PATCH", "/api/groups/1", {"cable": "Line 1 (Virtual Audio Cable)"})
     assert "removed in 0.13.3" in r.json()["error"]
     r = mix.api.post("/api/groups", json={"name": "X", "cable": "Line 1 (Virtual Audio Cable)"})
@@ -546,11 +550,10 @@ def test_setting_a_group_cable_is_refused(mix):
     assert r.status_code == 200, r.text
 
 
+@only_in("cable_output")
 def test_a_group_plays_into_a_cable_as_an_output(mix):
     """Cables as outputs stay: a group playing into a cable that OBS (or any
     app) records as the group's own track; the mic path works the same way."""
-    if mix.situation != "cable_output":
-        pytest.skip("only the cable situation has a recording group")
     rec = mix.group("Rec")
     assert rec["outputIds"] == [mix.cable]
     o = find(mix.state()["outputs"], name=mix.cable)
@@ -584,9 +587,8 @@ def test_a_lost_output_comes_back_with_its_groups(mix):
     assert o["muted"] and round(o["master"]) == 0
 
 
+@only_in("clean")
 def test_the_volume_link_leaves_the_latency_alone(mix):
-    if mix.situation != "clean":
-        pytest.skip("one situation is enough")
     name = mix.out
     r = mix.api.post("/api/outputs/master", json={"name": name, "latencyMs": 60})
     assert r.status_code == 200, r.text
@@ -599,13 +601,14 @@ def test_the_volume_link_leaves_the_latency_alone(mix):
     assert find(synced(mix)["outputs"], name=name)["latencyMs"] == 60
 
 
+@only_in("clean")
 def test_adding_an_output_twice_by_part_of_its_name_is_refused(mix):
-    if mix.situation != "cable_output":
-        pytest.skip("only the cable situation has the cable as an output")
-    # A part of a name opens the device it matches: here the cable, which is
-    # already an output feeding Rec. Replacing it dropped Rec's route.
-    refused(mix, "POST", "/api/outputs", {"name": mix.cable[:-1]})
-    assert find(mix.state()["outputs"], name=mix.cable)["mixingGroups"] == 1
+    # A part of a name opens the device it matches: here one that is already an
+    # output. Replacing it dropped the routes of the groups playing there.
+    feeding = sum(mix.out in g["outputIds"] for g in mix.state()["groups"])
+    assert feeding > 0
+    refused(mix, "POST", "/api/outputs", {"name": mix.out[:-1]})
+    assert find(mix.state()["outputs"], name=mix.out)["mixingGroups"] == feeding
 
 
 def test_test_hooks_are_off_unless_asked_for(render_device):

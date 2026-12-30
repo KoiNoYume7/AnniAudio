@@ -126,7 +126,8 @@ void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels
     std::lock_guard<std::mutex> lk(sourceMutex_);
     auto& local = sources_;
 
-    const uint32_t srcCh = InputProcessor::kProcessingChannels;
+    constexpr uint32_t srcCh = InputProcessor::kProcessingChannels;
+    static_assert(srcCh == 2, "the mixing below reads stereo sources");
     static_assert(InputProcessor::kProcessingRate == DriftReader::kRate);
     static_assert(InputProcessor::kProcessingChannels == DriftReader::kChannels);
     const size_t needSamples = static_cast<size_t>(frames) * srcCh;
@@ -162,7 +163,7 @@ void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels
         ++playing;
 
         const float* src = s->srcBuf.data();
-        if (channels == 2 && srcCh == 2) {
+        if (channels == 2) {
             for (uint32_t f = 0; f < gotFrames; ++f) {
                 dst[f * 2 + 0] += src[f * 2 + 0];
                 dst[f * 2 + 1] += src[f * 2 + 1];

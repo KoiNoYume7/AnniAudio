@@ -119,6 +119,7 @@ def test_direction(api, capture_device):
     assert api.post("/api/inputs/9999/direction", json={"azimuth": 0}).status_code == 404
 
 
+@pytest.mark.slow
 def test_direction_at_knob_rate(api, out, capture_device):
     iid = add_input(api, name="Mic", source=capture_device, spatial=True).json()["id"]
     api.post("/api/groups", json={"name": "G", "inputIds": [iid], "outputIds": [out]})

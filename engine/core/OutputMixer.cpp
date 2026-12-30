@@ -600,8 +600,9 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
         }
     }
 
-    hr = renderAC_->GetBufferSize(&renderBufFrames_);
-    if (FAILED(hr) || renderBufFrames_ == 0) renderBufFrames_ = renderRate_ / 100;
+    UINT32 bufFrames = 0;
+    hr = renderAC_->GetBufferSize(&bufFrames);
+    renderBufFrames_ = checkedBufferFrames(hr, bufFrames, renderRate_);
 
     renderEvent_ = CreateEvent(nullptr, FALSE, FALSE, nullptr);
     if (!renderEvent_) {

@@ -15,7 +15,7 @@ builds, signs or installs the virtual cable driver lives in `driver/tools/`.
 |---|---|
 | `start-mixer.bat` | Launch the mixer under its watchdog (`anniaudio-engine watch`, see [BUILDING.md](BUILDING.md)) on `%APPDATA%\AnniAudio\mixers\main.json` and the default control API port (`8850`) |
 | `stop-mixer.bat` | Ask the mixer to stop (`POST /api/shutdown`; the watchdog stops with it and puts the Windows defaults on real devices), then force-stop any `anniaudio-engine.exe` still running after 10 s (autosave means state is preserved) |
-| `anniaudio.bat` | The Textual TUI (mixer + developer tools); `dev` opens on the Logs tab, `check` runs every check headless. Installs the `anniaudio` Python package on first run |
+| `anniaudio.bat` | The Textual TUI (mixer + developer tools); `dev` opens on the Logs tab, `check` runs the checks headless (`check quick`: the quick ones). Installs the `anniaudio` Python package on first run |
 | `anniaudio-gui.bat` | The GUI ([GUI.md](GUI.md)); builds it with `dotnet build gui/AnniAudio.slnx` on first start (needs the .NET 10 SDK). Arguments pass through (`--port`, `--theme`) |
 | `install-autostart.bat` | Register a Task Scheduler logon task (`AnniAudioMixer`, un-elevated, user session) so the mixer starts at logon ahead of the Run-key throttle, plus the GUI hidden in the tray if it is built; also adds an `HKCU\...\Run` entry for Task Manager visibility. Pass `uninstall` to remove everything |
 | `dev_setup.bat` | One-time developer environment bootstrap (toolchain and Python packages) |
@@ -26,6 +26,10 @@ builds, signs or installs the virtual cable driver lives in `driver/tools/`.
 |---|---|
 | `tools/license_headers.py` | `--check` lists files without the copyright/licence header; `--fix` adds it |
 | `tools/clang_format.py` | `--check` / `--fix` the engine's C++ formatting (`.clang-format`) |
+| `tools/rnnoise_model.ps1` | Download, check and unpack RNNoise's trained model (needed once before the first build) |
+| `tools/bundled_libs.py` | Look for security notices and newer releases of the libraries in `engine/third_party` |
+| `tools/mutation_check.py` | Break the code on purpose, one way at a time, and see that a test notices ([TESTING.md](TESTING.md#the-mutation-check)) |
+| `tools/engine_load.py` | Measure the engine's processor time under a fixed load ([TESTING.md](TESTING.md#measuring-the-engines-processor-time)) |
 
 ## Driver build / signing / install (`driver/tools/`)
 

@@ -1,0 +1,233 @@
+# AnniAudio - system-wide audio mixer for Windows 11
+# Copyright (C) 2026 KoiNoYume7
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The slow checks, every night on `dev` (or by hand on any branch: Actions, Night
+# run, Run workflow): does a test notice when the code is broken on purpose
+# (tools/mutation_check.py), are there memory errors (AddressSanitizer), and are
+# there security notices for the bundled libraries. GitHub mails the owner when it
+# fails. GitHub only offers and starts it if this file is on the default branch.
+
+name: Night run
+
+on:
+  schedule:
+    - cron: "17 1 * * *" # UTC
+  workflow_dispatch:
+
+concurrency:
+  group: night
+
+permissions:
+  contents: read
+
+env:
+  # What to check. At night GitHub would take the default branch; the work is on dev.
+  BRANCH: ${{ github.event_name == 'schedule' && 'dev' || github.ref }}
+  # The virtual cable's recording side has another name than its playback side.
+  ANNI_TEST_CABLE_CAPTURE: CABLE Output (VB-Audio Virtual Cable)
+  # It has two playback sides, but Windows can open only one at a time.
+  ANNI_TESTS_IN_TURN: 1
+
+jobs:
+  libraries:
+    name: Bundled libraries
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BRANCH }}
+          persist-credentials: false
+      - name: Look for security notices
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/bundled_libs.py
+
+  changed:
+    name: Anything new?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      new: ${{ steps.look.outputs.new }}
+      mark: ${{ steps.mark.outputs.key }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BRANCH }}
+          persist-credentials: false
+      # The `passed` job below leaves this mark for a commit that passed. It counts
+      # for one week: GitHub's machines and their compiler change too.
+      - id: mark
+        run: echo "key=night-passed-$(git rev-parse HEAD)-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - id: before
+        uses: actions/cache/restore@v6
+        with:
+          path: night-passed
+          key: ${{ steps.mark.outputs.key }}
+          lookup-only: true
+      # A run by hand always checks; the nightly one only what has not passed yet.
+      - id: look
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ steps.before.outputs.cache-hit }}
+        run: |
+          if [ "$EVENT" != schedule ] || [ "$BEFORE" != true ]; then
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  mutations:
+    name: Break it on purpose (${{ matrix.part }} of 4)
+    needs: changed
+    if: needs.changed.outputs.new == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    defaults:
+      run:
+        working-directory: AnniAudio
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: AnniAudio
+          ref: ${{ env.BRANCH }}
+          submodules: recursive
+          persist-credentials: false
+      # The shared Anni package is expected next to the repo (..\Anni).
+      - uses: actions/checkout@v7
+        with:
+          repository: KoiNoYume7/Anni
+          path: Anni
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: AnniAudio/pyproject.toml
+      - name: Install
+        run: python -m pip install --disable-pip-version-check -e ..\Anni -e .[dev]
+      # RNNoise's trained model is not in its repository. Its name is its checksum.
+      - uses: actions/cache@v6
+        with:
+          path: AnniAudio/engine/third_party/rnnoise/rnnoise_data-*.tar.gz
+          key: rnnoise-model-${{ hashFiles('AnniAudio/engine/third_party/rnnoise/model_version') }}
+      - name: RNNoise model data
+        shell: pwsh
+        run: tools\rnnoise_model.ps1
+      # GitHub's machines have no sound device. This installs a virtual cable
+      # (VB-CABLE, from its maker's site) on the machine, which is thrown away
+      # afterwards. If it fails, the tests that need a device say so on the run's page.
+      - name: Virtual sound device
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # 2026-12-23
+      - name: Mutation check
+        run: python tools/mutation_check.py --part ${{ matrix.part }}/4 --work ${{ runner.temp }}\mutations
+
+  memory:
+    name: Memory errors
+    needs: changed
+    if: needs.changed.outputs.new == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: AnniAudio
+    env:
+      ANNI_ENGINE: ${{ github.workspace }}\AnniAudio\build\bin\Release\anniaudio-engine.exe
+      ANNI_TEST_TIMEOUT: 60 # this engine is slower
+      # Reports go to files as well: a test does not see what an engine says while it ends.
+      ASAN_OPTIONS: log_path='${{ github.workspace }}\asan-report'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: AnniAudio
+          ref: ${{ env.BRANCH }}
+          submodules: recursive
+          persist-credentials: false
+      # The shared Anni package is expected next to the repo (..\Anni).
+      - uses: actions/checkout@v7
+        with:
+          repository: KoiNoYume7/Anni
+          path: Anni
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: AnniAudio/pyproject.toml
+      - name: Install
+        run: python -m pip install --disable-pip-version-check -e ..\Anni -e .[dev]
+      # RNNoise's trained model is not in its repository. Its name is its checksum.
+      - uses: actions/cache@v6
+        with:
+          path: AnniAudio/engine/third_party/rnnoise/rnnoise_data-*.tar.gz
+          key: rnnoise-model-${{ hashFiles('AnniAudio/engine/third_party/rnnoise/model_version') }}
+      - name: RNNoise model data
+        shell: pwsh
+        run: tools\rnnoise_model.ps1
+      # GitHub's machines have no sound device. This installs a virtual cable
+      # (VB-CABLE, from its maker's site) on the machine, which is thrown away
+      # afterwards. If it fails, the tests that need a device say so on the run's page.
+      - name: Virtual sound device
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # 2026-12-23
+      - name: Build with AddressSanitizer
+        run: |
+          cmake -B build -G "Visual Studio 17 2022" -A x64 -DANNI_ASAN=ON
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Unit tests
+        run: build\bin\Release\anniaudio-unit-tests.exe
+      - name: DSP tests
+        run: build\bin\Release\anniaudio-dsp-tests.exe
+      - name: API tests
+        run: python -m anniaudio check api
+      - name: Reports of memory errors
+        if: always()
+        shell: pwsh
+        run: |
+          $reports = Get-ChildItem "$env:GITHUB_WORKSPACE\asan-report*"
+          $reports | Get-Content
+          if ($reports) { throw "$(@($reports).Count) report(s) of memory errors" }
+      # Without a device most API tests are skipped: then this night proved little.
+      # (The step that installs it also succeeds when the driver does not start.)
+      - name: Was there a sound device?
+        if: always()
+        shell: pwsh
+        run: |
+          $devices = build\bin\Release\anniaudio-engine.exe list | Out-String
+          $devices
+          if ($devices -notmatch "RENDER.*VB-Audio" -or $devices -notmatch "CAPTURE.*VB-Audio") {
+            throw "No virtual sound device: the tests that need one did not run."
+          }
+
+  passed:
+    name: Remember this commit
+    needs: [changed, mutations, memory]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo passed > night-passed
+      - uses: actions/cache/save@v6
+        with:
+          path: night-passed
+          key: ${{ needs.changed.outputs.mark }}

@@ -145,6 +145,10 @@ ComPtr<IAudioClient> activateProcessLoopbackClient(uint32_t pid, DWORD timeoutMs
 // Fill `wfex` with the float 48 kHz stereo format used for process loopback.
 bool initProcessLoopbackFormat(WAVEFORMATEXTENSIBLE& wfex);
 
+// The answer of IAudioClient::GetBufferSize, or 10 ms if it failed or cannot be
+// true (we ask for 0.2 s at most). Memory is reserved for this many frames.
+uint32_t checkedBufferFrames(HRESULT hr, uint32_t frames, uint32_t sampleRate);
+
 // Locate a SOFA HRTF dataset. If userPath is non-empty and the file exists, it
 // is used; otherwise falls back to the bundled MIT KEMAR SOFA. The fallback
 // searches from the repo root to paths relative to the executable so tests and

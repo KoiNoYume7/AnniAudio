@@ -73,7 +73,7 @@ then wired into the pipeline in two phases: per-input positioning first (daily v
 per-output virtualization second (the Windows Sonic replacement). The engine — FFT
 overlap-add convolution on KissFFT, HRIRs from libmysofa — is shared by both.
 
-Dependencies vendored in `engine/third_party/`: **KissFFT** (BSD, FFT), **libmysofa** 1.3.3
+Dependencies vendored in `engine/third_party/`: **KissFFT** (BSD, FFT), **libmysofa** 1.3.5
 (SOFA reader), **miniz** (zlib-compatible inflate for libmysofa's gzip'd HDF5 chunks,
 avoids a full zlib build). Default dataset: **MIT KEMAR** at `assets/hrtf/mit_kemar.sofa`.
 
@@ -297,7 +297,7 @@ developer. No new features. The findings, the rules and the open decisions are i
 
 - [x] 0.13.11 Security: who may use the API; the DSP check tests the real code
 - [x] 0.13.12 Speed: builds, engine, how long the checks take
-- [ ] 0.13.13 CI (see "CI" below); a quick and a full check
+- [x] 0.13.13 CI (see "CI" below); a quick and a full check
 - [ ] 0.13.14 Safety net: crash reports, safe saving, tests with real signals,
       long-running tests
 - [ ] 0.13.15 Dead code and leftovers; the server's repeated blocks
@@ -363,20 +363,23 @@ API console) stay TUI-only.
 ### CI (safety-critical)
 Mostly 0.13.13; the long-running and signal tests are 0.13.14. On v0.13.10 a run takes
 about 8 minutes and is green, but skips 184 of 432 tests for want of audio devices.
-- [ ] Try a virtual sound device on GitHub's own machines first; then test devices
-      inside the engine (options in [POLISH-PLAN.md](POLISH-PLAN.md), K1)
+- [x] A virtual sound device on GitHub's own machines (0.13.13). It plays one output at a
+      time, so tests that need two do not run there
+- [ ] For those: test devices inside the engine (options in
+      [POLISH-PLAN.md](POLISH-PLAN.md), K1)
 - [ ] Self-hosted runner in a Hyper-V VM with a virtual cable: GitHub runners have no
       audio devices and skip the audio tests (not the author's daily PC). Only if the two
       ways above are not enough; it must never run a stranger's pull request, since
       the repository is public
-- [ ] Until then, a job summary that lists the skipped tests
+- [x] A job summary that lists the skipped tests (0.13.13)
 - [ ] Nightly soak test: 30–60 min of sandbox churn, watching for crashes, memory
       growth and lost autosaves
 - [ ] Performance budgets that fail CI (idle CPU, buffered latency, API response time)
-- [ ] ASan build of the engine and unit tests; static analysis (MSVC `/analyze` or
-      clang-tidy)
+- [x] ASan build of the engine and unit tests; static analysis (MSVC `/analyze`)
+      (0.13.13)
 - [ ] Fuzzing of API input
-- [ ] CodeQL and Dependabot
+- [x] CodeQL (0.13.13)
+- [x] The night run (mutations, memory errors, bundled libraries) and Dependabot (0.13.13)
 - [ ] Zero-flake rule: rerun a failure once and report tests that pass on retry,
       never hide them (the 0.9.1 autosave bug looked like a flaky test)
 - [ ] Branch protection on `main` requiring CI

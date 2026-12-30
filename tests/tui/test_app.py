@@ -26,6 +26,7 @@ import asyncio
 import contextlib
 
 import pytest
+from helpers import focus, until
 
 from anniaudio import routing
 from anniaudio.app import AnniAudioApp
@@ -46,14 +47,6 @@ from anniaudio.views.logs import LogFilter, parse_log_line
 from anniaudio.views.mixer import Overlay, build_rows, level_to_pct
 
 SIZE = (160, 45)
-
-
-async def until(pilot, cond, timeout=5.0):
-    for _ in range(int(timeout / 0.05)):
-        if cond():
-            return True
-        await pilot.pause(0.05)
-    raise AssertionError("condition not met in time")
 
 
 # -- pure helpers ----------------------------------------------------------------
@@ -130,7 +123,7 @@ async def test_mixer_tab_live_state(sandbox, clean, muted_output):
 
         table = app.query_one("#mx-groups", DataTable)
         await until(pilot, lambda: table.row_count == 1)
-        table.focus()
+        await focus(pilot, table)
         # +5 twice, coalesced writes, server follows
         await pilot.press("plus", "plus")
         await until(pilot, lambda: app.mixer_state.group(gid).volume == pytest.approx(50), 5)
@@ -177,7 +170,7 @@ async def test_output_master_and_cancelled_delete(sandbox, clean, muted_output):
 
         out = app.query_one("#mx-outputs", DataTable)
         await until(pilot, lambda: out.row_count == 1)
-        out.focus()
+        await focus(pilot, out)
         await pilot.press("plus")
         await until(
             pilot, lambda: app.mixer_state.output(muted_output).master == pytest.approx(5), 5
@@ -188,6 +181,24 @@ async def test_output_master_and_cancelled_delete(sandbox, clean, muted_output):
         await pilot.press("escape")  # cancel
         await pilot.pause(0.5)
         assert app.mixer_state.output(muted_output) is not None
+
+
+async def test_only_the_app_sets_the_first_focus(monkeypatch):
+    """Until 0.13.13 Textual focused some widget first and the app moved the focus
+    a moment later: a Tab pressed in between was undone."""
+    before = []
+    real = AnniAudioApp._focus_view
+
+    def focus_view(self, view):
+        before.append(self.focused)
+        real(self, view)
+
+    monkeypatch.setattr(AnniAudioApp, "_focus_view", focus_view)
+    app = AnniAudioApp(port=1, start_view="tests")
+    async with app.run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: app.focused is not None)
+        assert before == [None]
+        assert app.focused is app.query_one("#tests-table")
 
 
 async def test_sound_test_refuses_a_muted_output(sandbox, clean, muted_output, monkeypatch):
@@ -206,7 +217,7 @@ async def test_sound_test_refuses_a_muted_output(sandbox, clean, muted_output, m
 
         out = app.query_one("#mx-outputs", DataTable)
         await until(pilot, lambda: out.row_count == 1)
-        out.focus()
+        await focus(pilot, out)
         await pilot.press("T")
         await until(pilot, lambda: any("muted" in n.message for n in app._notifications))
         assert not calls
@@ -221,7 +232,7 @@ async def test_input_dsp_toggles(sandbox, clean, muted_output, capture_device):
 
         table = app.query_one("#mx-groups", DataTable)
         await until(pilot, lambda: table.row_count == 1)
-        table.focus()
+        await focus(pilot, table)
         await pilot.press("enter")  # expand
         await until(pilot, lambda: table.row_count == 2)
         await pilot.press("down")
@@ -242,7 +253,7 @@ async def test_views_navigate(sandbox, clean):
 
         logs = app.query_one(LogsView)
         await until(pilot, lambda: len(logs.entries) > 0, 8)
-        app.query_one("#mx-groups").focus()  # focus in a hidden view must not pin it
+        await focus(pilot, app.query_one("#mx-groups"))  # focus in a hidden view must not pin it
         await pilot.pause(0.1)
         for key, view in (
             ("2", "logs"),
@@ -382,7 +393,7 @@ async def test_arrow_keys_and_connect_picker(sandbox, clean, muted_output, tmp_p
 
         groups = app.query_one("#mx-groups", DataTable)
         await until(pilot, lambda: groups.row_count == 1)
-        groups.focus()
+        await focus(pilot, groups)
         await pilot.press("right", "right", "left", "shift+right")
         await until(pilot, lambda: app.mixer_state.group(gid).volume == pytest.approx(46), 5)
 
@@ -556,7 +567,7 @@ async def test_one_cable_mode_from_the_mixer(sandbox, clean, render_device):
         await until(pilot, lambda: app.connected and app.mixer_state and app.mixer_state.groups)
         view = app.query_one(MixerView)
         await until(pilot, lambda: any(e.is_render for e in view.endpoints))
-        app.query_one("#mx-groups", DataTable).focus()
+        await focus(pilot, app.query_one("#mx-groups", DataTable))
 
         await pilot.press("O")
         await until(pilot, lambda: isinstance(app.screen, PickScreen))
@@ -589,7 +600,7 @@ async def test_w_toggles_the_windows_volume_link(sandbox, clean, muted_output):
         assert o.windows_volume and not o.windows_volume_active
         out = app.query_one("#mx-outputs", DataTable)
         await until(pilot, lambda: out.row_count == 1)
-        out.focus()
+        await focus(pilot, out)
         await pilot.press("W")
         await until(pilot, lambda: not app.mixer_state.output(muted_output).windows_volume)
         await until(
@@ -654,7 +665,7 @@ async def test_l_sets_an_output_latency(sandbox, clean, muted_output):
         await until(pilot, lambda: app.mixer_state and app.mixer_state.output(muted_output))
         out = app.query_one("#mx-outputs", DataTable)
         await until(pilot, lambda: out.row_count == 1)
-        out.focus()
+        await focus(pilot, out)
         await pilot.press("L")
         await until(pilot, lambda: isinstance(app.screen, PromptScreen))
         app.screen.dismiss("30")
@@ -802,7 +813,7 @@ async def test_source_rows_have_their_own_fader(sandbox, clean, tmp_path):
 
         table = app.query_one("#mx-groups", DataTable)
         await until(pilot, lambda: table.row_count == 1)
-        table.focus()
+        await focus(pilot, table)
         await pilot.press("enter")  # expand
         await until(pilot, lambda: table.row_count == 2)
         table.move_cursor(row=1)

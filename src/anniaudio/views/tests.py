@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import subprocess
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import ClassVar
 
@@ -99,7 +100,8 @@ class ChecksView(View):
     FOCUS = "#tests-table"
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("enter", "run_selected", "Run"),
-        Binding("a", "run_all", "Run all"),
+        Binding("c", "run_quick", "Quick check"),
+        Binding("a", "run_all", "Full check"),
         Binding("r", "run_failed", "Rerun failed"),
         Binding("x", "cancel", "Cancel"),
         Binding("h", "hardware_check", "Hardware check"),
@@ -121,8 +123,9 @@ class ChecksView(View):
             classes="panel",
         )
         with Horizontal(id="tests-buttons", classes="toolbar"):
-            yield Button("Run  ⏎", id="run-selected", variant="primary")
-            yield Button("Run all  a", id="run-all")
+            yield Button("Quick check  c", id="run-quick", variant="primary")
+            yield Button("Full check  a", id="run-all")
+            yield Button("Run  ⏎", id="run-selected")
             yield Button("Rerun failed  r", id="run-failed")
             yield Button("Cancel  x", id="run-cancel", variant="error", disabled=True)
             yield Button("Hardware check  h", id="run-hardware")
@@ -130,8 +133,8 @@ class ChecksView(View):
             yield Tree("Failures", id="tests-failures", classes="panel")
             yield RichLog(id="tests-output", wrap=True, max_lines=20000, classes="panel")
         yield Static(
-            "API tests use a sandbox mixer on a free port with muted outputs; "
-            "the live mixer is never touched.",
+            "Quick check (about a minute): while working. Full check: before a commit. "
+            "Tests use a sandbox mixer with muted outputs, never the live one.",
             id="tests-hint",
             classes="hint",
         )
@@ -220,7 +223,7 @@ class ChecksView(View):
             return
         bad = res.status in (FAILED, WARNING, BLOCKED)
         tree.root.set_label(f"{run.suite.name}: {res.summary}")
-        if not res.failures:
+        if not res.failures and not res.skips:
             tree.root.add_leaf(
                 Text("nothing to show" if not bad else "see output", style=self.tones.faint)
             )
@@ -228,6 +231,12 @@ class ChecksView(View):
             node = tree.root.add(Text(f.name, style=status_style(self.tones, res.status)))
             for line in f.detail.strip().splitlines()[:60]:
                 node.add_leaf(line[:300])
+        if res.skips:
+            node = tree.root.add(
+                Text(f"{sum(res.skips.values())} did not run", style=self.tones.muted)
+            )
+            for reason, n in res.skips.items():
+                node.add_leaf(Text(f"{n} × {reason}"[:300], style=self.tones.muted))
         tree.root.expand()
         if len(res.failures) <= 3:
             for child in tree.root.children:
@@ -248,21 +257,28 @@ class ChecksView(View):
 
     # -- running -------------------------------------------------------------
     def action_run_selected(self) -> None:
-        self.start([self.selected])
+        self.start([checks.suite(self.selected)])
+
+    def action_run_quick(self) -> None:
+        self.start(checks.QUICK)
 
     def action_run_all(self) -> None:
-        self.start([s.id for s in checks.SUITES])
+        self.start(checks.SUITES)
 
     def action_run_failed(self) -> None:
-        ids = [sid for sid, r in self.runs.items() if r.status in (FAILED, CANCELLED)]
-        if not ids:
+        failed = [r.suite for r in self.runs.values() if r.status in (FAILED, CANCELLED)]
+        if not failed:
             self.app.notify("Nothing failed.")
             return
-        self.start(ids)
+        self.start(failed)
 
     @on(Button.Pressed, "#run-selected")
     def _b1(self) -> None:
         self.action_run_selected()
+
+    @on(Button.Pressed, "#run-quick")
+    def _b0(self) -> None:
+        self.action_run_quick()
 
     @on(Button.Pressed, "#run-all")
     def _b2(self) -> None:
@@ -283,18 +299,21 @@ class ChecksView(View):
     def busy(self) -> bool:
         return any(r.status == RUNNING for r in self.runs.values())
 
-    def start(self, ids: list[str]) -> None:
+    def start(self, suites: list[Suite]) -> None:
         if self.busy():
             self.app.notify("Tests are already running (x cancels).", severity="warning")
             return
-        for sid in ids:
-            run = self.runs[sid]
+        for s in suites:
+            run = self.runs[s.id]
+            run.suite = s  # the quick or the full variant
             run.status, run.result, run.output, run.duration = PENDING, None, [], 0.0
-            self.refresh_row(sid)
-        self.run_suites(ids)
+            self.refresh_row(s.id)
+        self.run_suites(suites)
 
     @work(exclusive=True, group="tests", exit_on_error=False)
-    async def run_suites(self, ids: list[str]) -> None:
+    async def run_suites(self, suites: list[Suite]) -> None:
+        ids = [s.id for s in suites]
+        started = time.monotonic()
         self.cancelled = False
         self.query_one("#run-cancel", Button).disabled = False
 
@@ -305,48 +324,54 @@ class ChecksView(View):
 
         ticker = self.set_interval(0.5, tick)
         try:
-            for sid in ids:
+            todo, done = list(suites), dict[str, str]()
+            while todo:
+                now = checks.next_suites(todo, done)
+                todo = todo[len(now) :]
                 if self.cancelled:
-                    self.runs[sid].status = CANCELLED
-                    self.refresh_row(sid)
+                    for s in now:
+                        self.runs[s.id].status = CANCELLED
+                        self.refresh_row(s.id)
                     continue
-                await self.run_one(self.runs[sid])
+                await asyncio.gather(*(self.run_one(self.runs[s.id], done) for s in now))
+                done |= {s.id: self.runs[s.id].status for s in now}
         finally:
             ticker.stop()
             self.query_one("#run-cancel", Button).disabled = True
         summary = {
             s: sum(1 for i in ids if self.runs[i].status == s)
-            for s in (PASSED, FAILED, WARNING, BLOCKED)
+            for s in (PASSED, FAILED, WARNING, BLOCKED, SKIPPED)
         }
         sev: SeverityLevel = (
             "error"
             if summary[FAILED]
             else "warning"
-            if summary[WARNING] or summary[BLOCKED]
+            if summary[WARNING] or summary[BLOCKED] or summary[SKIPPED]
             else "information"
         )
         blocked = f", {summary[BLOCKED]} blocked" if summary[BLOCKED] else ""
+        blocked += f", {summary[SKIPPED]} not run" if summary[SKIPPED] else ""
         self.app.notify(
-            f"Checks done: {summary[PASSED]} passed, {summary[FAILED]} failed, "
-            f"{summary[WARNING]} warnings{blocked}",
+            f"Checks done in {time.monotonic() - started:.0f} s: {summary[PASSED]} passed, "
+            f"{summary[FAILED]} failed, {summary[WARNING]} warnings{blocked}",
             severity=sev,
         )
 
-    async def run_one(self, run: SuiteRun) -> None:
+    async def run_one(self, run: SuiteRun, done: Mapping[str, str] | None = None) -> None:
         run.status, run.started = RUNNING, time.monotonic()
         self.refresh_row(run.suite.id)
         if self.selected == run.suite.id:
             self.show_suite(run.suite.id)
-        steps = await asyncio.to_thread(run.suite.steps)
+        steps = await asyncio.to_thread(checks.steps_for, run.suite, done or {})
         if isinstance(steps, str):
             run.result = SuiteResult(SKIPPED, steps)
             run.status = SKIPPED
         else:
             outcomes: list[StepOutcome] = []
             for batch in checks.batches(steps):
-                done = await asyncio.gather(*(self.exec_step(run, s) for s in batch))
-                outcomes += done
-                if self.cancelled or any(o.step.required and o.returncode != 0 for o in done):
+                ran = await asyncio.gather(*(self.exec_step(run, s) for s in batch))
+                outcomes += ran
+                if self.cancelled or any(o.step.required and o.returncode != 0 for o in ran):
                     break
             if self.cancelled:
                 run.status = CANCELLED

@@ -98,6 +98,7 @@ def test_missing_output_can_be_adjusted_and_removed(ghost):
     assert state["groups"][0]["outputIds"] == []
 
 
+@pytest.mark.slow
 def test_missing_devices_are_retried_without_spamming_the_log(ghost):
     # Retries back off (5 s, 10 s, ... up to a minute), so over ~7 s the
     # missing output is attempted at most twice, not every maintenance tick.

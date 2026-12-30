@@ -28,6 +28,45 @@ things fail, and it is proven by breaking the engine on purpose
   default or volume changes, silence only and only on the test cable; the live
   mixer is never touched. Details in [CLAUDE.md](../CLAUDE.md#run--verify).
 
+## Quick, full and at night
+
+| | When | What it leaves out |
+|---|---|---|
+| **Quick check** (`check quick`) | while working, one to one and a half minutes | the GUI, the TUI's screens (`test_app.py`), the files with tests that need the virtual cable, tests that wait on purpose, tests marked slow |
+| **Full check** (`check`) | before every commit; CI on every push | the night run's part |
+| **Night run** (`.github/workflows/nightly.yml`) | every night until the newest commit on `dev` has passed, and once a week anyway | |
+
+The night run breaks the code on purpose ([mutation check](#the-mutation-check)), runs
+the tests on an engine that reports memory errors (AddressSanitizer), and looks
+for security notices for the libraries in `engine/third_party`
+(`tools/bundled_libs.py`).
+
+A test that takes more than about 3 seconds gets `@pytest.mark.slow`. A file that needs
+the cable or waits over time belongs to one of the `slow_parts` in
+`src/anniaudio/checks.py`.
+
+**A test that did not run is not a pass.** Every check lists what was skipped and why,
+CI on the page of the run. With `ANNI_REQUIRE_DEVICES=1` a missing sound device is a failure. A test that
+hangs ends its check after 5 minutes, and the check names it. A test run that ends,
+however it ends, takes the engines it started with it (a Windows job, `tests/conftest.py`). A test that makes no sense in a situation is not
+generated for it (`only_in` in `test_everyday.py`), so a skip always means something
+was not checked.
+
+### Memory errors and the code analyzer
+
+Both are options of the engine build, each in a build folder of its own:
+
+```powershell
+cmake -B build-asan -G "Visual Studio 17 2022" -A x64 -DANNI_ASAN=ON      # memory errors, while running
+cmake -B build-analyze -G "Visual Studio 17 2022" -A x64 -DANNI_ANALYZE=ON # mistakes, while compiling
+cmake --build build-asan --config Release --target anniaudio-checked
+```
+
+With `ANNI_ENGINE` set to the engine in `build-asan` and `ANNI_TEST_TIMEOUT=60` (it is
+slower), `check api` runs on it. `ASAN_OPTIONS=log_path='C:\some\folder\report'` writes what
+it finds to files: a test does not see what an engine says while it ends. An analyzer
+finding in our own code is an error, in CI on every push.
+
 ## The six layers
 
 | Layer | What it catches | Where | State |
@@ -90,6 +129,7 @@ on the PC changes the result, so run it on its own.
 python tools/mutation_check.py            # all mutations (about half an hour)
 python tools/mutation_check.py --list
 python tools/mutation_check.py no-autosave
+python tools/mutation_check.py --part 1/4   # a quarter (the night run uses four machines)
 ```
 
 `tools/mutations.py` lists deliberate breakages: each one brings back a bug
@@ -100,7 +140,9 @@ a time, builds, runs its tests and undoes it. The Python package is copied
 too: a breakage in a file under `src/` (the TUI, its client and routing)
 needs no build, and the tests import the copy (`PYTHONPATH`), never the
 package the user's TUI runs from. It reports which tests caught
-each one; a breakage that survives is a hole, and the exit code is 1.
+each one; a breakage that survives is a hole, and the exit code is 1. One whose
+tests were skipped is "not checked", which is no pass either. `check lint` sees at once when a mutation no
+longer fits the code.
 
 **Every bug fix adds its mutation**: the change that brings the bug back,
 with the test that now catches it. A hole no test can catch yet is marked with

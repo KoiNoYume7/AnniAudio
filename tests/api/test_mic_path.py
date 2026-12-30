@@ -28,15 +28,6 @@ import pytest
 from helpers import find, read_config, state, wait_for
 
 
-@pytest.fixture(scope="session")
-def cable_capture(endpoints, cable_device):
-    """The recording side of cable_device (Virtual Audio Cable: the same name)."""
-    for e in endpoints:
-        if not e["isRender"] and e["name"].lower() == cable_device.lower():
-            return e["name"]
-    pytest.skip(f"no recording device named like {cable_device}")
-
-
 @pytest.fixture
 def mic_group(api):
     return api.post("/api/groups", json={"name": "Mic"}).json()["id"]

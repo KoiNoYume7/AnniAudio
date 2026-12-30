@@ -26,6 +26,49 @@ import socket
 import struct
 import time
 
+import pytest
+
+from anniaudio.sandbox import live_cable_use
+
+CABLE_HINTS = ("virtual audio cable", "vb-audio", "cable input")
+
+
+def test_cable(endpoints) -> tuple[str, str]:
+    """(the virtual cable the tests may play silence into, "") or ("", why there
+    is none). Never one the live mixer uses; one that is the Windows default only
+    if there is no other, since some tests need it not to be."""
+    renders = sorted((e for e in endpoints if e["isRender"]), key=lambda e: e["isDefault"])
+    wanted = os.environ.get("ANNI_TEST_CABLE")
+    if wanted:
+        names = [e["name"] for e in renders if e["name"] == wanted]
+    else:
+        names = [e["name"] for e in renders if any(h in e["name"].lower() for h in CABLE_HINTS)]
+    if not names:
+        return "", "no virtual cable installed (set ANNI_TEST_CABLE to use another output)"
+    used = live_cable_use()
+    free = [n for n in names if n.lower() not in used]
+    if not free:
+        return "", f"every virtual cable is in use by the live mixer: {', '.join(names)}"
+    return free[0], ""
+
+
+test_cable.__test__ = False  # not a test, whatever its name
+
+
+def one_device(a: str, b: str) -> bool:
+    """VB-CABLE's two playback sides ("Speakers" and "CABLE In 16 Ch") are one
+    device: Windows opens only one of them at a time."""
+    return all("vb-audio virtual cable" in n.lower() for n in (a, b))
+
+
+def no_device(reason: str):
+    """Skip a test for want of a sound device. Where devices are promised
+    (ANNI_REQUIRE_DEVICES=1) that is a failure: otherwise a broken virtual
+    cable would skip half the tests and stay green."""
+    if os.environ.get("ANNI_REQUIRE_DEVICES"):
+        pytest.fail(f"no device: {reason}")
+    pytest.skip(reason)
+
 
 def state(api) -> dict:
     return api.get("/api/state").json()
@@ -125,3 +168,28 @@ def wait_for(pred, timeout=3.0, interval=0.05):
         time.sleep(interval)
         val = pred()
     return val
+
+
+# -- the TUI, driven by Textual's Pilot ------------------------------------------------
+
+
+async def until(pilot, cond, timeout=5.0):
+    """Wait until cond() is true: a number of short pauses, so a slow PC gets more time."""
+    for _ in range(int(timeout / 0.05)):
+        if cond():
+            return True
+        await pilot.pause(0.05)
+    app = pilot.app
+    said = [n.message for n in app._notifications]
+    raise AssertionError(
+        f"condition not met in time; on {app.screen}, focus {app.focused}, said {said}"
+    )
+
+
+async def focus(pilot, widget):
+    """Focus a widget and wait for it, so the next key goes there. The app focuses
+    its first view by itself shortly after the start; on a slow PC that came
+    after the test's own focus and the keys went elsewhere."""
+    await until(pilot, lambda: pilot.app.focused is not None)
+    widget.focus()
+    await until(pilot, lambda: pilot.app.focused is widget)

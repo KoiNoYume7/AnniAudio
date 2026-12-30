@@ -418,8 +418,9 @@ bool InputProcessor::Impl::openEndpointCapture(const std::string& sourceHint)
         return false;
     }
 
-    hr = captureAC_->GetBufferSize(&captureBufFrames_);
-    if (FAILED(hr) || captureBufFrames_ == 0) captureBufFrames_ = captureRate_ / 100;
+    UINT32 bufFrames = 0;
+    hr = captureAC_->GetBufferSize(&bufFrames);
+    captureBufFrames_ = checkedBufferFrames(hr, bufFrames, captureRate_);
 
     ANNI_LOGI("input", "'%s' capturing %s%s: %u Hz, %u ch, %s", cfg_.name.c_str(), sourceHint.c_str(),
               captureIsLoopback_ ? " (loopback)" : "", captureRate_, captureCh_,
@@ -465,8 +466,10 @@ bool InputProcessor::Impl::openApplicationLoopback(uint32_t pid)
         return false;
     }
 
-    hr = captureAC_->GetBufferSize(&captureBufFrames_);
-    if (FAILED(hr) || captureBufFrames_ == 0) captureBufFrames_ = wfex.Format.nSamplesPerSec / 100;
+    // Not GetBufferSize: on Windows Server 2022 it reports success here and
+    // returns memory nobody has written (found with AddressSanitizer), so the
+    // engine asked for gigabytes. Room for two of Windows' 10 ms packets.
+    captureBufFrames_ = wfex.Format.nSamplesPerSec / 50;
 
     captureCh_ = wfex.Format.nChannels;
     captureRate_ = wfex.Format.nSamplesPerSec;

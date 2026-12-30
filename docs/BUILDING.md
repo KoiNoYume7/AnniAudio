@@ -38,16 +38,11 @@ If Anni lives somewhere else, set `ANNI_ROOT` to its folder; `anniaudio.bat`,
 
 ### RNNoise model data
 
-The RNNoise weights are not in git. Download the model named in
-`engine/third_party/rnnoise/model_version` once:
+The RNNoise weights are not in git. This downloads the model named in
+`engine/third_party/rnnoise/model_version`, checks it and unpacks it (once):
 
 ```powershell
-cd engine\third_party\rnnoise
-$hash = (Get-Content model_version -Raw).Trim()
-curl.exe -L -O "https://media.xiph.org/rnnoise/models/rnnoise_data-$hash.tar.gz"
-(Get-FileHash "rnnoise_data-$hash.tar.gz" -Algorithm SHA256).Hash -eq $hash   # True
-tar -xzf "rnnoise_data-$hash.tar.gz"
-cd ..\..\..
+.\tools\rnnoise_model.ps1
 ```
 
 ## Engine
@@ -135,11 +130,21 @@ py -m venv .venv --system-site-packages
 ## Checks
 
 What the tests are for, their rules and the gaps: [TESTING.md](TESTING.md).
-`.\anniaudio.bat check` runs every check headless and prints a summary:
+There are two sizes, on the command line and in the TUI's Checks view:
+
+| | When | What |
+|---|---|---|
+| **Quick:** `.\anniaudio.bat check quick` (`c`) | while working, one to one and a half minutes | lint, engine build, unit and DSP tests, the fast API and TUI tests |
+| **Full:** `.\anniaudio.bat check` (`a`) | before a commit, 5 to 8 minutes | everything |
+
+After a change to the engine, both take as much longer as building it takes. The quick check
+leaves out the GUI, the TUI's screens (`test_app.py`), the files with tests that need
+the virtual cable, tests that wait on purpose, and those marked `@pytest.mark.slow`;
+its result says so. The suites:
 
 | Suite | What runs |
 |---|---|
-| `lint` | ruff (lint + format), mypy `--strict` on `src/`, licence headers, clang-format |
+| `lint` | ruff (lint + format), mypy `--strict` on `src/`, licence headers, clang-format, `tests/test_project.py` and `tests/test_tools.py` |
 | `build` | `cmake --build` of the engine, `anniaudioctl`, the unit and the DSP tests |
 | `gui` | `dotnet build gui/AnniAudio.slnx`: the GUI, the shared C# client and its tests |
 | `unit` | builds and runs `anniaudio-unit-tests.exe` |
@@ -152,6 +157,8 @@ The API and TUI tests run in parts at the same time (0.13.12), each with its own
 sandbox mixer. Tests that need the virtual cable stay in one part, because they
 share it. Which files go where: `parts` and `alone` in `src/anniaudio/checks.py`; a
 new test file runs without being listed. A part that ends without a report fails.
+
+A check says which tests did not run, and why ("19 not run: ..."; since 0.13.13).
 
 A result is `ok`, `warn`, `FAIL`, `skip` or `BLKD` (blocked, 0.13.9): the
 build could not finish because a running program holds its output (the mixer
@@ -200,18 +207,31 @@ Add a test with `TEST_CASE("name") { CHECK(...); }` from `UnitTest.hpp` in a new
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every push and pull request, on a hosted
-Windows runner with Anni checked out next to the repo:
+`.github/workflows/ci.yml` runs on every push and pull request, on GitHub's
+Windows machines, as jobs that run at the same time:
 
-- **Lint**: ruff, mypy, licence headers and the project consistency tests.
-- **Engine build and tests**: downloads and verifies the RNNoise model, checks
-  C++ formatting (clang-format pinned to 19.1.5), builds the engine, runs the
-  unit and DSP tests, builds the GUI (.NET 10), then the API, TUI and GUI suites against
-  sandbox mixers.
+| Job | What |
+|---|---|
+| Lint | `check lint` (clang-format pinned to 19.1.5) |
+| Engine | builds everything, runs the unit and DSP tests, hands the programs to the test jobs |
+| Code analyzer | builds with Microsoft's `/analyze`; a finding in our own code fails |
+| Loupedeck plugin | builds it against a stand-in for Logi's `PluginApi.dll` (`integrations/loupedeck/stub`) |
+| API tests, TUI tests, GUI and its tests | `check api`, `check tui`, `check gui gui-tests` on the engine from the Engine job |
 
-The runner has no audio devices, so device-dependent tests are skipped there:
-run `.\anniaudio.bat check` locally before committing. The Loupedeck plugin and
-the driver are not built in CI (they need the Logi Plugin Service and the WDK).
+Each test job installs a virtual sound device first (VB-CABLE; GitHub's machines have
+none) and lists on the run's page (Actions, the run, Summary) what did not run and why.
+The cable can play only one output at a time, so the tests run one after another there
+(`ANNI_TESTS_IN_TURN`), and those that need two outputs at once are listed as not run.
+
+| Other workflow | When | What |
+|---|---|---|
+| `nightly.yml` | at night, or by hand | the mutation check, the tests on an engine that reports memory errors, security notices for the bundled libraries |
+| `codeql.yml` | every push, and Mondays | GitHub's security scan; findings in the Security tab |
+| `dependabot.yml` | monthly | proposes updates of packages and actions as pull requests against `dev` |
+
+GitHub starts timed runs, their "Run workflow" button and Dependabot only from the files
+on the repository's **default branch**. That is `dev` since 2026-12-30. The night run
+checks `dev` even if that changes. The driver is not built in CI (it needs the WDK).
 
 ## GUI
 

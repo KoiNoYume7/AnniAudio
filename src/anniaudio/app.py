@@ -38,6 +38,7 @@ from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.notifications import SeverityLevel
 from textual.reactive import reactive
+from textual.screen import Screen
 from textual.theme import Theme
 from textual.widgets import ContentSwitcher, Footer, Static
 
@@ -70,6 +71,14 @@ VIEW_IDS = tuple(v.id for v in VIEWS)
 #: Health answers missed in a row (every 2 s) before a mixer whose state stream
 #: still runs is shown as not running.
 HEALTH_MISSES = 3
+
+
+class MainScreen(Screen[None]):
+    """Without Textual's own first focus: it goes to any widget, even in a hidden
+    view, and _focus_view then moved it once more, on a slow start after the
+    user had already pressed Tab."""
+
+    AUTO_FOCUS = ""
 
 
 class AnniAudioApp(AnniApp):
@@ -195,6 +204,9 @@ class AnniAudioApp(AnniApp):
         side.update(out)
 
     # -- navigation ----------------------------------------------------------
+    def get_default_screen(self) -> Screen[None]:
+        return MainScreen(id="_default")
+
     @property
     def current_view(self) -> str | None:
         return self.query_one("#views", ContentSwitcher).current

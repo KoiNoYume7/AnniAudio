@@ -51,6 +51,7 @@ def test_autosave_is_debounced_and_atomic(api, sandbox):
     assert not list(sandbox.config_path.parent.glob("*.tmp"))
 
 
+@pytest.mark.slow
 def test_autosave_retries_when_the_file_is_held_open(api, sandbox):
     """Another program holding the config open (a virus scanner, a backup
     tool) makes Windows refuse the save. The change must not be lost: the

@@ -37,6 +37,10 @@ it; add `-p:LinkPlugin=false` to build without touching the service. It needs
 **.NET 10 SDK**: the service now runs on .NET 10, and its
 `PluginApi.dll` can no longer be referenced from a .NET 8 plugin (error CS1705).
 
+CI has no Logi Plugin Service. It builds the plugin against `stub/`, a stand-in with
+only the parts of the interface the plugin uses. When the plugin uses something new,
+add it there too.
+
 ## Verify load
 
 Check `%LOCALAPPDATA%\Logi\LogiPluginService\Logs\plugin_logs\AnniAudioMixer.log`.

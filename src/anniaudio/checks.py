@@ -22,19 +22,30 @@ Each Suite expands to one or more Steps (a command line). After the steps run,
 the suite turns their exit codes and output into a SuiteResult with
 per-test failures where the tool provides them (pytest via JUnit XML).
 Nothing here touches the live mixer: API tests run against a sandbox.
+
+Two selections: the quick check (`QUICK`, about a minute, while working) and the
+full one (`SUITES`, before a commit, and in CI). Quick leaves out the GUI, the
+tests marked `slow` and those that need the test cable.
 """
 
 from __future__ import annotations
 
+import html
 import os
 import re
+import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar
+
+from anni.console import ensure_utf8_output
 
 from .paths import build_dir, repo_root
 
@@ -103,12 +114,15 @@ class SuiteResult:
     summary: str
     failures: list[Failure] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
+    skips: dict[str, int] = field(default_factory=dict)  # why tests did not run: how many
+    not_run: list[str] = field(default_factory=list)  # steps that could not run at all
 
 
 class Suite:
     id = ""
     name = ""
     description = ""
+    quick = False  # the quick check's smaller variant
 
     def steps(self) -> list[Step] | str:
         """The commands to run, or a string explaining why the suite is skipped."""
@@ -136,10 +150,15 @@ def _release_exe(name: str) -> Path:
 class PythonLint(Suite):
     id = "lint"
     name = "Lint"
-    description = "ruff (lint + format), mypy --strict, licence headers, clang-format"
+    description = "ruff, mypy --strict, licence headers, clang-format, project files and tools"
 
     #: Each step and the module it needs; a missing module is a warning, not a failure.
-    TOOLS: ClassVar[dict[str, str]] = {"ruff check": "ruff", "ruff format": "ruff", "mypy": "mypy"}
+    TOOLS: ClassVar[dict[str, str]] = {
+        "ruff check": "ruff",
+        "ruff format": "ruff",
+        "mypy": "mypy",
+        "project tests": "pytest",
+    }
 
     def steps(self) -> list[Step]:
         root = repo_root()
@@ -153,6 +172,14 @@ class PythonLint(Suite):
             Step("mypy", [py, "-m", "mypy"], root),
             Step("licence headers", [py, str(tools / "license_headers.py"), "--check"], root),
             Step("clang-format", [py, str(tools / "clang_format.py"), "--check"], root),
+            Step(
+                "project tests",
+                [
+                    *(py, "-m", "pytest", "-q", "--color=no", "-p", "no:cacheprovider"),
+                    *("tests/test_project.py", "tests/test_tools.py"),
+                ],
+                root,
+            ),
         ]
 
     def evaluate(self, outcomes: list[StepOutcome]) -> SuiteResult:
@@ -168,6 +195,10 @@ class PythonLint(Suite):
                 notes.append("clang-format not found")
                 continue
             if o.returncode == 0:
+                continue
+            if name == "project tests":  # pytest names the failed tests at the end
+                bad = re.findall(r"^(?:FAILED|ERROR) (\S+)", o.output, re.M)
+                failures += [Failure(f"{name}: {b}", _tail(o.output)) for b in bad or ["pytest"]]
                 continue
             lines = [ln for ln in o.output.splitlines() if ln.strip()]
             # "path:line:col: message" (ruff, mypy) or "path: message" (headers, format)
@@ -185,7 +216,7 @@ class PythonLint(Suite):
         if failures:
             return SuiteResult(FAILED, f"{len(failures)} issue(s)", failures)
         summary = "no issues" + (f" ({', '.join(notes)})" if notes else "")
-        return SuiteResult(WARNING if notes else PASSED, summary)
+        return SuiteResult(WARNING if notes else PASSED, summary, not_run=notes)
 
 
 def cmake_build(targets: list[str]) -> Step | str:
@@ -237,13 +268,9 @@ class BuildMixer(Suite):
     id = "build"
     name = "Build mixer"
     description = "cmake --build (engine, anniaudioctl, unit and DSP tests, test helper; Release)"
-    TARGETS: ClassVar[list[str]] = [
-        "anniaudio-engine",
-        "anniaudioctl",
-        "anniaudio-unit-tests",
-        "anniaudio-dsp-tests",
-        "anniaudio-silent-player",
-    ]
+    # One target for all of them (engine/CMakeLists.txt): each one named here
+    # starts MSBuild again.
+    TARGETS: ClassVar[list[str]] = ["anniaudio-checked"]
 
     def steps(self) -> list[Step] | str:
         step = cmake_build(self.TARGETS)
@@ -319,15 +346,17 @@ class CppTests(Suite):
         return [build, Step(self.program, [str(_release_exe(self.program))], repo_root())]
 
     def evaluate(self, outcomes: list[StepOutcome]) -> SuiteResult:
-        built = evaluate_build(outcomes[0])
-        if built.status in (FAILED, BLOCKED):
-            return SuiteResult(FAILED, f"does not build: {built.summary}", built.failures)
-        lines = outcomes[1].output.splitlines()
+        if outcomes[0].step.required:  # not when "Build mixer" just built it
+            built = evaluate_build(outcomes[0])
+            if built.status in (FAILED, BLOCKED):
+                return SuiteResult(FAILED, f"does not build: {built.summary}", built.failures)
+        ran = outcomes[-1]
+        lines = ran.output.splitlines()
         summary = next((ln.strip() for ln in reversed(lines) if "test(s)" in ln), "no result")
-        if outcomes[1].returncode == 0:
+        if ran.returncode == 0:
             return SuiteResult(PASSED, summary)
         fails = [ln for ln in lines if "FAIL" in ln or "failed" in ln]
-        detail = "\n".join(fails) or _tail(outcomes[1].output)
+        detail = "\n".join(fails) or _tail(ran.output)
         return SuiteResult(FAILED, summary, [Failure(self.program, detail)])
 
 
@@ -350,17 +379,26 @@ class PytestSuite(Suite):
     each part in its own process with its own sandbox mixer. Whatever is in no
     part belongs to the rest, so a new test file is never left out. Files that
     need the same device (the test cable) stay in one part; those in `alone`
-    use short fixed waits that a busy PC could upset, and run last, on their own."""
+    use short fixed waits that a busy PC could upset, and run last, on their own.
+    The quick check leaves out `alone`, the `slow_parts` and tests marked slow."""
 
     paths: tuple[str, ...] = ()
     parts: ClassVar[dict[str, tuple[str, ...]]] = {}
+    slow_parts: tuple[str, ...] = ()
     alone: tuple[str, ...] = ()
+    left_out = ""  # what the quick check does not run, in words
+
+    def __init__(self, quick: bool = False) -> None:
+        self.quick = quick
 
     def _pytest(self, name: str, args: list[str], together: bool) -> Step:
         xml = Path(tempfile.gettempdir()) / f"anniaudio-{self.id}-{name}-junit.xml"
         xml.unlink(missing_ok=True)
-        argv = [sys.executable, "-m", "pytest", *args, "-q", "--color=no"]
+        # -v names each test before it runs: the last one named is the one that hangs.
+        argv = [sys.executable, "-m", "pytest", *args, "-v", "--color=no"]
         argv += ["-p", "no:cacheprovider", f"--junitxml={xml}"]
+        if self.quick:
+            argv += ["-m", "not slow"]
         env = {"PYTHONIOENCODING": "utf-8"}
         return Step(f"pytest ({name})", argv, repo_root(), env, xml, together=together)
 
@@ -370,15 +408,22 @@ class PytestSuite(Suite):
 
         listed = [f for names in self.parts.values() for f in files(names)] + files(self.alone)
         rest = [*self.paths, *(f"--ignore={f}" for f in listed)]
-        steps = [self._pytest(n, files(names), True) for n, names in self.parts.items()]
-        steps.append(self._pytest("rest" if listed else "all", rest, True))
-        if self.alone:
+        # CI's virtual sound device plays one output at a time: no parts at once.
+        together = not os.environ.get("ANNI_TESTS_IN_TURN")
+        steps = [
+            self._pytest(n, files(names), together)
+            for n, names in self.parts.items()
+            if not (self.quick and n in self.slow_parts)
+        ]
+        steps.append(self._pytest("rest" if listed else "all", rest, together))
+        if self.alone and not self.quick:
             steps.append(self._pytest("alone", files(self.alone), False))
         return steps
 
     def evaluate(self, outcomes: list[StepOutcome]) -> SuiteResult:
         counts = {"passed": 0, "failed": 0, "skipped": 0}
         failures: list[Failure] = []
+        skips: Counter[str] = Counter()
         for o in outcomes:
             if "No module named pytest" in o.output:
                 return SuiteResult(SKIPPED, "pytest not installed (pip install -e .[dev])")
@@ -386,22 +431,32 @@ class PytestSuite(Suite):
             if xml and xml.exists():
                 part = parse_junit(xml, o)
             else:
-                problem = Failure(o.step.name, _tail(o.output))
+                # The run ended early. A test that hangs is ended by faulthandler
+                # (pyproject.toml), which adds where it was, innermost first.
+                before, hung, where = o.output.partition("Timeout (")
+                named = re.findall(r"^\S+\.py::.+", before, re.M)
+                if hung and named:
+                    problem = Failure(f"{named[-1].strip()} hangs", (hung + where)[:1500])
+                else:
+                    problem = Failure(o.step.name, _tail(o.output))
                 part = SuiteResult(FAILED, "pytest produced no report", [problem])
             if part.status == FAILED and not part.counts.get("failed"):
                 counts["failed"] += 1  # it broke without a failed test: never green
             for k, n in part.counts.items():
                 counts[k] += n
             failures += part.failures
+            skips.update(part.skips)
         summary = ", ".join(f"{n} {k}" for k, n in counts.items() if n or k == "passed")
-        if counts["failed"]:
-            return SuiteResult(FAILED, summary, failures, counts)
-        return SuiteResult(PASSED if counts["passed"] else SKIPPED, summary, failures, counts)
+        if self.quick:
+            summary += f" (quick: without {self.left_out})"
+        status = FAILED if counts["failed"] else PASSED if counts["passed"] else SKIPPED
+        return SuiteResult(status, summary, failures, counts, dict(skips.most_common()))
 
 
 def parse_junit(xml: Path, outcome: StepOutcome) -> SuiteResult:
     counts = {"passed": 0, "failed": 0, "skipped": 0}
     failures: list[Failure] = []
+    skips: Counter[str] = Counter()
     root = ET.parse(xml).getroot()
     for case in root.iter("testcase"):
         name = f"{case.get('classname', '').split('.')[-1]}::{case.get('name')}"
@@ -409,8 +464,9 @@ def parse_junit(xml: Path, outcome: StepOutcome) -> SuiteResult:
         if bad is not None:
             counts["failed"] += 1
             failures.append(Failure(name, (bad.get("message") or "") + "\n\n" + (bad.text or "")))
-        elif case.find("skipped") is not None:
+        elif (skipped := case.find("skipped")) is not None:
             counts["skipped"] += 1
+            skips[skipped.get("message") or "no reason given"] += 1
         else:
             counts["passed"] += 1
     summary = f"{counts['passed']} passed"
@@ -421,8 +477,9 @@ def parse_junit(xml: Path, outcome: StepOutcome) -> SuiteResult:
     if counts["failed"] or (outcome.returncode not in (0, 5) and not failures):
         if not failures:
             failures.append(Failure("pytest", _tail(outcome.output)))
-        return SuiteResult(FAILED, summary, failures, counts)
-    return SuiteResult(PASSED if counts["passed"] else SKIPPED, summary, failures, counts)
+        return SuiteResult(FAILED, summary, failures, counts, dict(skips))
+    status = PASSED if counts["passed"] else SKIPPED
+    return SuiteResult(status, summary, failures, counts, dict(skips))
 
 
 def _older(program: Path, sources: Iterable[Path]) -> bool:
@@ -482,7 +539,15 @@ class ApiTests(PytestSuite):
             "test_windows_volume.py",
         ),
         "over time": ("test_over_time.py", "test_watchdog.py"),
+        "requests": (
+            "test_access.py",
+            "test_app_inputs.py",
+            "test_robustness.py",
+            "test_streams.py",
+        ),
     }
+    slow_parts: tuple[str, ...] = ("cable", "over time")
+    left_out = "the files with cable tests, tests over time, slow tests"
 
     def steps(self) -> list[Step] | str:
         from .paths import engine_path
@@ -509,6 +574,8 @@ class TuiTests(PytestSuite):
     description = "Python client and Textual app tests"
     paths = ("tests/tui",)
     parts: ClassVar[dict[str, tuple[str, ...]]] = {"app": ("test_app.py",)}
+    slow_parts = ("app",)
+    left_out = "the app's screens, slow tests"
     alone = ("test_speed.py",)
 
 
@@ -518,6 +585,7 @@ class GuiTests(ApiTests):
     description = "GUI window (rendered off-screen) and the C# client against a sandbox mixer"
     paths = ("tests/gui",)
     parts: ClassVar[dict[str, tuple[str, ...]]] = {}
+    slow_parts = ()
 
     def evaluate(self, outcomes: list[StepOutcome]) -> SuiteResult:
         result = super().evaluate(outcomes)
@@ -539,8 +607,51 @@ SUITES: list[Suite] = [
 ]
 
 
+QUICK: list[Suite] = [
+    PythonLint(),
+    BuildMixer(),
+    UnitTests(),
+    DspTests(),
+    ApiTests(quick=True),
+    TuiTests(quick=True),
+]
+
+# Neighbours that may run at the same time. The full check keeps the API and
+# TUI tests apart: their parts already keep the PC busy.
+TOGETHER = (("lint", "build"), ("unit", "dsp"))
+TOGETHER_QUICK = (("lint", "build"), ("unit", "dsp", "api", "tui"))
+
+
 def suite(suite_id: str) -> Suite:
     return next(s for s in SUITES if s.id == suite_id)
+
+
+def built(done: Mapping[str, str]) -> bool:
+    """The check "Build mixer" went through earlier in this run (`done`: suite id to status)."""
+    return done.get("build") in (PASSED, WARNING)
+
+
+def next_suites(todo: list[Suite], done: Mapping[str, str]) -> list[Suite]:
+    """The suites at the front of `todo` that run now, at the same time."""
+    first = todo[0]
+    groups = TOGETHER_QUICK if any(s.quick for s in todo) else TOGETHER
+    group = next((g for g in groups if first.id in g), (first.id,))
+    if "unit" in group and not built(done):
+        return [first]  # each builds its own program: never two builds in one folder
+    out: list[Suite] = []
+    for s in todo:
+        if s.id not in group:
+            break
+        out.append(s)
+    return out
+
+
+def steps_for(s: Suite, done: Mapping[str, str]) -> list[Step] | str:
+    """The suite's steps, without building again what this run has just built."""
+    steps = s.steps()
+    if isinstance(s, CppTests) and isinstance(steps, list) and built(done):
+        return [st for st in steps if not st.required]
+    return steps
 
 
 def step_env(step: Step) -> dict[str, str]:
@@ -549,52 +660,103 @@ def step_env(step: Step) -> dict[str, str]:
 
 # -- command-line runner (`python -m anniaudio check`) --------------------
 
+ICONS = {PASSED: "ok  ", FAILED: "FAIL", WARNING: "warn", SKIPPED: "skip", BLOCKED: "BLKD"}
+
+
+def _run_step(st: Step) -> StepOutcome:
+    p = subprocess.run(
+        st.argv,
+        cwd=st.cwd,
+        env=step_env(st),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    return StepOutcome(st, p.returncode, p.stdout + p.stderr)
+
+
+def run_suite(s: Suite, done: Mapping[str, str], verbose: bool = False) -> SuiteResult:
+    steps = steps_for(s, done)
+    if isinstance(steps, str):
+        return SuiteResult(SKIPPED, steps)
+    outcomes: list[StepOutcome] = []
+    for batch in batches(steps):
+        with ThreadPoolExecutor(len(batch)) as pool:
+            ran = list(pool.map(_run_step, batch))
+        outcomes += ran
+        if verbose:
+            print("".join(o.output for o in ran))
+        if any(o.step.required and o.returncode != 0 for o in ran):
+            break
+    return s.evaluate(outcomes)
+
+
+def summary_markdown(results: list[tuple[Suite, SuiteResult, float]]) -> str:
+    """The results as a page for a CI run: what failed, and what did not run and why."""
+    lines = ["| Check | Result | Details | Time |", "|---|---|---|---|"]
+    lines += [f"| {s.name} | {r.status} | {r.summary} | {t:.0f} s |" for s, r, t in results]
+    for s, r, _ in results:
+        if r.status == FAILED:
+            lines += ["", f"### {s.name}: failed", ""]
+            for f in r.failures[:20]:
+                text = f.detail.strip().replace("`" * 3, "'" * 3)[-6000:]
+                lines += [f"<details><summary>{html.escape(f.name)}</summary>", ""]
+                lines += ["```text", text, "```", "", "</details>", ""]
+        if r.skips:
+            lines += ["", f"### {s.name}: {sum(r.skips.values())} tests did not run", ""]
+            lines += [f"- {n} × {reason}" for reason, n in r.skips.items()]
+    return "\n".join(lines) + "\n\n"
+
 
 def run_cli(ids: list[str] | None = None, verbose: bool = False) -> int:
-    import subprocess
-    import time
-    from concurrent.futures import ThreadPoolExecutor
+    """`check`: everything; `check quick`; or the suites named."""
+    ensure_utf8_output()  # a failure's text may hold any character
+    ids = ids or []
+    quick = ids == ["quick"]
+    unknown = [] if quick else sorted(set(ids) - {s.id for s in SUITES})
+    if unknown:
+        names = ", ".join(s.id for s in SUITES)
+        print(f"unknown check(s): {', '.join(unknown)} (quick, or any of: {names})")
+        return 2
+    todo = list(QUICK) if quick else [s for s in SUITES if not ids or s.id in ids]
+    done: dict[str, str] = {}
+    results: list[tuple[Suite, SuiteResult, float]] = []
+    start = time.monotonic()
+    # Without its tools a suite cannot run. In a check of everything on a PC that
+    # is a note; asked for by name, or in CI, it is a check that did not happen.
+    must_run = bool(ids and not quick) or bool(os.environ.get("CI"))
 
-    def run(st: Step) -> StepOutcome:
-        p = subprocess.run(
-            st.argv,
-            cwd=st.cwd,
-            env=step_env(st),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        return StepOutcome(st, p.returncode, p.stdout + p.stderr)
-
-    selected = [s for s in SUITES if not ids or s.id in ids]
-    worst = 0
-    icons = {PASSED: "ok  ", FAILED: "FAIL", WARNING: "warn", SKIPPED: "skip", BLOCKED: "BLKD"}
-    for s in selected:
+    def timed(s: Suite) -> tuple[Suite, SuiteResult, float]:
         t0 = time.monotonic()
-        steps = s.steps()
-        if isinstance(steps, str):
-            result = SuiteResult(SKIPPED, steps)
-        else:
-            outcomes = []
-            for batch in batches(steps):
-                with ThreadPoolExecutor(len(batch)) as pool:
-                    done = list(pool.map(run, batch))
-                outcomes += done
-                if verbose:
-                    print("".join(o.output for o in done))
-                if any(o.step.required and o.returncode != 0 for o in done):
-                    break
-            result = s.evaluate(outcomes)
-        print(
-            f"[{icons.get(result.status, result.status)}] {s.name:<12} {result.summary}  "
-            f"({time.monotonic() - t0:.1f}s)"
-        )
-        for f in result.failures[:20]:
-            if result.status == FAILED:
-                print(f"       - {f.name}")
-                for line in f.detail.strip().splitlines()[:8]:
-                    print(f"           {line}")
-        if result.status in (FAILED, BLOCKED):
-            worst = 1  # blocked was not checked either
-    return worst
+        return s, run_suite(s, done, verbose), time.monotonic() - t0
+
+    while todo:
+        now = next_suites(todo, done)
+        todo = todo[len(now) :]
+        with ThreadPoolExecutor(len(now)) as pool:
+            for s, result, took in pool.map(timed, now):
+                results.append((s, result, took))
+                icon = ICONS.get(result.status, result.status)
+                print(f"[{icon}] {s.name:<12} {result.summary}  ({took:.1f}s)", flush=True)
+                for f in result.failures[:20] if result.status == FAILED else []:
+                    print(f"       - {f.name}")
+                    # Whoever reads a CI log cannot run the test again to see the rest.
+                    for line in f.detail.strip().splitlines()[: 80 if os.environ.get("CI") else 8]:
+                        print(f"           {line}")
+                for reason, n in result.skips.items():
+                    print(f"       {n} not run: {reason}")
+        done |= {s.id: r.status for s, r, _ in results}
+    skipped = [s.name for s, r, _ in results if r.status == SKIPPED or r.not_run]
+    bad = [s.name for s, r, _ in results if r.status in (FAILED, BLOCKED)]
+    if must_run:
+        bad += skipped
+    if len(results) > 1:
+        verdict = f"not ok: {', '.join(bad)}" if bad else "ok"
+        if skipped and not must_run:
+            verdict += f", but not checked: {', '.join(skipped)}"
+        print(f"{'quick check' if quick else 'check'}: {verdict} ({time.monotonic() - start:.0f}s)")
+    if page := os.environ.get("GITHUB_STEP_SUMMARY"):  # shown on the run's page
+        with Path(page).open("a", encoding="utf-8") as out:
+            out.write(summary_markdown(results))
+    return 1 if bad else 0  # blocked was not checked either

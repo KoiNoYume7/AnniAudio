@@ -29,6 +29,8 @@ from datetime import datetime
 from pathlib import Path
 
 import httpx
+import pytest
+from helpers import until
 
 from anniaudio.app import AnniAudioApp
 from anniaudio.client import MixerClient
@@ -282,14 +284,7 @@ async def test_the_watcher_sees_an_output_unplugged_and_back(render_device):
 SIZE = (160, 45)
 
 
-async def until(pilot, cond, timeout=5.0):
-    for _ in range(int(timeout / 0.05)):
-        if cond():
-            return True
-        await pilot.pause(0.05)
-    raise AssertionError("condition not met in time")
-
-
+@pytest.mark.slow
 async def test_the_hardware_check_screen_skips_and_writes_a_report(
     sandbox, clean, tmp_path, monkeypatch
 ):
@@ -315,6 +310,7 @@ async def test_the_hardware_check_screen_skips_and_writes_a_report(
         await until(pilot, lambda: not isinstance(app.screen, HardwareCheckScreen))
 
 
+@pytest.mark.slow
 async def test_the_engine_view_opens_folders_and_restarts_the_tui(sandbox, tmp_path, monkeypatch):
     from anniaudio import devtools
     from anniaudio.__main__ import RESTART

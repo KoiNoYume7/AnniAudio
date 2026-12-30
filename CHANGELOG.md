@@ -16,6 +16,53 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.13] - unreleased
+
+The checks: a quick one for daily work, and a CI that says what it did not check. The
+mixer itself works as before.
+
+### Added
+- **A quick check** for while you work: `c` in the Checks view, or
+  `anniaudio.bat check quick`: 80 s instead of 5 to 8 minutes. The full check (`a`,
+  or `check`) stays the one before a commit.
+- **Every check says what did not run, and why**, in the Checks view, on the command
+  line and on the page of a CI run. In CI, 185 of 457 tests were skipped for want of a
+  sound device, and all you saw was a green tick.
+- CI installs a virtual sound device (VB-CABLE, a free virtual cable), so most tests that need one
+  run there. The page of the run shows which did not.
+- A test that hangs ends its check after 5 minutes, which then names it.
+- CI also builds the Loupedeck plugin (against a small stand-in for Logi's library) and
+  runs Microsoft's code analyzer on the engine.
+- A night run: it breaks the code on purpose to see that a test notices, runs the tests on
+  an engine that reports memory errors, and looks for security notices for the
+  libraries copied into the engine (`tools/bundled_libs.py`).
+- GitHub's security scan (CodeQL), and monthly update proposals (Dependabot).
+- `tools/rnnoise_model.ps1` downloads the noise suppression model for a first build.
+
+### Changed
+- CI runs as separate jobs at the same time instead of one long one.
+- A build with nothing to do takes 12 s instead of 43, which every check waited for. `unit`
+  and `dsp` no longer build again what the same check has just built.
+
+### Fixed
+- **On an older Windows, connecting an app could end the engine.** Asked for the size of its
+  recording buffer, Windows Server 2022 answers "success" and returns garbage, and the
+  engine then asked for up to 12 GB of memory. It no longer asks. Windows 11 answers
+  correctly. Found by the memory checker on its first run in CI.
+- `check` with a misspelt name ran nothing and reported success. So did a check that
+  could not run for want of its tools, when asked for by name or in CI.
+- The TUI moved the focus twice at its start, so on a slow PC a Tab pressed right then was
+  undone.
+- A test run that is ended in the middle takes its engines with it. A failure's text can
+  hold any character without ending the check.
+- The few places where the engine ignored an error from Windows while setting up
+  (found by the analyzer; none had caused a problem).
+
+### Security
+- The bundled libraries were looked up for the first time. cpp-httplib 0.48.0 and KISS FFT
+  have six known holes; none is in a part AnniAudio uses (reasons in
+  `tools/bundled_libs.py`).
+
 ## [0.13.12] - unreleased
 
 Speed: builds, the engine and the checks. Nothing sounds or works differently.

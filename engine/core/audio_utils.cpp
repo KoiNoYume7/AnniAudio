@@ -268,7 +268,10 @@ void EnsureComInitializedOnThisThread()
 {
     thread_local bool initialized = false;
     if (initialized) return;
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    // RPC_E_CHANGED_MODE: somebody else set COM up on this thread, which is fine.
+    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE)
+        ANNI_LOGW("audio", "CoInitializeEx failed 0x%08X", static_cast<unsigned>(hr));
     initialized = true;
 }
 
@@ -479,6 +482,12 @@ std::vector<EndpointInfo> enumEndpoints(IMMDeviceEnumerator* enumerator)
         }
     }
     return out;
+}
+
+uint32_t checkedBufferFrames(HRESULT hr, uint32_t frames, uint32_t sampleRate)
+{
+    if (FAILED(hr) || frames == 0 || frames > 2 * sampleRate) return sampleRate / 100;
+    return frames;
 }
 
 uint32_t convertBuffer(const float* src, uint32_t srcFrames, uint32_t srcCh, float* dst,

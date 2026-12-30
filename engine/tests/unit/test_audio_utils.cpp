@@ -36,3 +36,12 @@ TEST_CASE("audio utils: other failures are errors")
     CHECK(!deviceWentAway(AUDCLNT_E_BUFFER_ERROR));
     CHECK(!deviceWentAway(E_OUTOFMEMORY));
 }
+
+TEST_CASE("audio utils: a buffer size that cannot be true is not believed")
+{
+    CHECK(checkedBufferFrames(S_OK, 9600, 48000) == 9600);
+    CHECK(checkedBufferFrames(S_OK, 88200, 44100) == 88200);
+    CHECK(checkedBufferFrames(S_OK, 0xBEBEBEBE, 48000) == 480); // memory nobody has written
+    CHECK(checkedBufferFrames(S_OK, 0, 48000) == 480);
+    CHECK(checkedBufferFrames(E_FAIL, 9600, 44100) == 441);
+}

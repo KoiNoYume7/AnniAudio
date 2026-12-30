@@ -24,6 +24,7 @@ import time
 
 import httpx
 import pytest
+from helpers import wait_for
 
 from anniaudio.sandbox import SandboxMixer
 
@@ -94,6 +95,7 @@ def test_structural_churn(api, out, sandbox):
     assert api.get("/api/state").status_code == 200
 
 
+@pytest.mark.slow
 def test_live_dsp_toggles_do_not_crash(api, out, capture_device, sandbox):
     """Regression: changing denoise/EQ/spatial on a running input restarts its
     processor; it used to be freed while the output thread was still mixing
@@ -180,7 +182,11 @@ def test_a_wrong_hotkey_entry_is_skipped():
     wrong = [{"keys": "ctrl+f1", "action": "toggle_group_mute", "delta": "5"}, "ctrl+m"]
     (config / "hotkeys.json").write_text(json.dumps({"hotkeys": wrong}), encoding="utf-8")
     with sb:
-        entries = httpx.get(sb.base_url + "/api/logs", timeout=10).json()["entries"]
-        skipped = [e["message"] for e in entries if "skipped" in e["message"]]
-        assert len([m for m in skipped if m.startswith("entry ")]) == 2, skipped
+
+        def skipped():
+            entries = httpx.get(sb.base_url + "/api/logs", timeout=10).json()["entries"]
+            return [e for e in entries if e["component"] == "hotkeys" and "skipped" in e["message"]]
+
+        # The hotkeys are loaded shortly after the API answers.
+        assert wait_for(lambda: len(skipped()) == 2), skipped()
         assert sb.alive()

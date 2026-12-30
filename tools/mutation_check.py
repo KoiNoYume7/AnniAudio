@@ -35,7 +35,9 @@ touches the package the user's TUI runs from.
 
 A mutation is *caught* when its tests fail, and the report names the tests
 that did. One that survives is a hole: exit code 1, unless the mutation is
-marked as a known hole. The report is written to <work>/mutation-report.md.
+marked as a known hole. One whose tests did not run (no sound device) proves
+nothing: it is reported as "not checked", exit code 1 too. The report is written to
+<work>/mutation-report.md. `--part 1/4` takes a quarter (the night run's machines).
 """
 
 from __future__ import annotations
@@ -109,6 +111,20 @@ def build(src: Path, out: Path, programs: list[str]) -> tuple[bool, str]:
     targets = ["anniaudio-engine", "anniaudio-silent-player", *programs]
     rc, log = run(["cmake", "--build", str(out), "--config", "Release", "--target", *targets])
     return rc == 0, log
+
+
+def did_not_run(log: str) -> bool:
+    """Whether pytest skipped every test: the mutation has not survived them."""
+    last = log.strip().splitlines()[-1] if log.strip() else ""
+    return bool(re.search(r"\b\d+ skipped\b", last)) and not re.search(r"\b\d+ passed\b", last)
+
+
+def part_of(items: list[Mutation], part: str) -> list[Mutation]:
+    """Part "2/4" of the mutations: every fourth, so each part gets a mix."""
+    n, count = (int(x) for x in part.split("/"))
+    if not 1 <= n <= count:
+        raise ValueError(part)
+    return items[n - 1 :: count]
 
 
 def run_tests(m_tests: tuple[str, ...], out: Path, src: Path) -> tuple[bool, list[str], str]:
@@ -238,6 +254,7 @@ def main() -> int:
     ap.add_argument(
         "--no-baseline", action="store_true", help="skip testing the unbroken engine first"
     )
+    ap.add_argument("--part", default="1/1", help="only this part of them, for example 2/4")
     args = ap.parse_args()
 
     if args.list:
@@ -248,7 +265,11 @@ def main() -> int:
     if unknown:
         print(f"unknown mutation(s): {', '.join(sorted(unknown))}", file=sys.stderr)
         return 2
-    chosen = [m for m in MUTATIONS if not args.ids or m.id in args.ids]
+    chosen = part_of([m for m in MUTATIONS if not args.ids or m.id in args.ids], args.part)
+
+    if not chosen:
+        print(f"none of them is in part {args.part}", file=sys.stderr)
+        return 2
 
     src, out = args.work / "src", args.work / "build"
     print(f"work folder: {args.work}")
@@ -285,8 +306,10 @@ def main() -> int:
                     [log.strip().splitlines()[-1] if log.strip() else "?"],
                 )
             else:
-                passed, failed, _ = run_tests(m.tests, out, src)
-                result = "SURVIVED" if passed else "caught"
+                passed, failed, log = run_tests(m.tests, out, src)
+                result = "caught" if not passed else "SURVIVED"
+                if passed and did_not_run(log):
+                    result = "not checked"
         finally:
             (src / m.file).write_bytes(original.encode("utf-8"))
             touch_includers(src, m.file)
@@ -313,6 +336,12 @@ def main() -> int:
         report.append(f"| `{m.id}` | {m.bug} | {result} | {caught} |")
     (args.work / "mutation-report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
     print(f"report: {args.work / 'mutation-report.md'}")
+    if page := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with Path(page).open("a", encoding="utf-8") as f:
+            f.write("\n".join(report) + "\n")
+    unchecked = [m.id for m, r, _ in rows if r == "not checked"]
+    if unchecked:
+        print(f"{len(unchecked)} not checked, their tests need a sound device: {unchecked}")
 
     holes = [m for m, r, _ in rows if r == "SURVIVED" and not m.hole]
     broken = [m for m, r, _ in rows if r == "does not build"]
@@ -320,7 +349,7 @@ def main() -> int:
         print(f"HOLE: {m.id} survived: no test notices '{m.bug}'")
     for m in broken:
         print(f"BROKEN: {m.id} does not build; update tools/mutations.py")
-    return 1 if holes or broken else 0
+    return 1 if holes or broken or unchecked else 0
 
 
 if __name__ == "__main__":

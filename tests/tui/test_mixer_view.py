@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from helpers import until
 
 from anniaudio import routing
 from anniaudio.app import AnniAudioApp
@@ -41,14 +42,6 @@ from anniaudio.views.mixer_text import (
 )
 
 SIZE = (160, 45)
-
-
-async def until(pilot, cond, timeout=5.0):
-    for _ in range(int(timeout / 0.05)):
-        if cond():
-            return True
-        await pilot.pause(0.05)
-    raise AssertionError("condition not met in time")
 
 
 def words(notes) -> str:
@@ -177,6 +170,7 @@ def test_key_screen_matches_the_bindings():
             assert token in line[b.action], f"{b.action}: {key!r} not in {line[b.action]}"
 
 
+@pytest.mark.slow
 async def test_help_screen_opens_and_closes(sandbox, clean, tmp_path):
     from anniaudio.views.mixer_keys import MixerHelp
 
@@ -241,6 +235,7 @@ async def test_a_default_taken_back_is_announced(sandbox, clean, tmp_path):
         assert "Line 1" in said()[0]
 
 
+@pytest.mark.slow
 async def test_n_puts_a_waiting_app_in_a_group(sandbox, clean, tmp_path, no_app_scan):
     """The 0.13.2 report said n did nothing. n lists the waiting apps; picking
     one and a group adds an application input there and saves the app rule

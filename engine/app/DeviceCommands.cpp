@@ -71,11 +71,14 @@ int runList()
 
 int runDefault(const std::string& hint)
 {
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(hr)) {
+        std::fprintf(stderr, "[default] CoInitializeEx failed: 0x%08X\n", (unsigned)hr);
+        return 2;
+    }
 
     ComPtr<IMMDeviceEnumerator> enumerator;
-    HRESULT hr =
-        CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
+    hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
     if (FAILED(hr) || !enumerator) {
         std::fprintf(stderr, "[default] Failed to create device enumerator: 0x%08X\n", (unsigned)hr);
         CoUninitialize();

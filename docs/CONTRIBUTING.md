@@ -15,8 +15,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
   version is finished, checked, reviewed, then committed and tagged by the
   maintainer. Fixes found while testing a version become a patch version
   (0.5.1, 0.5.2, ...). The policy is in [VERSIONING.md](VERSIONING.md).
-- **Before committing**, run `.\anniaudio.bat check`. CI runs the same checks on
-  every push, except the tests that need real audio devices.
+- **While working**, run `.\anniaudio.bat check quick` (about a minute). **Before
+  committing**, run `.\anniaudio.bat check`. CI runs the same checks on every push.
   [BUILDING.md](BUILDING.md) explains every check.
 - **Never test against your live mixer.** The test suites use sandbox mixers with
   muted outputs. Per-app routing changes system-wide Windows settings, so it is

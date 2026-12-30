@@ -112,9 +112,7 @@ void AudioMixerMatrix::maintainDevices()
 {
     std::lock_guard<std::mutex> pass(m_impl->passMtx); // one pass at a time
     EnsureComInitializedOnThisThread();
-    if (!m_impl->passEnumerator)
-        CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                         IID_PPV_ARGS(&m_impl->passEnumerator));
+    if (!m_impl->passEnumerator) m_impl->passEnumerator = ownEnumerator();
     const auto eps =
         m_impl->passEnumerator ? enumEndpoints(m_impl->passEnumerator.Get()) : std::vector<EndpointInfo>{};
     assignCableApps(eps);

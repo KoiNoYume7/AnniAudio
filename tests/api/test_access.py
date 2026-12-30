@@ -38,7 +38,7 @@ def test_a_web_page_cannot_use_the_api(api, sandbox):
     """What any open website could do until 0.13.11: a browser sends these
     requests without asking first."""
     r = api.post("/api/groups", content=json.dumps({"name": "FromAPage"}), headers=PAGE)
-    assert r.status_code == 403 and "example.com" in r.json()["error"]
+    assert r.status_code == 403 and PAGE["Origin"] in r.json()["error"]
     assert not any(g["name"] == "FromAPage" for g in state(api)["groups"])
 
     r = api.get("/api/logs", headers=PAGE)

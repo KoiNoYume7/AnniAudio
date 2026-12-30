@@ -36,7 +36,7 @@ and any HTTP client. Default branch of work: `dev`.
 | `gui/` | WinUI 3 GUI (`AnniAudio.Gui`), shared C# API client (`AnniAudio.Client`) and its tests; `AnniAudio.slnx` |
 | `tests/` | pytest: `api/` (sandbox mixer), `tui/` (client + Pilot), `gui/` (C# client + GUI window), `test_project.py` |
 | `integrations/loupedeck/` | Loupedeck / Logi Actions C# plugin (.NET 10) |
-| `.github/workflows/` | CI: lint, engine build, unit/API/TUI tests on a Windows runner |
+| `.github/workflows/` | `ci.yml` (every push), `nightly.yml` (mutations, memory errors, bundled libraries), `codeql.yml` |
 | `driver/` | Virtual cable WDM driver (MS-PL; signed single cable needed for the tester alpha, full driver after 1.0) and its `tools/`, `certs/` |
 | `config/`, `assets/`, `docs/`, `tools/` | Configs, HRTF data, documentation, repo maintenance scripts |
 
@@ -233,7 +233,8 @@ before opening any device.
 
 ## Checks before committing
 
-- Everything at once: `.\anniaudio.bat check` (lint, build, GUI build, C++ unit
+- While working: `.\anniaudio.bat check quick` (about a minute). Before a commit,
+  everything: `.\anniaudio.bat check` (lint, build, GUI build, C++ unit
   tests, DSP tests, API tests, TUI tests, GUI tests; the API tests use a sandbox, never the live mixer). Or `python -m pytest`
   from the repo root (set `ANNI_ENGINE` to test a different `anniaudio-engine.exe`).
 - Tests follow `docs/TESTING.md`: deterministic (wait for conditions, compare
@@ -256,8 +257,13 @@ before opening any device.
 - C++: a clean *compile* (link may fail on the exe lock — that's fine).
 - Plugin: `dotnet build ... -c Release -p:LinkPlugin=false` (0 warnings/errors; without
   the flag it hot-reloads the user's live plugin).
-- CI (`.github/workflows/ci.yml`) runs the same lint/build/tests on a device-less
-  runner; build and test details are in `docs/BUILDING.md`.
+- A test over about 3 s gets `@pytest.mark.slow` (not in the quick check). Skip for a
+  missing device with `no_device()` (`tests/api/helpers.py`), never plain `pytest.skip`.
+- `-DANNI_ANALYZE=ON` / `-DANNI_ASAN=ON` build the engine with the code analyzer or the
+  memory checker (own build folder). Updating a library in `engine/third_party`:
+  also `LIBRARIES` in `tools/bundled_libs.py`.
+- CI (`.github/workflows/`) runs the same checks, split into jobs; details are in
+  `docs/BUILDING.md`.
 
 ## Conventions
 

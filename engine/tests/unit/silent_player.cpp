@@ -43,8 +43,8 @@ int main(int argc, char** argv)
     EnsureComInitializedOnThisThread();
 
     ComPtr<IMMDeviceEnumerator> en;
-    CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en));
-    if (!en) return 3;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))))
+        return 3;
     std::string id;
     for (const auto& e : enumEndpoints(en.Get())) {
         if (e.isRender && e.name == name) id = e.id;

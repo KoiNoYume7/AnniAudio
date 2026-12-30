@@ -64,6 +64,7 @@ def app_input(api, iid):
     return find(state(api)["inputs"], id=iid)
 
 
+@pytest.mark.slow
 def test_application_input_follows_the_app(api, out, fake_app):
     exe, start = fake_app
     r = api.post("/api/inputs", json={"name": "App", "type": "application", "source": exe})

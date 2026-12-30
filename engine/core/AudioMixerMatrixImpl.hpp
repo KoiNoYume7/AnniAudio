@@ -136,7 +136,8 @@ inline ComPtr<IMMDeviceEnumerator> ownEnumerator()
 {
     EnsureComInitializedOnThisThread();
     ComPtr<IMMDeviceEnumerator> en;
-    CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en));
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))))
+        return nullptr;
     return en;
 }
 

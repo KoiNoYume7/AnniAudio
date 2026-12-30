@@ -107,13 +107,13 @@ def test_the_cable_must_not_be_a_mixer_output(api, cable_device):
     assert r.status_code == 400 and "mixer output" in r.json()["error"]
 
 
-def test_a_cable_that_is_not_the_default_is_not_taken(api, cable_device):
+def test_a_cable_that_is_not_the_default_is_not_taken(api, cable_not_default):
     """Turning the mode on never makes the cable the default by itself: the
     keeper only takes back a default that moved away from the cable."""
     group_id(api, "System")
-    r = api.put("/api/single-cable", json={"device": cable_device, "defaultGroup": "System"})
+    r = api.put("/api/single-cable", json={"device": cable_not_default, "defaultGroup": "System"})
     assert r.status_code == 200, r.text
-    assert r.json()["isDefault"] is False  # the test cable is never the default
+    assert r.json()["isDefault"] is False
     # The next maintenance pass (every 2 s) looks at it and only waits.
     assert wait_for(lambda: api.get("/api/single-cable").json()["keeper"]["state"] == "waiting")
     assert api.get("/api/single-cable").json()["keeper"]["tookBack"] == 0
@@ -121,7 +121,7 @@ def test_a_cable_that_is_not_the_default_is_not_taken(api, cable_device):
 
 
 @pytest.mark.parametrize(("keep", "expected"), [(True, "not-allowed"), (False, "off")])
-def test_a_config_loaded_at_startup_keeps_the_cable_the_default(cable_device, keep, expected):
+def test_a_config_loaded_at_startup_keeps_the_cable_the_default(cable_not_default, keep, expected):
     """0.13.9: one-cable mode loaded with keepDefault on counts as agreed, so a
     default that moved while the engine was not running is taken back. The
     test cable is not the default and a sandbox may not change it: the keeper
@@ -135,15 +135,13 @@ def test_a_config_loaded_at_startup_keeps_the_cable_the_default(cable_device, ke
         "inputs": [],
         "groups": [{"id": 1, "name": "System", "inputIds": [], "outputIds": []}],
         "outputs": [],
-        "singleCable": {"device": cable_device, "defaultGroup": "System", "keepDefault": keep},
+        "singleCable": {"device": cable_not_default, "defaultGroup": "System", "keepDefault": keep},
     }
     with SandboxMixer(config=cfg) as sb:
 
         def keeper():
             return httpx.get(sb.base_url + "/api/single-cable", timeout=10).json()["keeper"]
 
-        if httpx.get(sb.base_url + "/api/single-cable", timeout=10).json()["isDefault"]:
-            pytest.skip(f"{cable_device} is the Windows default output right now")
         assert wait_for(lambda: keeper()["state"] == expected)
         assert keeper()["tookBack"] == 0
 
@@ -208,7 +206,7 @@ def test_apps_on_the_cable_are_put_in_groups(api, rules, cable_device, silent_pl
 
 
 def test_an_app_that_quits_and_starts_again_is_captured_once(
-    api, out, rules, cable_device, silent_player
+    api, out, rules, cable_device, both_outputs, silent_player
 ):
     """An app closed and opened again (a game restart, a browser update) keeps
     its one input and group, and its new process is captured: not a second

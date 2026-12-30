@@ -56,7 +56,7 @@ sound. A nicer structure, a faster this or a better that goes to `IDEAS.md`.
 | S2 | The API also answers when the request names a foreign host, which gets around origin checks (DNS rebinding). Fixed together with S1 | tried | 0.13.11, done |
 | S3 | The state stream over WebSocket has no origin check either | read | 0.13.11, done |
 | S4 | With `bindAddress` set to the network and no key, the engine only logs a warning. It should refuse to start the API that way | read | 0.13.11, done |
-| S5 | Nobody watches the bundled libraries for security updates (httplib, nlohmann/json 3.11.3, miniz, libmysofa) | read | 0.13.13 |
+| S5 | Nobody watches the bundled libraries for security updates (httplib, nlohmann/json 3.11.3, miniz, libmysofa) | read | 0.13.13, done: `tools/bundled_libs.py`, every night; six known holes, none in a part we use. Updating httplib (0.48 to 0.73) and miniz is a step of its own |
 
 **Who may use the API** (the rule behind S1 to S4):
 
@@ -84,8 +84,10 @@ sound. A nicer structure, a faster this or a better that goes to `IDEAS.md`.
 | R12 | Two texts that point the wrong way (seen on the live mixer with 0.13.11): the watchdog logs "the default output was changed while the engine was down; leaving it" when the engine itself had already taken the cable back; and the sound test says "turn the volume up" when the mic gives only silence (switched off by a key or a privacy setting) | tried | 0.13.14 |
 
 Microsoft's code analyzer ran over the audio core and the DSP code and found nothing
-serious (a few ignored return values). The server part was not finished; the
-analyzer becomes a regular check in 0.13.13.
+serious (a few ignored return values, fixed). Since 0.13.13 it covers all of our C++ code
+and runs in CI on every push. The unit, DSP and API tests also ran on an engine that
+reports memory errors: none on Windows 11; one real bug on GitHub's Windows Server 2022
+(garbage as the size of an app's recording buffer), fixed.
 
 R9 is fixed so that the check always builds its programs first, and fails if it cannot.
 It never falls back to an old program.
@@ -100,7 +102,7 @@ It never falls back to an old program.
 | P4 | The full state is built and compared 5 times a second, also when nobody listens | read | 0.13.12, done; it was only 0.1 % |
 | P5 | `/api/applications` takes 97–123 ms and the TUI asks every 2.5 s | measured | 0.13.12, done: 39 → 18 ms |
 | P6 | The TUI's Mixer view still uses about 20 % of a core | measured | 0.13.17 |
-| P7 | The GUI used 70–95 % of a core, but that was the `gui-design` experiment. The `dev` build still has to be measured | measured | 0.13.12, done: 0.7 % in the tray after the start; with the window open not measured yet |
+| P7 | The GUI used 70–95 % of a core, but that was the `gui-design` experiment. The `dev` build still has to be measured | measured | 0.13.12, done: 0.7 % in the tray after the start; about 2.6 % with the window open |
 | P8 | The checks take about 9 minutes one after another: API 5:19, TUI 2:42, GUI 0:59. The suites are independent, but the GUI's timed out once when all three ran together | measured | 0.13.12, done: the same three take 5 to 6 minutes, in parts that run together (5:06 and 6:12 measured) |
 
 Each gets a budget (see "Staying clean"). The engine's: `python tools/engine_load.py
@@ -124,13 +126,13 @@ silence, speech, start and stop. The order is Q3, Q1, Q4, Q5, Q2.
 
 | # | Finding | How sure | Version |
 |---|---|---|---|
-| K1 | **CI skips the tests that matter most.** 182 of 437 tests need an audio device (164 of the 258 API tests). GitHub's machines have none, so those are skipped and CI is still green. The v0.13.10 run: 248 passed, 184 skipped | measured | 0.13.13 |
-| K2 | Nothing shows how much was skipped | read | 0.13.13 |
-| K3 | Not in CI: the mutation check, the Loupedeck plugin (the DSP tests are since 0.13.11) | read | 0.13.13 |
-| K4 | Everything runs in one long job. Nothing is kept between runs except Python packages, so every run builds from zero: 8:29 on v0.13.10, of which the engine build is 3:34, the tests 2:26 and the GUI build 0:57 | measured | 0.13.13 |
-| K5 | No code analyzer, no memory checker (ASan), no security scan (CodeQL), no updates for the actions and packages (Dependabot) | read | 0.13.13 |
-| K6 | Nothing runs at night: no long-running test, no full mutation check | read | 0.13.13, 0.13.14 |
-| K7 | `main` is not protected: it can be changed without a green CI. All work is on `dev`, 126 commits ahead of `main` | measured | 0.13.13 |
+| K1 | **CI skips the tests that matter most.** 182 of 437 tests need an audio device (164 of the 258 API tests). GitHub's machines have none, so those are skipped and CI is still green. The v0.13.10 run: 248 passed, 184 skipped | measured | 0.13.13, mostly done: CI installs a virtual cable (VB-CABLE), and most device tests run on it. It plays one output at a time; the tests that need two are listed as not run |
+| K2 | Nothing shows how much was skipped | read | 0.13.13, done |
+| K3 | Not in CI: the mutation check, the Loupedeck plugin (the DSP tests are since 0.13.11) | read | 0.13.13, done: mutations in the night run, the plugin against a stand-in for Logi's library |
+| K4 | Everything runs in one long job. Nothing is kept between runs except Python packages, so every run builds from zero: 8:29 on v0.13.10, of which the engine build is 3:34, the tests 2:26 and the GUI build 0:57 | measured | 0.13.13, done: seven jobs |
+| K5 | No code analyzer, no memory checker (ASan), no security scan (CodeQL), no updates for the actions and packages (Dependabot) | read | 0.13.13, done |
+| K6 | Nothing runs at night: no long-running test, no full mutation check | read | the night run: 0.13.13, done (`dev` is the default branch since 2026-12-30, from which GitHub starts it). Long-running tests: 0.13.14 |
+| K7 | `main` is not protected: it can be changed without a green CI. All work is on `dev`, 126 commits ahead of `main` | measured | open: needs the user (GitHub settings) |
 
 How K1 can be solved, in the order to try:
 
@@ -197,8 +199,8 @@ or for debugging stays. Git keeps the rest.
 | Version | Content | Risk |
 |---|---|---|
 | **0.13.11** (done) | Security: who may use the API; the stuck client; the DSP check tests the real code | low |
-| **0.13.12** | Speed: builds, engine, how long the checks take | low |
-| **0.13.13** | CI: device tests run or are listed as skipped, faster and split up, analyzers, night runs; quick and full check | low |
+| **0.13.12** (done) | Speed: builds, engine, how long the checks take | low |
+| **0.13.13** (done) | CI: device tests run or are listed as skipped, faster and split up, analyzers, night runs; quick and full check | low |
 | **0.13.14** | Safety net: crash reports, safe saving, tests with real signals, long-running tests | medium |
 | **0.13.15** | Dead code and leftovers; the server's repeated blocks | low |
 | **0.13.16** | The engine's big functions: device check, load and save, state | **high** |
@@ -253,8 +255,7 @@ nobody touches its folder; the full GUI comes later.
 
 Round 1, before the version it is needed for:
 
-1. 0.13.13: is a quick check plus a full check right for the way the Checks view is used?
-   Suggestion: yes.
+1. 0.13.13: a quick check plus a full check. **Decided: yes** (2026-12-28).
 2. 0.13.15: may everything in the "Dead or leftover" table go as suggested? Suggestion:
    yes, each after its own check.
 3. After 0.13.20: merge `dev` into `main` once the big test has passed, before 0.14

@@ -34,8 +34,10 @@ from pathlib import Path
 
 import httpx
 import pytest
+from helpers import until
 
 from anniaudio import checks, devtools
+from anniaudio.__main__ import main
 from anniaudio.app import AnniAudioApp
 from anniaudio.devtools import BuildProgress, Proc
 from anniaudio.paths import engine_path, repo_root
@@ -120,6 +122,7 @@ def test_a_check_never_passes_on_an_old_test_program(monkeypatch, tmp_path, caps
         assert "does not build" in out and not ran.exists()
 
 
+@pytest.mark.slow
 async def test_the_checks_view_does_not_run_an_old_test_program(monkeypatch, tmp_path):
     """The same in the Checks view, which has its own loop over the steps."""
     from anniaudio.views.tests import ChecksView, SuiteRun
@@ -241,6 +244,229 @@ def test_the_plugin_build_links_only_when_asked():
     assert linked[0].argv[2].endswith("AnniAudioMixerPlugin.csproj")
 
 
+# -- the quick and the full check (0.13.13) -------------------------------------------
+
+
+def test_the_quick_check_is_a_smaller_full_check(monkeypatch, tmp_path):
+    """It runs nothing the full check does not, never the cable or the GUI, and
+    the full check leaves out nothing."""
+    monkeypatch.setattr(checks.tempfile, "gettempdir", lambda: str(tmp_path))
+    ids = [s.id for s in checks.QUICK]
+    assert ids == [s.id for s in checks.SUITES if s.id in ids]
+    assert not {"gui", "gui-tests"} & set(ids)
+    for sid in ("api", "tui"):
+        quick = next(s for s in checks.QUICK if s.id == sid).steps()
+        full = checks.suite(sid).steps()
+        if isinstance(quick, str) or isinstance(full, str):
+            pytest.skip(str(quick))
+        assert {s.name for s in quick} < {s.name for s in full}
+        assert all(s.argv[-2:] == ["-m", "not slow"] for s in quick)
+        assert not any("not slow" in s.argv for s in full)
+        assert not any("test_single_cable.py" in a for s in quick for a in s.argv[3:4])
+
+
+@pytest.mark.parametrize("ci", [False, True])
+def test_a_check_that_could_not_run_is_not_ok(monkeypatch, capsys, ci):
+    """0.13.13: without its tools a suite is skipped, and `check api` was green
+    without a single test. Only a check of everything on a PC may go on."""
+    not_run = checks.SuiteResult(checks.SKIPPED, "mixer not built")
+    fine = checks.SuiteResult(checks.PASSED, "fine")
+    monkeypatch.setattr(checks, "run_suite", lambda s, *_: not_run if s.id == "api" else fine)
+    monkeypatch.delenv("CI", raising=False)
+    if ci:
+        monkeypatch.setenv("CI", "true")
+    assert checks.run_cli(["api"]) == 1
+    assert checks.run_cli(["unit", "api"]) == 1
+    assert checks.run_cli(["unit"]) == 0
+    capsys.readouterr()
+    assert checks.run_cli([]) == (1 if ci else 0)
+    verdict = capsys.readouterr().out.splitlines()[-1]
+    assert ("not ok: API tests" if ci else "ok, but not checked: API tests") in verdict
+
+
+def test_lint_without_a_tool_is_not_ok(monkeypatch, capsys):
+    """Lint only warned: `check lint` was green without mypy, also in CI."""
+    monkeypatch.delenv("CI", raising=False)
+    lint = next(s for s in checks.SUITES if s.id == "lint")
+    step = checks.Step("mypy", [], repo_root())
+    result = lint.evaluate([checks.StepOutcome(step, 1, "No module named mypy")])
+    assert (result.status, result.not_run) == (checks.WARNING, ["mypy not installed"])
+    monkeypatch.setattr(checks, "run_suite", lambda *_: result)
+    assert checks.run_cli(["lint"]) == 1
+    monkeypatch.setattr(
+        checks, "run_suite", lambda *_: checks.SuiteResult(checks.WARNING, "2 warning(s)")
+    )
+    assert checks.run_cli(["lint"]) == 0  # an ordinary warning is no failure
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import time\n\n\ndef test_waits_forever():\n    time.sleep(60)\n",
+        "import asyncio\n\n\nasync def test_waits_forever():\n    await asyncio.Event().wait()\n",
+    ],
+    ids=["thread", "async"],
+)
+def test_a_test_that_hangs_ends_and_is_named(tmp_path, code):
+    """0.13.13: a hanging test blocked its check for good (in CI until the job was
+    ended after 25 minutes, without a word about which test it was)."""
+    (tmp_path / "test_stuck.py").write_text(
+        "def test_fine():\n    pass\n\n\n" + code, encoding="utf-8"
+    )
+
+    class Stuck(checks.PytestSuite):
+        id = "stuck"
+        paths = (str(tmp_path),)
+
+    suite = Stuck()
+    (step,) = suite.steps()
+    step.argv += ["-c", str(repo_root() / "pyproject.toml"), "-o", "faulthandler_timeout=5"]
+    result = suite.evaluate([checks._run_step(step)])
+    assert result.status == checks.FAILED
+    name = result.failures[0].name
+    assert name.endswith("test_stuck.py::test_waits_forever hangs"), name
+
+
+def test_a_test_run_takes_its_programs_with_it(tmp_path):
+    """0.13.13: a run ended in the middle left its engines behind. They kept the
+    engine's file (the next build fails) and the sound device busy."""
+    (tmp_path / "conftest.py").write_text(
+        (repo_root() / "tests" / "conftest.py").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    pid = tmp_path / "pid"
+    (tmp_path / "test_leaves.py").write_text(
+        "import os, subprocess, sys, pathlib\n\n\ndef test_ends_at_once():\n"
+        "    p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"    pathlib.Path({str(pid)!r}).write_text(str(p.pid))\n"
+        "    os._exit(1)\n",
+        encoding="utf-8",
+    )
+    argv = [
+        sys.executable,
+        "-m",
+        "pytest",
+        str(tmp_path),
+        "-c",
+        str(repo_root() / "pyproject.toml"),
+    ]
+    subprocess.run(argv, cwd=repo_root(), capture_output=True, timeout=60)
+    child = int(pid.read_text())
+    deadline = time.monotonic() + 5
+    while not gone([child]) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert gone([child])
+
+
+def test_a_failure_with_any_character_is_printed(tmp_path):
+    """0.13.13: written to a file or a CI log, Python on Windows uses an old code
+    page, and one arrow in a failure's text ended the check without its report."""
+    code = (
+        "from anniaudio import checks\n"
+        "arrow = checks.Failure('x', 'a \\u2192 b')\n"
+        "bad = checks.SuiteResult(checks.FAILED, '1 failed', [arrow])\n"
+        "checks.run_suite = lambda *_: bad\n"
+        "raise SystemExit(checks.run_cli(['unit']))\n"
+    )
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+    env["PYTHONPATH"] = str(repo_root() / "src")
+    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, timeout=60)
+    assert r.returncode == 1, r.stderr.decode(errors="replace")
+    assert "a \u2192 b" in r.stdout.decode("utf-8")
+
+
+def test_a_failed_project_test_is_named():
+    """0.13.13: each line of pytest's output counted as a finding of its own."""
+    lint = next(s for s in checks.SUITES if s.id == "lint")
+    out = "..F..  [100%]\n=== FAILURES ===\nE   assert 1 == 2\n"
+    out += "FAILED tests/test_project.py::test_x - assert 1 == 2\n1 failed, 4 passed in 0.5s\n"
+    step = checks.Step("project tests", [], repo_root())
+    result = lint.evaluate([checks.StepOutcome(step, 1, out)])
+    assert result.status == checks.FAILED
+    assert [f.name for f in result.failures] == ["project tests: tests/test_project.py::test_x"]
+
+
+def test_suites_that_run_together():
+    """Two suites never build in the same folder at the same time."""
+
+    def order(suites, build):
+        todo, done, out = list(suites), {}, []
+        while todo:
+            now = checks.next_suites(todo, done)
+            todo = todo[len(now) :]
+            out.append([s.id for s in now])
+            done |= {s.id: checks.PASSED for s in now} | ({"build": build} if out else {})
+        return out
+
+    tests = ["unit", "dsp", "api", "tui"]
+    assert order(checks.QUICK, checks.PASSED) == [["lint", "build"], tests]
+    alone = [["unit"], ["dsp"], ["api"], ["tui"]]
+    assert order(checks.QUICK, checks.BLOCKED) == [["lint", "build"], *alone]
+    full = [["lint", "build"], ["gui"], ["unit", "dsp"], ["api"], ["tui"], ["gui-tests"]]
+    assert order(checks.SUITES, checks.PASSED) == full
+
+
+def test_a_test_program_is_built_unless_this_run_just_did(monkeypatch, tmp_path):
+    build = checks.Step("build", [], tmp_path, required=True)
+    monkeypatch.setattr(checks, "cmake_build", lambda targets: build)
+    unit = checks.UnitTests()
+    for done in ({}, {"build": checks.FAILED}, {"build": checks.BLOCKED}, {"lint": checks.PASSED}):
+        assert len(checks.steps_for(unit, done)) == 2, done
+    (only,) = checks.steps_for(unit, {"build": checks.PASSED})
+    r = unit.evaluate([checks.StepOutcome(only, 0, "9 test(s), 0 failed")])
+    assert r.status == checks.PASSED and r.summary == "9 test(s), 0 failed"
+    r = unit.evaluate([checks.StepOutcome(only, 1, "FAIL x\n9 test(s), 1 failed")])
+    assert r.status == checks.FAILED
+
+
+def test_the_check_says_what_did_not_run_and_why(monkeypatch, tmp_path, capsys):
+    """Until 0.13.13 a green check only gave a number: 185 tests that never ran
+    in CI for want of a sound device looked like nothing."""
+    xml = tmp_path / "ok.xml"
+    skipped = '<testcase classname="t" name="{}"><skipped message="no {}"/></testcase>'
+    cases = "".join(skipped.format(n, m) for n, m in (("a", "mic"), ("b", "cable"), ("c", "cable")))
+    xml.write_text(f'<testsuite><testcase name="ok"/>{cases}</testsuite>', encoding="utf-8")
+    suite = checks.TuiTests()
+    step = checks.Step("a", [sys.executable, "-c", ""], tmp_path, artifact=xml)
+    monkeypatch.setattr(suite, "steps", lambda: [step])
+    monkeypatch.setattr(checks, "SUITES", [suite])
+    page = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(page))
+    assert checks.run_cli() == 0
+    out = capsys.readouterr().out
+    assert "1 passed, 3 skipped" in out and "2 not run: no cable" in out
+    text = page.read_text(encoding="utf-8")
+    assert "3 tests did not run" in text and "2 × no cable" in text and "1 × no mic" in text
+
+
+async def test_the_checks_view_runs_the_quick_check(monkeypatch, tmp_path):
+    from anniaudio.views.tests import ChecksView
+
+    ran = []
+
+    def fake(self):
+        ran.append((self.id, self.quick))
+        return [checks.Step("x", [sys.executable, "-c", ""], tmp_path)]
+
+    for s in checks.QUICK:
+        monkeypatch.setattr(type(s), "steps", fake)
+        monkeypatch.setattr(
+            type(s), "evaluate", lambda self, _: checks.SuiteResult(checks.PASSED, "fine")
+        )
+    app = AnniAudioApp(port=1, start_view="tests")
+    async with app.run_test(size=(140, 40)) as pilot:
+        view = app.query_one(ChecksView)
+        await until(pilot, lambda: app.focused is not None)  # the app focuses the view
+        await pilot.press("c")
+        await until(
+            pilot,
+            lambda: all(view.runs[s.id].status == checks.PASSED for s in checks.QUICK),
+            timeout=30,
+        )
+        assert view.runs["gui-tests"].status == checks.PENDING
+    assert sorted(i for i, _ in ran) == sorted(s.id for s in checks.QUICK)
+    assert dict(ran)["api"] and dict(ran)["tui"]
+
+
 # -- folders -----------------------------------------------------------------------
 
 
@@ -354,6 +580,7 @@ def test_stop_ends_the_watchdog_too(watched):
     assert watched.proc.wait(5) == 0, "the watchdog did not end cleanly"
 
 
+@pytest.mark.slow
 def test_a_forced_stop_is_not_undone_by_the_watchdog(watched):
     """Before 0.13.7 a stop that had to kill ended the engine alone; the
     watchdog took that for a crash and started it again."""
@@ -462,16 +689,19 @@ def cli(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+@pytest.mark.slow
 def test_cli_engine_status_on_a_free_port():
     r = cli("engine", "status", "--port", str(free_port()))
     assert r.returncode == 0 and "no mixer answers" in r.stdout
 
 
+@pytest.mark.slow
 def test_cli_engine_status_names_the_watchdog(watched):
     r = cli("engine", "status", "--port", str(watched.port))
     assert f"watchdog pid {watched.proc.pid}" in r.stdout
 
 
+@pytest.mark.slow
 def test_cli_stop(watched):
     """`engine stop` ends the mixer and its watchdog. (`engine start` is never
     run by a test: it starts the user's own mixer from their main.json.)"""
@@ -480,9 +710,15 @@ def test_cli_stop(watched):
     assert devtools.health(watched.port) is None
 
 
-def test_cli_rejects_unknown_things():
-    assert cli("engine", "bogus").returncode == 2
-    assert cli("build", "bogus").returncode == 2
-    assert cli("folder", "bogus").returncode == 2
-    r = cli("folder")
-    assert r.returncode == 0 and "config" in r.stdout and "logs" in r.stdout
+def test_cli_rejects_unknown_things(capsys):
+    """In this process: starting Python five times took 15 s."""
+    with pytest.raises(SystemExit) as stopped:
+        main(["engine", "bogus"])
+    assert stopped.value.code == 2
+    assert main(["build", "bogus"]) == 2
+    assert main(["folder", "bogus"]) == 2
+    assert main(["check", "bogus"]) == 2  # until 0.13.13: nothing ran, exit code 0
+    capsys.readouterr()
+    assert main(["folder"]) == 0
+    out = capsys.readouterr().out
+    assert "config" in out and "logs" in out

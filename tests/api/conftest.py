@@ -31,11 +31,9 @@ import subprocess
 
 import httpx
 import pytest
+from helpers import no_device, one_device, test_cable
 
 from anniaudio.paths import engine_path
-from anniaudio.sandbox import live_cable_use
-
-CABLE_HINTS = ("virtual audio cable", "vb-audio", "cable input")
 
 
 def reset(client: httpx.Client) -> None:
@@ -53,7 +51,9 @@ def reset(client: httpx.Client) -> None:
 @pytest.fixture
 def api(sandbox):
     """HTTP client against a sandbox whose state is empty at test start."""
-    with httpx.Client(base_url=sandbox.base_url, timeout=10) as client:
+    # An engine that looks for memory errors is slower (ANNI_TEST_TIMEOUT=60).
+    timeout = float(os.environ.get("ANNI_TEST_TIMEOUT", "10"))
+    with httpx.Client(base_url=sandbox.base_url, timeout=timeout) as client:
         reset(client)
         yield client
     assert sandbox.alive(), f"mixer died during the test:\n{sandbox.output()}"
@@ -70,21 +70,41 @@ def out(api, render_device):
 
 
 @pytest.fixture(scope="session")
-def cable_device(endpoints):
-    """A virtual cable's playback side that the live mixer does not use."""
-    renders = [e for e in endpoints if e["isRender"]]
-    wanted = os.environ.get("ANNI_TEST_CABLE")
-    if wanted:
-        names = [e["name"] for e in renders if e["name"] == wanted]
-    else:
-        names = [e["name"] for e in renders if any(h in e["name"].lower() for h in CABLE_HINTS)]
-    if not names:
-        pytest.skip("no virtual cable installed (set ANNI_TEST_CABLE to use another output)")
-    used = live_cable_use()
-    free = [n for n in names if n.lower() not in used]
-    if not free:
-        pytest.skip(f"every virtual cable is in use by the live mixer: {', '.join(names)}")
-    return free[0]
+def cable_device(endpoints, render_device):
+    """A virtual cable's playback side that the live mixer does not use, and
+    that is not also the output the tests play into."""
+    cable, why = test_cable(endpoints)
+    if not cable:
+        no_device(why)
+    if cable == render_device:
+        no_device(f"{cable} is the only playback device")
+    return cable
+
+
+@pytest.fixture(scope="session")
+def both_outputs(render_device, cable_device):
+    """For tests that play into both at the same time."""
+    if one_device(render_device, cable_device):
+        no_device("needs two outputs at once; this virtual cable can only play one")
+
+
+@pytest.fixture(scope="session")
+def cable_not_default(endpoints, cable_device):
+    """The test cable, for tests that need another device to be the default."""
+    if next(e for e in endpoints if e["isRender"] and e["name"] == cable_device)["isDefault"]:
+        no_device(f"{cable_device} is the Windows default output")
+    return cable_device
+
+
+@pytest.fixture(scope="session")
+def cable_capture(endpoints, cable_device):
+    """The recording side of cable_device: the same name (Virtual Audio Cable),
+    or the one in ANNI_TEST_CABLE_CAPTURE (VB-CABLE: "Input" and "Output")."""
+    wanted = os.environ.get("ANNI_TEST_CABLE_CAPTURE", cable_device).lower()
+    for e in endpoints:
+        if not e["isRender"] and e["name"].lower() == wanted:
+            return e["name"]
+    no_device(f"no recording device named like {cable_device}")
 
 
 @pytest.fixture
@@ -94,6 +114,8 @@ def silent_player(tmp_path):
     if not exe.exists():
         pytest.skip(f"test helper not built: {exe}")
     procs = []
+    for dll in exe.parent.glob("clang_rt.asan*.dll"):  # an ANNI_ASAN build needs it
+        shutil.copy(dll, tmp_path)
 
     def start(name, device, seconds=60):
         path = tmp_path / name

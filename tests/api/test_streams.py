@@ -25,6 +25,7 @@ import threading
 import time
 
 import httpx
+import pytest
 from helpers import WsClient, wait_for
 
 from anniaudio.sandbox import SandboxMixer
@@ -45,6 +46,7 @@ def collect_sse(url, seconds, out, ready):
         ready.set()
 
 
+@pytest.mark.slow
 def test_state_events(api, sandbox):
     events, ready = [], threading.Event()
     t = threading.Thread(
@@ -78,6 +80,7 @@ def volume_of(st, name):
     return next((round(g["volume"]) for g in st["groups"] if g["name"] == name), None)
 
 
+@pytest.mark.slow
 def test_a_stuck_websocket_client_holds_up_nobody_else(api, sandbox):
     """A program that stops reading (frozen, or in a debugger). Until 0.13.11
     the engine waited 5 s for it, and every other client with it; then it sent
@@ -141,6 +144,7 @@ def test_logs_tail(api):
     assert any(x["component"] == "http" and "424242" in x["message"] for x in j["entries"])
 
 
+@pytest.mark.slow
 def test_an_odd_address_does_not_end_the_engine(api, sandbox):
     """%FF is not valid text. The request log keeps the address, and a log
     stream that sent it on ended the whole engine (until 0.13.11)."""
@@ -180,6 +184,7 @@ def test_logs_bad_params(api):
     assert api.get("/api/logs", params={"level": "loud"}).status_code == 400
 
 
+@pytest.mark.slow
 def test_log_stream(api, sandbox):
     seq = api.get("/api/logs").json()["lastSeq"]
     events, ready = [], threading.Event()

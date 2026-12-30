@@ -38,6 +38,18 @@ if(MSVC)
     add_compile_options(/MP)
 endif()
 
+# --- Extra checks, for CI and by hand; each needs a build folder of its own ---
+option(ANNI_ASAN "Find memory errors while the programs run (AddressSanitizer)" OFF)
+option(ANNI_ANALYZE "Search our own code for mistakes while compiling (/analyze)" OFF)
+if(MSVC AND ANNI_ASAN)
+    add_compile_options(/fsanitize=address /Zi)
+    add_link_options(/INCREMENTAL:NO /DEBUG)
+    # Next to the programs, so they start without the compiler's folder on PATH.
+    get_filename_component(ANNI_CL_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    file(COPY "${ANNI_CL_DIR}/clang_rt.asan_dynamic-x86_64.dll"
+         DESTINATION "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Release")
+endif()
+
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
 # --- RNNoise static library (Phase 0 POC + production use) ---
@@ -75,7 +87,7 @@ if(MSVC)
 endif()
 
 # --- libmysofa static library (Phase 3: SOFA HRTF reader) ---
-# Vendored from hoene/libmysofa 1.3.3. gunzip.c needs a zlib inflate API, which
+# Vendored from hoene/libmysofa 1.3.5. gunzip.c needs a zlib inflate API, which
 # we satisfy with miniz (third_party/miniz/zlib.h -> miniz.h) instead of full zlib.
 set(MYSOFA_SOURCES
     third_party/libmysofa/src/hrtf/cache.c
@@ -127,6 +139,9 @@ function(anni_strict_warnings target)
         target_compile_options(${target} PRIVATE
             /W4 /WX /permissive- /utf-8
             /external:anglebrackets /external:W0)
+        if(ANNI_ANALYZE)
+            target_compile_options(${target} PRIVATE /analyze /analyze:external-)
+        endif()
     endif()
 endfunction()
 anni_strict_warnings(audio_dsp)
@@ -176,6 +191,14 @@ if(ANNI_BUILD_UNIT_TESTS)
     enable_testing()
     add_subdirectory(tests/unit)
     add_subdirectory(tests/dsp)
+endif()
+
+# --- Everything `anniaudio.bat check` runs, as one target --------------------
+# Naming five targets starts MSBuild five times (43 s with nothing to do).
+if(ANNI_BUILD_UNIT_TESTS)
+    add_custom_target(anniaudio-checked)
+    add_dependencies(anniaudio-checked anniaudio-engine anniaudioctl
+        anniaudio-unit-tests anniaudio-dsp-tests anniaudio-silent-player)
 endif()
 
 if(BUILD_TESTS)
