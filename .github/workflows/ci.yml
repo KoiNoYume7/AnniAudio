@@ -204,7 +204,7 @@ jobs:
         continue-on-error: true
         run: build\bin\Release\anniaudio-engine.exe list
       - if: contains(matrix.checks, 'gui')
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
       - if: contains(matrix.checks, 'gui')
@@ -228,7 +228,7 @@ jobs:
         with:
           path: AnniAudio
           persist-credentials: false
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
       # Against a stand-in for Logi's PluginApi.dll (integrations/loupedeck/stub).
