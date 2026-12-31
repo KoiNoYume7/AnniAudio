@@ -28,15 +28,13 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import time
-from pathlib import Path
 
 import httpx
 import pytest
 from helpers import until
 
-from anniaudio import checks, devtools
+from anniaudio import checks, devtools, tempdirs
 from anniaudio.__main__ import main
 from anniaudio.app import AnniAudioApp
 from anniaudio.devtools import BuildProgress, Proc
@@ -299,6 +297,12 @@ def test_lint_without_a_tool_is_not_ok(monkeypatch, capsys):
     assert checks.run_cli(["lint"]) == 0  # an ordinary warning is no failure
 
 
+def only_look_in(folder):
+    """pytest looks at everything in the folders above, too: here %TEMP%, where the
+    folders of other tests disappear at any moment, which ends its search."""
+    return f"--confcutdir={folder}"
+
+
 @pytest.mark.parametrize(
     "code",
     [
@@ -321,6 +325,7 @@ def test_a_test_that_hangs_ends_and_is_named(tmp_path, code):
     suite = Stuck()
     (step,) = suite.steps()
     step.argv += ["-c", str(repo_root() / "pyproject.toml"), "-o", "faulthandler_timeout=5"]
+    step.argv.append(only_look_in(tmp_path))
     result = suite.evaluate([checks._run_step(step)])
     assert result.status == checks.FAILED
     name = result.failures[0].name
@@ -348,6 +353,7 @@ def test_a_test_run_takes_its_programs_with_it(tmp_path):
         str(tmp_path),
         "-c",
         str(repo_root() / "pyproject.toml"),
+        only_look_in(tmp_path),
     ]
     subprocess.run(argv, cwd=repo_root(), capture_output=True, timeout=60)
     child = int(pid.read_text())
@@ -512,7 +518,7 @@ class Watched:
 
     def __init__(self) -> None:
         self.port = free_port()
-        self.dir = Path(tempfile.mkdtemp(prefix="anniaudio-devtools-"))
+        self.dir = tempdirs.make("devtools")
         cfg = self.dir / "config" / "mixers" / "watch.json"
         cfg.parent.mkdir(parents=True)
         cfg.write_text(json.dumps({"inputs": [], "groups": [], "outputs": []}))
@@ -548,6 +554,7 @@ class Watched:
             self.proc.pid
         }:
             devtools.kill(pid)
+        tempdirs.remove(self.dir)
 
 
 @pytest.fixture

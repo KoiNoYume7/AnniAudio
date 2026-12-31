@@ -77,7 +77,7 @@ sound. A nicer structure, a faster this or a better that goes to `IDEAS.md`.
 | R5 | No test plays a real signal through a whole engine; they play silence. The mixing path alone is tested with signals | read | 0.13.14, done |
 | R6 | Two holes listed in `TESTING.md`: slow device opens outside the maintenance pass, and a change made while the engine stops | read | 0.13.14, done |
 | R7 | One recursive lock guards the whole mixer. It works and has written rules, so it stays; the split in 0.13.16 must not change who holds it when | read | keep |
-| R8 | Test and sandbox runs that are cut off leave folders in `%TEMP%` (about 20 there now) | tried | 0.13.15 |
+| R8 | Test and sandbox runs that are cut off leave folders in `%TEMP%` (about 20 there now). It was 1,731: two helpers never removed theirs | tried | 0.13.15, done |
 | R9 | **The DSP check is not testing the current code.** It runs `poc_eq`, `poc_rnnoise` and `poc_hrtf` as built on 2026-07-27; no check rebuilds them, and the sound code changed since (last in 0.10.1). Its green result means nothing at the moment. Found while fixing it: `poc_eq` tested its own copy of the EQ and `poc_rnnoise` only the library, so rebuilding was not enough; real tests of the engine's code replace them | tried | 0.13.11, done |
 | R10 | The watchdog does not know an `apiKey` that is only in the config (it takes one only from `--api-key`). The engine counts as alive, but if it crashes the watchdog has no plan for the default device, and it cannot stop the engine cleanly | read | 0.13.14, done |
 | R11 | Found by the review of 0.13.11: single bad inputs ended the whole engine (`/%FF` with a log stream open, a deeply nested request, a wrong type in `hotkeys.json` or `app-rules.json`). Lesson for 0.13.14 and 0.13.15: feed the routes and config files random broken input as a regular test | tried | 0.13.11, done; random input test: 0.13.14, done |
@@ -149,8 +149,8 @@ How K1 can be solved, in the order to try:
 
 | # | Finding | How sure | Version |
 |---|---|---|---|
-| C1 | 33 of 533 C++/C# functions are longer than 60 lines. The worst: `maintainDevices` 297, `anniaudioctl` `main` 275, output routes 262, config `load` 245 | measured | 0.13.15, 0.13.16 |
-| C2 | The same request-parsing block appears 21 times in the server | measured | 0.13.15 |
+| C1 | 33 of 533 C++/C# functions are longer than 60 lines. The worst: `maintainDevices` 297, `anniaudioctl` `main` 275, output routes 262 (162 since 0.13.15, a plain list of short handlers), config `load` 245 | measured | 0.13.16; `anniaudioctl` in 0.13.17 |
+| C2 | The same request-parsing block appears 21 times in the server | measured | 0.13.15, done |
 | C3 | 8 of 959 Python functions are longer than 60 lines; the one-cable and mic-path dialogs are the most tangled | measured | 0.13.17 |
 | C4 | The steps for setting up one-cable mode and the mic path live in the TUI. The GUI would have to copy them; they belong in the engine | read | 0.13.17 |
 | C5 | The C++ request code of the CLI, the C# client and the Python client each know the API separately. Fine, but a test should compare them with the API docs | read | 0.13.17 |
@@ -159,7 +159,8 @@ How K1 can be solved, in the order to try:
 ### Dead or leftover
 
 Every entry is checked on its own before it goes. What is still useful for the driver
-or for debugging stays. Git keeps the rest.
+or for debugging stays. Git keeps the rest. D1 to D4, D6 and D7 went in 0.13.15, with
+about 40 more finds of the same kind; `poc_hrtf` stays until the user decides.
 
 | # | What | Suggestion |
 |---|---|---|
@@ -201,8 +202,8 @@ or for debugging stays. Git keeps the rest.
 | **0.13.11** (done) | Security: who may use the API; the stuck client; the DSP check tests the real code | low |
 | **0.13.12** (done) | Speed: builds, engine, how long the checks take | low |
 | **0.13.13** (done) | CI: device tests run or are listed as skipped, faster and split up, analyzers, night runs; quick and full check | low |
-| **0.13.14** | Safety net: crash reports, safe saving, tests with real signals, long-running tests | medium |
-| **0.13.15** | Dead code and leftovers; the server's repeated blocks | low |
+| **0.13.14** (done) | Safety net: crash reports, safe saving, tests with real signals, long-running tests | medium |
+| **0.13.15** (done) | Dead code and leftovers; the server's repeated blocks | low |
 | **0.13.16** | The engine's big functions: device check, load and save, state | **high** |
 | **0.13.17** | TUI, CLI and tools; one-cable and mic setup move into the engine | medium |
 | **0.13.18** | Names and folders, nothing else | low, touches many files |
@@ -256,8 +257,8 @@ nobody touches its folder; the full GUI comes later.
 Round 1, before the version it is needed for:
 
 1. 0.13.13: a quick check plus a full check. **Decided: yes** (2026-12-28).
-2. 0.13.15: may everything in the "Dead or leftover" table go as suggested? Suggestion:
-   yes, each after its own check.
+2. 0.13.15: may everything in the "Dead or leftover" table go as suggested? **Decided: yes**,
+   each after its own check (2026-12-31).
 3. After 0.13.20: merge `dev` into `main` once the big test has passed, before 0.14
    starts, so `main` is always the last fully tested version? Suggestion: yes.
 

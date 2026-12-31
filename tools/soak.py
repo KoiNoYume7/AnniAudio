@@ -42,7 +42,6 @@ import copy
 import ctypes
 import json
 import random
-import shutil
 import sys
 import time
 from collections.abc import Callable
@@ -58,6 +57,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests" / "api")]
 
 from signals import HEADPHONES, LEVEL, MIC, SPEAKERS, VOICE, fit, record  # noqa: E402
 
+from anniaudio import tempdirs  # noqa: E402
 from anniaudio.sandbox import SandboxMixer  # noqa: E402
 
 WARM_UP = 2  # rounds that may still grow: caches, the first use of everything
@@ -301,10 +301,13 @@ def main() -> int:
     for line in problems:
         print(f"PROBLEM: {line}")
     if problems:
-        print(f"the engine's log: {soak.sandbox.log_path}")
+        # Under a name of its own: the tests clear old sandbox folders away.
+        kept = soak.sandbox.dir
+        with contextlib.suppress(OSError):
+            kept = kept.rename(kept.with_name(f"anniaudio-soak-{a.seed}"))
+        print(f"the engine's files: {kept} (its log: logs/mixer.log)")
         return 1
-    with contextlib.suppress(OSError):
-        shutil.rmtree(soak.sandbox.dir)
+    tempdirs.remove(soak.sandbox.dir)
     print(f"fine after {len(soak.rests)} rounds")
     return 0
 

@@ -25,7 +25,6 @@ from datetime import datetime
 from typing import Any, ClassVar
 
 from rich.text import Text
-from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal
@@ -174,10 +173,6 @@ class EventsView(View):
         self.query_one("#ev-count", Static).update(
             f"{self.events} events · {self.changes} with changes"
         )
-
-    @on(Checkbox.Changed)
-    def _noop(self) -> None:
-        pass
 
     def action_clear(self) -> None:
         self.query_one(RichLog).clear()

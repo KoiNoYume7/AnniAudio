@@ -47,11 +47,6 @@ function Get-AnniVersion {
     return "0.0.0"
 }
 
-function Get-AnniBuildDir {
-    param([string]$Config = "Release")
-    return Resolve-Path "$PSScriptRoot\..\..\..\build\driver\$($Config.ToLower())"
-}
-
 function Get-DevConPath {
     $default = "C:\Program Files (x86)\Windows Kits\10\Tools\10.0.26100.0\x64\devcon.exe"
     if (Test-Path $default) { return $default }

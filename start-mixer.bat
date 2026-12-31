@@ -30,7 +30,7 @@ if not exist "%ENGINE%" (
 )
 
 :: Without an argument the engine uses %APPDATA%\AnniAudio\mixers\main.json,
-:: creating it (or migrating the pre-0.4.0 config\mixers\main.json) on first run.
+:: creating it on the first run.
 if "%~1"=="" (
     echo Starting the mixer on port 8850...
     start "AnniAudio Mixer" "%ENGINE%" watch --port 8850

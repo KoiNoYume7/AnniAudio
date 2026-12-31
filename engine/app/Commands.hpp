@@ -31,7 +31,6 @@ namespace anniaudio::app {
 
 int runList();                           // list audio endpoints
 int runDefault(const std::string& hint); // set the default playback device
-int runMidi(const std::string& arg);     // list MIDI inputs or monitor one
 
 struct MixerOptions {
     std::string configPath; // empty: the user's main.json

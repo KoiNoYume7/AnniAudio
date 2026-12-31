@@ -26,9 +26,12 @@
 #include "audio_utils.hpp"
 #include "log.hpp"
 
+#include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <httplib/httplib.h>
 #include <nlohmann/json.hpp>
@@ -47,6 +50,9 @@ nlohmann::json stateJson(AudioMixerMatrix& matrix);
 // A request's body. Throws when it is not JSON or is nested deeper than anything
 // the API takes: copying such a value would use up the thread's stack.
 nlohmann::json parseBody(const std::string& body);
+// The same for a route: false, after a 400, when it is not JSON.
+bool readBody(const httplib::Request& req, nlohmann::json& body, httplib::Response& res);
+bool checkObject(const nlohmann::json& body, httplib::Response& res);
 // JSON as the API sends it: bytes that are not UTF-8 become a replacement
 // character. dump() alone throws on them, and texts from outside (a request's
 // path, Windows' error messages) can hold any.
@@ -61,7 +67,6 @@ bool isSafeSceneName(const std::string& name);
 // An application input's source: a process ID ("1234") or a bare executable
 // name ("spotify.exe"), never a path.
 bool isValidApplicationSource(const std::string& source);
-std::optional<int> parseOptionalInt(const nlohmann::json& j, const std::string& key);
 
 bool checkType(const nlohmann::json& body, const char* key, nlohmann::json::value_t want,
                const char* wantName, httplib::Response& res);
@@ -79,6 +84,13 @@ bool checkInputIds(const nlohmann::json& body, const char* key, const MixerState
                    httplib::Response& res);
 bool checkStringArray(const nlohmann::json& body, const char* key, httplib::Response& res);
 bool checkGroupFields(const nlohmann::json& body, const MixerStateSnapshot& snap, httplib::Response& res);
+
+// The input or group with this id; nullptr when there is none.
+template <typename T> const T* byId(const std::vector<T>& list, uint32_t id)
+{
+    const auto it = std::find_if(list.begin(), list.end(), [&](const T& x) { return x.id == id; });
+    return it == list.end() ? nullptr : &*it;
+}
 
 // Parses a numeric id from a route capture; sends 400 on failure.
 template <typename T>

@@ -361,6 +361,9 @@ def test_one_bad_field_changes_nothing(mix):
     """A request refused for one bad field applies none of its other fields."""
     refused(mix, "PATCH", "/api/groups/1", {"volume": 12, "outputIds": ["zz no such output"]})
     refused(mix, "PATCH", "/api/groups/1", {"name": "Renamed", "muted": True, "volume": "loud"})
+    refused(mix, "PATCH", "/api/groups/1", {"volume": 13, "knobIndex": "left"})
+    refused(mix, "PATCH", "/api/groups/1", {"volume": 13, "knobIndex": 2**32 + 1})
+    refused(mix, "PATCH", "/api/groups/1", {"volume": 13, "knobIndex": 2**64 - 1})
     refused(mix, "POST", "/api/groups", {"name": "Half", "outputIds": ["zz no such output"]})
 
 
@@ -611,12 +614,14 @@ def test_adding_an_output_twice_by_part_of_its_name_is_refused(mix):
     assert find(mix.state()["outputs"], name=mix.out)["mixingGroups"] == feeding
 
 
-def test_test_hooks_are_off_unless_asked_for(render_device):
+def test_test_hooks_are_off_unless_asked_for():
     with (
-        SandboxMixer(config={"outputs": [], "inputs": [], "groups": []}) as sb,
+        # Test devices bring the hooks with them: here without, also when the
+        # other tests run on test devices.
+        SandboxMixer(config={"outputs": [], "inputs": [], "groups": []}, test_devices=False) as sb,
         httpx.Client(base_url=sb.base_url, timeout=10) as api,
     ):
-        r = api.post("/api/test/device-lost", json={"output": render_device})
+        r = api.post("/api/test/device-lost", json={"output": "Any"})
         assert r.status_code == 404, r.text
 
 

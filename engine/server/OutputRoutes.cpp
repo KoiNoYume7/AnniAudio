@@ -22,11 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
-#include <fstream>
-#include <optional>
 #include <string>
-#include <vector>
 
 namespace anniaudio::core {
 
@@ -37,12 +33,7 @@ void MixerControlServer::Impl::registerOutputRoutes()
     svr.Post("/api/outputs", [this](const httplib::Request& req, httplib::Response& res) {
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
 
         if (!body.contains("name") || !body["name"].is_string() || body["name"].get<std::string>().empty()) {
             sendError(res, 400, "missing required field 'name'");
@@ -75,12 +66,7 @@ void MixerControlServer::Impl::registerOutputRoutes()
     svr.Delete("/api/outputs", [this](const httplib::Request& req, httplib::Response& res) {
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
         if (!body.contains("name") || !body["name"].is_string()) {
             sendError(res, 400, "missing required field 'name'");
             return;
@@ -98,12 +84,7 @@ void MixerControlServer::Impl::registerOutputRoutes()
     // with ok = false and the reason; a bad request is an error status.
     svr.Post("/api/outputs/sound-test", [this](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
         if (!body.is_object() || !body.contains("name")) {
             sendError(res, 400, "missing required field 'name'");
             return;
@@ -143,12 +124,7 @@ void MixerControlServer::Impl::registerOutputRoutes()
     svr.Post("/api/outputs/auto", [this](const httplib::Request& req, httplib::Response& res) {
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
         if (!body.is_object() || !body.contains("device") || !body["device"].is_string() ||
             body["device"].get<std::string>().empty()) {
             sendError(res, 400, "missing required field 'device'");
@@ -166,12 +142,7 @@ void MixerControlServer::Impl::registerOutputRoutes()
 
     svr.Post("/api/outputs/master", [this](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
         if (!body.is_object() || !body.contains("name") ||
             (!body.contains("volume") && !body.contains("muted") && !body.contains("windowsVolume") &&
              !body.contains("latencyMs"))) {

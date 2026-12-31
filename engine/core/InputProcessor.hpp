@@ -68,10 +68,8 @@ public:
     // Stop the capture thread and release resources.
     void stop();
 
-    bool running() const;
-
     // Interleaved stereo ring at 48 kHz. Single producer (this thread); multiple
-    // consumers read via readOrSilence() with their own cursor.
+    // consumers read it with a DriftReader of their own.
     MultiReaderRingBuffer& outputRing();
 
     // Live direction change, glitch-free. No-op if spatial is not enabled.

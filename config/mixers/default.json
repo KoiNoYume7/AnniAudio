@@ -1,0 +1,17 @@
+{
+  "description": "Example: three inputs, each in its own group, mixed to one output. Copy it, and replace the names with your own devices (the TUI and /api/endpoints list them).",
+  "controlPort": 8850,
+  "inputs": [
+    { "id": 1, "name": "Game",  "type": "device", "source": "Game (Virtual Audio Cable)" },
+    { "id": 2, "name": "Chat",  "type": "device", "source": "Chat (Virtual Audio Cable)" },
+    { "id": 3, "name": "Music", "type": "device", "source": "Music (Virtual Audio Cable)" }
+  ],
+  "groups": [
+    { "id": 10, "name": "Game",  "color": "#ef4444", "inputIds": [1], "outputIds": ["Speakers"], "volume": 100 },
+    { "id": 11, "name": "Chat",  "color": "#22c55e", "inputIds": [2], "outputIds": ["Speakers"], "volume": 80 },
+    { "id": 12, "name": "Music", "color": "#3b82f6", "inputIds": [3], "outputIds": ["Speakers"], "volume": 60 }
+  ],
+  "outputs": [
+    { "name": "Speakers", "master": 80 }
+  ]
+}

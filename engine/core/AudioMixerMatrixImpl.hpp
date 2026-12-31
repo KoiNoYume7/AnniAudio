@@ -441,26 +441,22 @@ struct AudioMixerMatrix::Impl {
         return SUCCEEDED(hr);
     }
 
-    InputProcessor* ensureInputProcessorLocked(InputId id, const InputConfig& cfg)
+    InputProcessor* ensureInputProcessorLocked(InputId id)
     {
         auto it = inputs.find(id);
         if (it == inputs.end()) return nullptr;
 
-        // If the processor exists and the config still matches, just make sure
-        // its HRTF direction is up to date (setDirection is a no-op when unchanged).
+        // It runs already: just make sure its 3D direction is up to date
+        // (setDirection is a no-op when unchanged).
+        const InputConfig& cfg = it->second.cfg;
         if (it->second.processor) {
-            if (inputCfgNeedsRestart(it->second.cfg, cfg)) {
-                destroyProcessorLocked(it->second);
-            } else {
-                it->second.processor->setDirection(cfg.azimuth, cfg.elevation);
-                return it->second.processor.get();
-            }
+            it->second.processor->setDirection(cfg.azimuth, cfg.elevation);
+            return it->second.processor.get();
         }
 
         if (!it->second.error.empty() && !retryDue(it->second.failedAt, it->second.failures)) {
             return nullptr;
         }
-        it->second.cfg = cfg;
         return takeInputLocked(it->second, openInput(cfg));
     }
 

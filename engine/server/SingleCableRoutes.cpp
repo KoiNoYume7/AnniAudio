@@ -22,10 +22,7 @@
 #include "ServerImpl.hpp"
 #include "log.hpp"
 
-#include <cctype>
-
 #include <string>
-#include <vector>
 
 namespace anniaudio::core {
 
@@ -94,12 +91,7 @@ void MixerControlServer::Impl::registerSingleCableRoutes()
     svr.Put("/api/single-cable", [this](const httplib::Request& req, httplib::Response& res) {
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
         if (!body.is_object()) {
             sendError(res, 400, "expected a JSON object");
             return;
@@ -136,12 +128,7 @@ void MixerControlServer::Impl::registerSingleCableRoutes()
     svr.Post("/api/endpoints/default", [this](const httplib::Request& req, httplib::Response& res) {
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
         if (!body.is_object() || !body.contains("name") || !body["name"].is_string()) {
             sendError(res, 400, "missing required field 'name'");
             return;

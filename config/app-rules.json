@@ -47,7 +47,6 @@
     "logipluginservice.exe",
     "mixline.exe",
     "anniaudio-engine.exe",
-    "route_cli.exe",
     "rundll32.exe",
     "steamwebhelper.exe"
   ]

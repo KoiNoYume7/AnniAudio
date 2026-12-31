@@ -245,8 +245,6 @@ constexpr uint32_t kMaxLatencyMs = 200;
 
 class AudioMixerMatrix {
 public:
-    using RouteId = uint64_t; // internal only; not exposed through the API
-
     AudioMixerMatrix();
     ~AudioMixerMatrix();
 
@@ -264,8 +262,6 @@ public:
     std::vector<std::string> outputNames() const;
 
     float outputMasterVolume(const std::string& outputName) const;
-    float outputMasterPeak(const std::string& outputName) const;
-    float outputMasterRms(const std::string& outputName) const;
     void setOutputMasterVolume(const std::string& outputName, float v);
 
     // Outputs follow their device's Windows volume and mute by default; see
@@ -280,7 +276,6 @@ public:
     // kMinLatencyMs..kMaxLatencyMs.
     // See OutputMixer::setLatencyMs.
     bool setOutputLatency(const std::string& outputName, uint32_t ms);
-    uint32_t outputLatency(const std::string& outputName) const;
 
     // Sound test: plays a short sweep kSoundTestRepeats times on an output and
     // records it with a capture device (`input`, empty = the Windows default
@@ -296,11 +291,10 @@ public:
     std::optional<InputId> addInput(const InputConfig& cfg);
     bool removeInput(InputId id);
     bool updateInput(InputId id, const InputConfig& cfg); // re-creates routes for groups using it
-    // Live HRTF direction change for a spatialized input — updates every group
-    // send in place without rebuilding (glitch-free, safe at knob-turn rates).
-    // Only meaningful while the input has spatial enabled.
     // Volume (percent, 0-200) and/or mute of one input; applied in place.
     bool setInputLevel(InputId id, std::optional<float> volumePct, std::optional<bool> muted);
+    // Live 3D direction, applied in place (no rebuild, no clicks, safe at
+    // knob-turn rates). Only matters while the input has `spatial` on.
     bool setInputDirection(InputId id, float azimuth, float elevation);
 
     // -----------------------------------------------------------------------
@@ -322,16 +316,11 @@ public:
     bool setGroupOutputIds(GroupId id, std::vector<std::string> ids);
 
     bool addGroupInput(GroupId groupId, InputId inputId);
-    bool removeGroupInput(GroupId groupId, InputId inputId);
-    bool addGroupOutput(GroupId groupId, const std::string& outputName);
-    bool removeGroupOutput(GroupId groupId, const std::string& outputName);
 
     // -----------------------------------------------------------------------
     // Transport / info
     // -----------------------------------------------------------------------
-    bool start();
     void stop();
-    bool running() const;
 
     MixerStateSnapshot snapshot() const;
     std::vector<EndpointInfo> listEndpoints() const;
@@ -386,8 +375,6 @@ public:
     bool loadPreset(const std::string& path);
     void setAutosavePath(const std::string& path);
     void setControlPort(uint16_t port);
-    bool autosaveEnabled() const;
-    std::string autosavePath() const;
     // Write any pending autosave now (autosave is otherwise debounced).
     void flushAutosave();
 
@@ -446,7 +433,6 @@ private:
     void maintenanceLoop();
     void assignCableApps(
         const std::vector<EndpointInfo>& eps); // single-cable mode: put new apps on the cable in groups
-    bool rebuildGroupRoutesLocked(GroupId id);
     bool addOutputLocked(const std::string& outputHint, std::string* error = nullptr,
                          bool* missing = nullptr);
     // The automatic output's device changed: reopen it there (or wait).

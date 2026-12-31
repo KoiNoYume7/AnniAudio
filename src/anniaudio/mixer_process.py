@@ -16,66 +16,27 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Start, find and stop the live mixer process (no UI code)."""
+"""Start and stop the live mixer process (no UI code)."""
 
 from __future__ import annotations
 
-import csv
-import io
 import subprocess
-from dataclasses import dataclass
-from pathlib import Path
 
-from .paths import ENGINE_EXE, LEGACY_ENGINE_EXE, engine_path, repo_root
+from .paths import engine_path, repo_root
 
 
-@dataclass(frozen=True)
-class MixerProcess:
-    pid: int
-    memory_kb: int
-
-
-def find_mixer_processes() -> list[MixerProcess]:
-    """All running engine processes (live mixer, sandboxes, test tools).
-
-    Includes route_cli.exe, the engine's name before 0.4.0.
-    """
-    procs = []
-    for image in (ENGINE_EXE, LEGACY_ENGINE_EXE):
-        try:
-            out = subprocess.run(
-                ["tasklist", "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-            ).stdout
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        for row in csv.reader(io.StringIO(out)):
-            if len(row) >= 5 and row[0].lower() == image:
-                mem = int("".join(ch for ch in row[4] if ch.isdigit()) or 0)
-                procs.append(MixerProcess(int(row[1]), mem))
-    return procs
-
-
-def start_mixer(port: int = 8850, config: Path | None = None) -> subprocess.Popen[bytes]:
+def start_mixer(port: int = 8850) -> subprocess.Popen[bytes]:
     """Launch the mixer detached and headless under its watchdog
     (`anniaudio-engine watch`, which restarts it after a crash); it outlives the TUI.
 
-    Without `config` the engine uses the user's main.json (creating or
-    migrating it on first run) and logs to %LOCALAPPDATA%/AnniAudio/logs.
+    It uses the user's main.json (created on the first run) and logs to
+    %LOCALAPPDATA%/AnniAudio/logs.
     Runs from the repo root so relative preset paths resolve there.
     """
     exe = engine_path()
     if not exe.exists():
         raise FileNotFoundError(f"mixer not built: {exe}")
-    args = [str(exe), "watch"]
-    if config is not None:
-        if not config.exists():
-            raise FileNotFoundError(f"config not found: {config}")
-        args.append(str(config))
-    args += ["--port", str(port), "--headless"]
+    args = [str(exe), "watch", "--port", str(port), "--headless"]
     flags = (
         subprocess.DETACHED_PROCESS
         | subprocess.CREATE_NEW_PROCESS_GROUP

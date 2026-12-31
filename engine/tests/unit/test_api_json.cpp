@@ -22,6 +22,12 @@
 
 #include "ApiJson.hpp"
 
+#include <windows.h>
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+
 using namespace anniaudio::core::api;
 
 TEST_CASE("api: scene names are restricted to a safe alphabet")
@@ -32,6 +38,29 @@ TEST_CASE("api: scene names are restricted to a safe alphabet")
     CHECK(!isSafeSceneName("../evil"));
     CHECK(!isSafeSceneName("a/b"));
     CHECK(!isSafeSceneName("c:\\x"));
+}
+
+// Windows Server 2022 (GitHub's machines) and Windows 10 cannot make these files.
+TEST_CASE("api: a scene or preset name is refused exactly when Windows cannot store it")
+{
+    // Which names are devices depends on the Windows version, so try them out.
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() / ("anniaudio-names-" + std::to_string(GetCurrentProcessId()));
+    for (const char* name : { "CON", "con", "Prn", "Aux", "nul", "COM1", "lpt9", "CONOUT$", "Concert",
+                              "COM10", "my con", "null" }) {
+        fs::create_directories(dir);
+        const std::string file = std::string(name) + ".json";
+        std::ofstream(dir / file) << "{}";
+        const bool stored = fs::directory_iterator(dir) != fs::directory_iterator();
+        CHECK(isSafePresetPath(name) == stored);
+        CHECK(isSafePresetPath(file) == stored);
+        CHECK(isSafePresetPath("tour/" + file) == stored);
+        if (file[file.size() - 6] != '$') CHECK(isSafeSceneName(name) == stored);
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+    // A device on every Windows, also as a folder in a path.
+    CHECK(!isSafePresetPath("NUL/friday"));
 }
 
 TEST_CASE("api: application sources are a process id or a bare exe name")

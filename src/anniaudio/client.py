@@ -235,17 +235,6 @@ class MixerClient:
             body["muted"] = muted
         return await self.call("POST", f"/api/inputs/{input_id}/level", body)
 
-    async def set_app_level(
-        self, pid: int, volume: float | None = None, muted: bool | None = None
-    ) -> dict[str, Any]:
-        """Windows' own per-app volume (0-100 %) and/or mute of a running app."""
-        body: dict[str, Any] = {"processId": pid}
-        if volume is not None:
-            body["volume"] = volume
-        if muted is not None:
-            body["muted"] = muted
-        return await self.call("POST", "/api/applications/volume", body)
-
     async def set_direction(
         self, input_id: int, azimuth: float | None = None, elevation: float | None = None
     ) -> dict[str, Any]:
@@ -316,12 +305,6 @@ class MixerClient:
 
     async def save_preset(self, path: str = "") -> dict[str, Any]:
         return await self.call("POST", "/api/presets/save", {"path": path})
-
-    async def load_preset(self, path: str) -> dict[str, Any]:
-        return await self.call("POST", "/api/presets/load", {"path": path})
-
-    async def shutdown(self) -> None:
-        await self.request("POST", "/api/shutdown")
 
     # -- streams -----------------------------------------------------------
     async def _sse(
@@ -461,9 +444,6 @@ class LatestWins:
             task = asyncio.get_running_loop().create_task(self._drain(key))
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
-
-    def busy(self, key: Any) -> bool:
-        return key in self._running
 
     async def _drain(self, key: Any) -> None:
         try:

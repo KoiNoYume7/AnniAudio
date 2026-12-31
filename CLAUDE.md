@@ -31,7 +31,7 @@ and any HTTP client. Default branch of work: `dev`.
 
 | Path | What |
 |---|---|
-| `engine/` | C++ mixer: `app/` (exe entry), `core/`, `server/` (control API), `dsp/`, `cli/`, `tests/` (`unit/` + POCs), `third_party/` (vendored) |
+| `engine/` | C++ mixer: `app/` (exe entry), `core/`, `server/` (control API), `dsp/`, `cli/`, `tests/` (`unit/`, `dsp/`), `third_party/` (vendored) |
 | `src/anniaudio/` | Python package: Textual TUI, API client, sandbox, checks |
 | `gui/` | WinUI 3 GUI (`AnniAudio.Gui`), shared C# API client (`AnniAudio.Client`) and its tests; `AnniAudio.slnx` |
 | `tests/` | pytest: `api/` (sandbox mixer), `tui/` (client + Pilot), `gui/` (C# client + GUI window), `test_project.py` |
@@ -80,7 +80,8 @@ Audio flows one way: **inputs → groups → outputs**.
   that runs dry is waited for (re-primed); only past `kMaxLagMs` (sleep/resume) it
   skips ahead.
 - `engine/server/` (`audio_server` lib) — httplib HTTP + SSE (+ WebSocket `/api/ws`) server on `127.0.0.1:8850`,
-  one `*Routes.cpp` per resource; JSON helpers in `ApiJson.*`. Who may use it is in
+  one `*Routes.cpp` per resource; JSON helpers in `ApiJson.*` (`readBody`, `checkObject` and
+  the other `check*` answer the error themselves; check everything before changing anything). Who may use it is in
   `ApiAccess.*`: programs on this PC yes, web pages only from `allowedOrigins`,
   the network only with an `apiKey`.
   SSE broadcasts full state on any `markDirty()`. Full endpoint list in
@@ -112,7 +113,7 @@ Audio flows one way: **inputs → groups → outputs**.
 - `driver/tools/anniaudio.ps1` — PowerShell driver/signing control panel (`install`, `uninstall`,
   `dev-mode`, `gaming-mode`, `config`, `status`, `build`, `version`, `restore-default`,
   `tui`). The `tui` subcommand launches `anniaudio.bat`.
-- `engine/app/` — the `anniaudio-engine.exe` entry point (`list`, `default`, `midi`,
+- `engine/app/` — the `anniaudio-engine.exe` entry point (`list`, `default`,
   `mixer`, `watch`). `WatchCommand.cpp` is the watchdog: runs `mixer` as its child,
   restarts it on a crash or hang, and while it is down moves a cable that is the
   Windows default to a real device (plan from `engine/core/default_fallback.*`,
@@ -120,18 +121,15 @@ Audio flows one way: **inputs → groups → outputs**.
   run it only with `--no-fallback`. So `anniaudio-engine.exe` usually runs twice
   (watchdog + engine); the engine's pid is the one in `/api/health`. `AppPaths.cpp` owns the data locations: config in `%APPDATA%\AnniAudio`,
   logs/state in `%LOCALAPPDATA%\AnniAudio` (overridable with `ANNIAUDIO_CONFIG_DIR` /
-  `ANNIAUDIO_DATA_DIR`), plus the one-time copy of the pre-0.4.0 repo config.
+  `ANNIAUDIO_DATA_DIR`).
 - `engine/cli/anniaudioctl.cpp` — Phase 4 standalone CLI client for the mixer API
   (built as `anniaudioctl.exe`).
 - `engine/tests/unit/` — C++ unit tests (`anniaudio-unit-tests.exe`, small in-tree
   harness in `UnitTest.hpp`; built by default, run by `check unit`).
 - `engine/tests/dsp/` — tests of the engine's own EQ, denoise and 3D code
   (`anniaudio-dsp-tests.exe`, run by `check dsp`).
-- `engine/tests/` — Phase-0 POCs and verification tools. Not built by default; use
-  `-DBUILD_TESTS=ON`. `test_mixer_matrix` loads and runs the new `AudioMixerMatrix`
-  pipeline end-to-end; `test_new_pipeline` tests `InputProcessor → GroupBus →
-  OutputMixer` in isolation. The legacy `AudioMixer`/`Strip` path and
-  `test_mixer_live_edit` have been removed.
+- `engine/tests/poc_hrtf.cpp` — renders a file to listen to the 3D audio; built only
+  with `-DBUILD_TESTS=ON`.
 - `src/anniaudio/` — the Textual app (`anniaudio.bat`), an `anni.tui.AnniApp`:
   Mixer view plus dev views (Logs, Checks, Engine, Events, API console) in
   `views/` (the Mixer view in `mixer*.py`: the words for state in
@@ -139,6 +137,8 @@ Audio flows one way: **inputs → groups → outputs**.
   widgets and palette helpers in `widgets/`. `client.py` is the async API
   client every Python tool should use; `routing.py` holds app rules and assignment (no UI);
   `sandbox.py` runs a throwaway mixer (or a safe copy of the live one);
+  `tempdirs.py` makes and removes the folders of tests and sandboxes in `%TEMP%`
+  (use it, never `tempfile.mkdtemp`);
   `devtools.py` + `cli.py` are the developer zone (builds, start/stop with the
   watchdog, folders) shared by the Engine view and `python -m anniaudio`;
   `hardware_runner.py` judges the guided hardware check. **Tests never run

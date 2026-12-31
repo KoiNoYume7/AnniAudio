@@ -29,7 +29,6 @@ import contextlib
 import json
 import os
 import subprocess
-import tempfile
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -38,6 +37,7 @@ import httpx
 import pytest
 from helpers import memory_checker
 
+from anniaudio import tempdirs
 from anniaudio.paths import engine_path, repo_root
 from anniaudio.sandbox import SandboxMixer, free_port
 
@@ -53,7 +53,7 @@ class Watched:
         moved: list[dict] | None = None,
     ) -> None:
         self.port = free_port()
-        self.dir = Path(tempfile.mkdtemp(prefix="anniaudio-watch-"))
+        self.dir = tempdirs.make("watch")
         cfg = self.dir / "config" / "mixers" / "watch.json"
         cfg.parent.mkdir(parents=True)
         cfg.write_text(
@@ -140,6 +140,7 @@ def running(key: str = "", **options: object) -> Iterator[Watched]:
             kill(w.proc.pid)
         if h:
             kill(h["pid"])
+        tempdirs.remove(w.dir)
 
 
 @pytest.fixture

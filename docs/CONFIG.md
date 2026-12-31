@@ -23,11 +23,10 @@ repository's `config/` folder only holds examples and starter files.
 `ANNIAUDIO_CONFIG_DIR` and `ANNIAUDIO_DATA_DIR` override the two roots
 (the test sandbox uses them).
 
-**First run and migration.** Started without a config argument, the engine
-uses `mixers\main.json`. If it does not exist yet, the engine copies the
-pre-0.4.0 repository config (`config\mixers\main.json`, `config\scenes\`,
-`config\hotkeys.json`) once, leaving the originals in place; with nothing to
-migrate it creates an empty mixer.
+**First run.** Started without a config argument, the engine uses
+`mixers\main.json`, and creates an empty mixer there if the file does not exist yet.
+(Versions 0.4.0 to 0.13.14 first looked for the config of an even older version inside
+the repository, `config\mixers\main.json`, and copied it.)
 
 **Missing devices.** An output or input whose device is not available (for
 example unplugged headphones) stays in the config with its settings and shows
@@ -62,16 +61,11 @@ until the engine restarts, so a client can show that something was replaced.
 never leaves a half-written config: the last complete save stays. Scenes and
 presets are saved the same way.
 
-## Example mixer configs (`config/mixers/`)
+## Example mixer config
 
-| File | Purpose |
-|---|---|
-| `config/mixers/default.json` | Example 2-group mixer layout |
-| `config/mixers/loupedeck.json` | 6-group layout matching the Loupedeck plugin actions |
-| `config/mixers/test_matrix.json` | Test matrix used by manual verification |
-
-Starting the engine with one of these (`anniaudio-engine mixer config\mixers\default.json`)
-loads it but autosaves to your `main.json`, so the examples stay untouched.
+`config/mixers/default.json`: three inputs, each in its own group, on one output. Starting
+the engine with it (`anniaudio-engine mixer config\mixers\default.json`) loads it but
+autosaves to your `main.json`, **replacing what is there**; the example stays untouched.
 
 A mixer JSON file has these top-level fields:
 
@@ -363,14 +357,6 @@ A preset file is a JSON object with a `description` and a list of `bands`:
 ```
 
 Supported types: `peak`, `lowpass`, `highpass`, `lowshelf`, `highshelf`, `notch`, `allpass`.
-
----
-
-## Profiles
-
-The legacy `config/profiles/*.json` format and the `anniaudio-engine process` command were
-removed. Use a mixer config (`config/mixers/*.json`) to bundle source, output,
-volume, preset, and RNNoise on a per-input basis; see the `inputs` field above.
 
 ---
 

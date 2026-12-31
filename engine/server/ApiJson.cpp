@@ -18,11 +18,15 @@
 
 #include "ApiJson.hpp"
 
+#include <windows.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
+#include <limits>
 #include <stdexcept>
 
 namespace anniaudio::core::api {
@@ -182,6 +186,23 @@ nlohmann::json parseBody(const std::string& body)
     });
 }
 
+bool readBody(const httplib::Request& req, nlohmann::json& body, httplib::Response& res)
+{
+    try {
+        body = parseBody(req.body);
+        return true;
+    } catch (const std::exception&) {
+        sendError(res, 400, "invalid JSON body");
+        return false;
+    }
+}
+
+bool checkObject(const nlohmann::json& body, httplib::Response& res)
+{
+    if (!body.is_object()) sendError(res, 400, "body must be a JSON object");
+    return body.is_object();
+}
+
 std::string jsonText(const nlohmann::json& j)
 {
     return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
@@ -197,6 +218,19 @@ void sendError(httplib::Response& res, int status, const std::string& message)
 {
     sendJson(res, nlohmann::json{ { "error", message } }, status);
 }
+
+namespace {
+// "CON", "NUL", "COM1" and a few more: which of them are devices and not files, and
+// with which extensions, depends on the Windows version (Windows 11 allows "aux.json").
+// So Windows is asked: it puts \\.\ in front of a device.
+bool isDeviceName(const std::wstring& fileName)
+{
+    const std::wstring path = L"C:\\x\\" + fileName;
+    wchar_t full[512];
+    const DWORD n = GetFullPathNameW(path.c_str(), static_cast<DWORD>(std::size(full)), full, nullptr);
+    return n >= std::size(full) || std::wcsncmp(full, L"\\\\.\\", 4) == 0;
+}
+} // namespace
 
 bool isSafePresetPath(const std::string& path)
 {
@@ -219,7 +253,9 @@ bool isSafePresetPath(const std::string& path)
     if (norm.find("..") != std::string::npos) return false;
     if (norm[0] == '/' || norm[0] == '\\') return false;
 
-    return true;
+    if (!p.has_extension()) p += L".json"; // as the preset gets it
+    return std::none_of(p.begin(), p.end(),
+                        [](const fs::path& part) { return isDeviceName(part.wstring()); });
 }
 
 // Scene names become file names; keep them to a boring safe alphabet.
@@ -231,15 +267,7 @@ bool isSafeSceneName(const std::string& name)
                   c == '-' || c == '_';
         if (!ok) return false;
     }
-    return true;
-}
-
-std::optional<int> parseOptionalInt(const nlohmann::json& j, const std::string& key)
-{
-    if (!j.contains(key)) return std::nullopt;
-    if (j[key].is_null()) return std::nullopt;
-    if (!j[key].is_number_integer()) return std::nullopt;
-    return j[key].get<int>();
+    return !isDeviceName(utf8ToWide(name + ".json"));
 }
 
 nlohmann::json toJson(const anniaudio::log::Entry& e)
@@ -418,6 +446,16 @@ bool checkGroupFields(const nlohmann::json& body, const MixerStateSnapshot& snap
         for (const auto& kv : g.items()) {
             nlohmann::json one{ { kv.key(), kv.value() } };
             if (!checkPercent(one, kv.key().c_str(), kMaxSendGainPct, res)) return false;
+        }
+    }
+    if (body.contains("knobIndex") && !body["knobIndex"].is_null()) {
+        const auto& k = body["knobIndex"];
+        constexpr int64_t most = std::numeric_limits<int>::max();
+        const bool fits = k.is_number_unsigned() ? k.get<uint64_t>() <= static_cast<uint64_t>(most)
+                                                 : k.is_number_integer() && k.get<int64_t>() >= -most;
+        if (!fits) {
+            sendError(res, 400, "knobIndex must be an integer or null");
+            return false;
         }
     }
     return true;

@@ -59,8 +59,6 @@ void init(const std::string& filePath, Level consoleLevel = Level::Info, size_t 
 // Flush pending entries and stop the writer thread. Safe to call twice.
 void shutdown();
 
-void setConsoleLevel(Level level);
-
 // printf-style. component must be a short tag without brackets.
 void write(Level level, const char* component, const char* fmt, ...);
 

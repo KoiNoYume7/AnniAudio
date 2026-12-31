@@ -300,7 +300,7 @@ developer. No new features. The findings, the rules and the open decisions are i
 - [x] 0.13.13 CI (see "CI" below); a quick and a full check
 - [x] 0.13.14 Safety net: crash reports, safe saving, tests with real signals,
       long-running tests
-- [ ] 0.13.15 Dead code and leftovers; the server's repeated blocks
+- [x] 0.13.15 Dead code and leftovers; the server's repeated blocks
 - [ ] 0.13.16 The engine's big functions (high risk)
 - [ ] 0.13.17 TUI, CLI and tools; one-cable and mic setup move into the engine
 - [ ] 0.13.18 Names and folders, nothing else

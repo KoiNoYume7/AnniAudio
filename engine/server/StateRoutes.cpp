@@ -21,12 +21,7 @@
 #include "ServerImpl.hpp"
 #include "crash_report.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <filesystem>
-#include <fstream>
 #include <string>
-#include <vector>
 
 namespace anniaudio::core {
 
@@ -156,12 +151,7 @@ void MixerControlServer::Impl::registerStateRoutes()
     svr.Post("/api/applications/volume", [this](const httplib::Request& req, httplib::Response& res) {
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
         if (!body.is_object() || !body.contains("processId") || !body["processId"].is_number_unsigned() ||
             (!body.contains("volume") && !body.contains("muted"))) {
             sendError(res, 400, "body needs 'processId' plus 'volume' and/or 'muted'");

@@ -83,7 +83,6 @@ public:
     bool init(const InputProcessorConfig& cfg);
     bool start();
     void stop();
-    bool running() const { return running_.load(); }
 
     MultiReaderRingBuffer& outputRing() { return ring_; }
     const SampleClock& sampleClock() const { return clock_; }
@@ -220,10 +219,6 @@ bool InputProcessor::start()
 void InputProcessor::stop()
 {
     p->stop();
-}
-bool InputProcessor::running() const
-{
-    return p->running();
 }
 MultiReaderRingBuffer& InputProcessor::outputRing()
 {

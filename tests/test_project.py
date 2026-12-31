@@ -16,12 +16,14 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Project-wide invariants: licence headers and a single version number."""
+"""Project-wide invariants: licence headers, a single version number, readable configs."""
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -69,3 +71,14 @@ def test_changelog_has_the_current_version():
     releases = re.findall(r"^## \[(\d[^\]]*)\]", changelog, flags=re.MULTILINE)
     assert releases, "CHANGELOG.md has no release headings"
     assert releases[0] == version, f"newest changelog entry {releases[0]} != VERSION {version}"
+
+
+def test_every_config_file_we_ship_can_be_read():
+    """config/mixers/default.json was empty for a while and nothing noticed."""
+    files = subprocess.run(
+        ["git", "ls-files", "config"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.split()
+    configs = [ROOT / f for f in files if (ROOT / f).exists()]
+    assert len(configs) >= 5
+    for path in configs:
+        assert json.loads(path.read_text(encoding="utf-8")), path

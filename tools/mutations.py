@@ -945,4 +945,57 @@ MUTATIONS: list[Mutation] = [
         tests=("tests/api/test_streams.py", "-k", "quiet_time"),
         caught_by=("test_a_client_after_a_quiet_time_misses_no_change",),
     ),
+    Mutation(
+        id="device-names-as-files",
+        bug="0.13.14: a preset in a folder NUL (on older Windows also one called CON) gives an internal error",
+        file="engine/server/ApiJson.cpp",
+        find="""    return n >= std::size(full) || std::wcsncmp(full, L"\\\\\\\\.\\\\", 4) == 0;""",
+        replace="""    return n >= std::size(full);""",
+        tests=("unit",),
+        caught_by=("api: a scene or preset name is refused exactly when Windows cannot store it",),
+    ),
+    Mutation(
+        id="refused-change-half-applied",
+        bug="0.13.14: a group change refused for its knobIndex has already set the volume",
+        file="engine/server/GroupRoutes.cpp",
+        find="""        if (!checkGroupFields(body, snap0, res)) return;""",
+        replace="""        auto known = body;
+        known.erase("knobIndex");
+        if (!checkGroupFields(known, snap0, res)) return;
+        if (body.contains("volume")) matrix.setGroupVolume(id, body["volume"].get<float>());
+        if (!checkGroupFields(body, snap0, res)) return;""",
+        tests=("tests/api/test_everyday.py", "-k", "one_bad_field and clean"),
+        caught_by=("test_one_bad_field_changes_nothing",),
+    ),
+    Mutation(
+        id="temp-folders-stay",
+        bug="0.13.14: every sandbox can leave its folder in %TEMP%",
+        file="src/anniaudio/tempdirs.py",
+        find="        if time.monotonic() > deadline:\n",
+        replace="        if deadline:\n",
+        tests=("tests/tui/test_tempdirs.py",),
+        caught_by=("test_a_folder_held_for_a_moment_is_still_deleted",),
+    ),
+    Mutation(
+        id="sweep-empties-a-running-sandbox",
+        bug="0.13.15: the clean-up deletes the files of a sandbox that runs for days",
+        file="src/anniaudio/tempdirs.py",
+        find="""                if folder.suffix != ".old":
+                    folder = folder.rename(folder.with_name(folder.name + ".old"))
+                shutil.rmtree(folder)
+""",
+        replace="""                shutil.rmtree(folder, ignore_errors=True)
+""",
+        tests=("tests/tui/test_tempdirs.py",),
+        caught_by=("test_sweep_leaves_a_folder_a_program_runs_in",),
+    ),
+    Mutation(
+        id="example-config-never-saved",
+        bug="up to 0.13.14: started with the example config on a new PC, no change is ever saved",
+        file="engine/app/MixerCommand.cpp",
+        find="""        std::filesystem::create_directories(utf8Path(autosavePath).parent_path(), ec);""",
+        replace="""        (void)ec;""",
+        tests=("tests/api/test_data_dirs.py", "-k", "example_config"),
+        caught_by=("the_example_config_loads",),
+    ),
 ]

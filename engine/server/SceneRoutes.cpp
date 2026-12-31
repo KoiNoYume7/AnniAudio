@@ -23,11 +23,9 @@
 #include "safe_file.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <vector>
 
 namespace anniaudio::core {
 
@@ -35,9 +33,12 @@ using namespace anniaudio::core::api;
 
 namespace {
 constexpr const char* kPresetPathRule =
-    "path must be a relative path: no '..', no characters Windows does not allow in file names, at most "
-    "200 bytes";
-}
+    "path must be a relative path: no '..', no names or characters Windows does not allow for files, at "
+    "most 200 bytes";
+constexpr const char* kSceneNameRule =
+    "scene name must be 1-64 chars of letters, digits, space, - or _, and no name this Windows keeps "
+    "for devices (CON, NUL, COM1, ...)";
+} // namespace
 
 void MixerControlServer::Impl::registerSceneAndPresetRoutes()
 {
@@ -55,15 +56,10 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
 
     svr.Post("/api/scenes/save", [this](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
         std::string name = body.value("name", std::string{});
         if (!isSafeSceneName(name)) {
-            sendError(res, 400, "scene name must be 1-64 chars of letters, digits, space, - or _");
+            sendError(res, 400, kSceneNameRule);
             return;
         }
 
@@ -96,15 +92,10 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
 
     svr.Post("/api/scenes/apply", [this](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
         std::string name = body.value("name", std::string{});
         if (!isSafeSceneName(name)) {
-            sendError(res, 400, "invalid scene name");
+            sendError(res, 400, kSceneNameRule);
             return;
         }
 
@@ -167,12 +158,7 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
 
     svr.Post("/api/presets/save", [this](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
 
         std::string path = body.value("path", std::string{});
         if (path.empty()) {
@@ -204,12 +190,7 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
 
     svr.Post("/api/presets/load", [this](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
 
         std::string path = body.value("path", std::string{});
         if (path.empty()) {

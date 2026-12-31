@@ -52,7 +52,6 @@ public:
 
     // Add a band. Call before prepare().
     void addBand(FilterType type, double freq, double gainDb, double q);
-    void clearBands();
 
     // Allocate per-channel state and compute coefficients.
     // Safe to call from the audio thread on first use; after that, process() is allocation-free.
@@ -60,9 +59,6 @@ public:
 
     // Process interleaved float samples in-place.
     void process(float* interleaved, uint32_t frames, uint32_t channels) noexcept;
-
-    size_t bandCount() const noexcept { return bands_.size(); }
-    bool prepared() const noexcept { return prepared_; }
 
 private:
     double sampleRate_ = 0.0;

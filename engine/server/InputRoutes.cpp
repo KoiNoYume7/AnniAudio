@@ -20,32 +20,23 @@
 
 #include "ServerImpl.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <filesystem>
-#include <fstream>
 #include <string>
-#include <vector>
 
 namespace anniaudio::core {
 
 using namespace anniaudio::core::api;
+
+namespace {
+constexpr const char* kApplicationSourceRule =
+    "an application's 'source' must be an executable name (e.g. \"spotify.exe\") or a process id";
+}
 
 void MixerControlServer::Impl::registerInputRoutes()
 {
     svr.Post("/api/inputs", [this](const httplib::Request& req, httplib::Response& res) {
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
-        if (!body.is_object()) {
-            sendError(res, 400, "body must be a JSON object");
-            return;
-        }
+        if (!readBody(req, body, res) || !checkObject(body, res)) return;
         if (!checkInputFields(body, res)) return;
 
         InputConfig cfg;
@@ -65,9 +56,7 @@ void MixerControlServer::Impl::registerInputRoutes()
             return;
         }
         if (cfg.type == "application" && !isValidApplicationSource(cfg.source)) {
-            sendError(res, 400,
-                      "an application's 'source' must be an executable name (e.g. \"spotify.exe\") or a "
-                      "process id");
+            sendError(res, 400, kApplicationSourceRule);
             return;
         }
 
@@ -78,14 +67,9 @@ void MixerControlServer::Impl::registerInputRoutes()
         }
 
         markDirty();
-        auto snap = matrix.snapshot();
-        for (const auto& in : snap.inputs) {
-            if (in.id == *id) {
-                sendJson(res, toJson(in), 201);
-                return;
-            }
-        }
-        sendJson(res, nlohmann::json{ { "id", *id } }, 201);
+        const auto snap = matrix.snapshot();
+        const auto* in = byId(snap.inputs, *id);
+        sendJson(res, in ? toJson(*in) : nlohmann::json{ { "id", *id } }, 201);
     });
 
     svr.Patch(R"(/api/inputs/(\d+))", [this](const httplib::Request& req, httplib::Response& res) {
@@ -94,31 +78,17 @@ void MixerControlServer::Impl::registerInputRoutes()
         if (!parseRouteId(req.matches[1], id, "input id", res)) return;
 
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
 
         // Merge with the current input so a partial PATCH (e.g. only
         // {"denoise": true}) leaves every other field untouched.
-        auto preSnap = matrix.snapshot();
-        const InputSnapshot* cur = nullptr;
-        for (const auto& in : preSnap.inputs) {
-            if (in.id == id) {
-                cur = &in;
-                break;
-            }
-        }
+        const auto preSnap = matrix.snapshot();
+        const auto* cur = byId(preSnap.inputs, id);
         if (cur == nullptr) {
             sendError(res, 404, "input not found");
             return;
         }
-        if (!body.is_object()) {
-            sendError(res, 400, "body must be a JSON object");
-            return;
-        }
+        if (!checkObject(body, res)) return;
         if (!checkInputFields(body, res)) return;
 
         InputConfig cfg;
@@ -134,9 +104,7 @@ void MixerControlServer::Impl::registerInputRoutes()
         cfg.volume = body.value("volume", cur->volume) / 100.0f;
         cfg.muted = body.value("muted", cur->muted);
         if (cfg.type == "application" && !isValidApplicationSource(cfg.source)) {
-            sendError(res, 400,
-                      "an application's 'source' must be an executable name (e.g. \"spotify.exe\") or a "
-                      "process id");
+            sendError(res, 400, kApplicationSourceRule);
             return;
         }
         if (cfg.name.empty() || cfg.source.empty()) {
@@ -150,31 +118,18 @@ void MixerControlServer::Impl::registerInputRoutes()
         }
         markDirty();
 
-        auto snap = matrix.snapshot();
-        for (const auto& in : snap.inputs) {
-            if (in.id == id) {
-                sendJson(res, toJson(in));
-                return;
-            }
-        }
-        sendJson(res, nlohmann::json{ { "id", id } }, 202);
+        const auto snap = matrix.snapshot();
+        const auto* in = byId(snap.inputs, id);
+        sendJson(res, in ? toJson(*in) : nlohmann::json{ { "id", id } }, in ? 200 : 202);
     });
 
-    // Live HRTF direction change. Unlike PATCH (which rebuilds the input's
-    // routes), this updates the running spatializer in place — glitch-free and
-    // safe to call at knob-turn rates. Body: {"azimuth": deg, "elevation": deg}.
     // Live volume and mute of one input (in place, safe at fader rates).
     // Body: {"volume": 0-200 %, "muted": bool}, at least one.
     svr.Post(R"(/api/inputs/(\d+)/level)", [this](const httplib::Request& req, httplib::Response& res) {
         InputId id = 0;
         if (!parseRouteId(req.matches[1], id, "input id", res)) return;
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
         if (!body.is_object() || (!body.contains("volume") && !body.contains("muted"))) {
             sendError(res, 400, "body needs 'volume' and/or 'muted'");
             return;
@@ -189,32 +144,22 @@ void MixerControlServer::Impl::registerInputRoutes()
             return;
         }
         markDirty();
-        for (const auto& in : matrix.snapshot().inputs)
-            if (in.id == id) {
-                sendJson(res, toJson(in));
-                return;
-            }
-        sendJson(res, nlohmann::json{ { "id", id } });
+        const auto snap = matrix.snapshot();
+        const auto* in = byId(snap.inputs, id);
+        sendJson(res, in ? toJson(*in) : nlohmann::json{ { "id", id } });
     });
 
+    // Live HRTF direction change. Unlike PATCH (which rebuilds the input's
+    // routes), this updates the running spatializer in place: glitch-free and
+    // safe to call at knob-turn rates. Body: {"azimuth": deg, "elevation": deg}.
     svr.Post(R"(/api/inputs/(\d+)/direction)", [this](const httplib::Request& req, httplib::Response& res) {
         InputId id = 0;
         if (!parseRouteId(req.matches[1], id, "input id", res)) return;
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
 
-        auto snap = matrix.snapshot();
-        const InputSnapshot* cur = nullptr;
-        for (const auto& in : snap.inputs)
-            if (in.id == id) {
-                cur = &in;
-                break;
-            }
+        const auto snap = matrix.snapshot();
+        const auto* cur = byId(snap.inputs, id);
         if (cur == nullptr) {
             sendError(res, 404, "input not found");
             return;
@@ -233,13 +178,10 @@ void MixerControlServer::Impl::registerInputRoutes()
         }
         markDirty();
 
-        auto after = matrix.snapshot();
-        for (const auto& in : after.inputs)
-            if (in.id == id) {
-                sendJson(res, toJson(in));
-                return;
-            }
-        sendJson(res, nlohmann::json{ { "id", id }, { "azimuth", az }, { "elevation", el } });
+        const auto after = matrix.snapshot();
+        const auto* in = byId(after.inputs, id);
+        sendJson(res,
+                 in ? toJson(*in) : nlohmann::json{ { "id", id }, { "azimuth", az }, { "elevation", el } });
     });
 
     svr.Delete(R"(/api/inputs/(\d+))", [this](const httplib::Request& req, httplib::Response& res) {

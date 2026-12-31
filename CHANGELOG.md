@@ -16,6 +16,39 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.15] - unreleased
+
+Clearing out: what nothing used is gone, and what was written many times over in the
+control API is written once. The mixer works and sounds as before.
+
+### Removed
+- The `midi` command, a tool from before the control API.
+- The copy of a config from before 0.4.0 out of the repository on the first run, and
+  everything for `route_cli.exe`, the engine's name back then.
+- Six trial programs from the project's first weeks (`poc_eq`, `poc_rnnoise`, `poc_wasapi`,
+  `test_input_processor`, `test_new_pipeline`, `test_mixer_matrix`). `poc_hrtf`, which
+  renders a file to listen to the 3D audio, stays.
+- The example configs `loupedeck.json` and `test_matrix.json`, the driver's `.sln` file
+  (it pointed to a file that is not there) and about 60 functions, settings and files
+  nothing used, in the engine, the TUI, the GUI, the Loupedeck plugin and the scripts.
+
+### Changed
+- The control API reads and checks the body of a request in one place instead of 19.
+
+### Fixed
+- **A scene or preset named like a Windows device** (`CON`, `NUL`, `COM1`, ...) is refused with
+  the reason if this Windows cannot store it; the engine answered with an internal error.
+  Windows 11 can store nearly all of them, so a scene called "Aux" works there as before.
+- **A change to a group that was refused could still be carried out in part**: with a wrong
+  `knobIndex`, the new volume was already set.
+- **Tests and sandboxes left their folders in `%TEMP%`**, 1,731 on the developer's PC. They
+  now remove them, also after a failed start, and clear away what a cut-off run left behind
+  after a day.
+- The example config `config/mixers/default.json` was an empty file, which the engine refuses.
+  And on a PC without a config yet, an engine started with an example saved no change at all.
+- CI: four tests failed on GitHub's machines since 0.13.14, two because of the names above,
+  two because they expected a real sound device.
+
 ## [0.13.14] - unreleased
 
 The safety net: when something goes wrong, it leaves a trace, loses nothing and is

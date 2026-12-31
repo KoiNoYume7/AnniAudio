@@ -101,7 +101,6 @@ int setApplicationLevel(IMMDeviceEnumerator* enumerator, uint32_t pid, std::opti
 // Local definitions for KS audio format subtypes; avoids linking against
 // ksuser/ksguid for the standard KSDATAFORMAT_SUBTYPE_* GUIDs.
 extern const GUID KSCONST_SUBTYPE_IEEE_FLOAT;
-extern const GUID KSCONST_SUBTYPE_PCM;
 
 struct WfxDeleter {
     void operator()(WAVEFORMATEX* p) { CoTaskMemFree(p); }
@@ -114,7 +113,6 @@ std::string friendlyName(IMMDevice* dev);
 bool nameContains(const std::string& hay, const std::string& needle);
 
 bool isFloatWfx(const WAVEFORMATEX* wfx);
-bool isPcm16Wfx(const WAVEFORMATEX* wfx);
 WfxPtr makeFloatFormat(const WAVEFORMATEX* mix);
 WfxPtr tryForceFloat(IAudioClient* client, const WAVEFORMATEX* mix);
 
@@ -148,7 +146,7 @@ void EnsureComInitializedOnThisThread();
 ComPtr<IAudioClient> activateProcessLoopbackClient(uint32_t pid, DWORD timeoutMs = 10000);
 
 // Fill `wfex` with the float 48 kHz stereo format used for process loopback.
-bool initProcessLoopbackFormat(WAVEFORMATEXTENSIBLE& wfex);
+void initProcessLoopbackFormat(WAVEFORMATEXTENSIBLE& wfex);
 
 // The answer of IAudioClient::GetBufferSize, or 10 ms if it failed or cannot be
 // true (we ask for 0.2 s at most). Memory is reserved for this many frames.
@@ -313,9 +311,6 @@ public:
     // cursor at the current head (skipping any data already in the buffer).
     size_t head() const { return m_head.load(); }
 
-    // Number of samples available to read from `tail`.
-    size_t available(size_t tail) const { return m_head.load() - tail; }
-
     // Copy `n` samples from absolute index `from` without moving any cursor.
     // The caller makes sure they have been written and not yet overwritten
     // (from + n <= head(), head() - from <= capacity()).
@@ -326,42 +321,6 @@ public:
             dst[i] = m_buf[at];
             if (++at == m_cap) at = 0;
         }
-    }
-
-    // Read up to `n` samples into `dst`, advancing `tail`. Missing samples are
-    // zero-filled. Returns the number of non-silent samples read.
-    size_t readOrSilence(float* dst, size_t n, size_t& tail)
-    {
-        size_t head = m_head.load();
-        if (head - tail > m_cap) {
-            // Producer has lapped this consumer; skip the overwritten samples.
-            tail = head - m_cap;
-        }
-        size_t got = std::min(n, head - tail);
-        for (size_t i = 0; i < got; ++i) {
-            dst[i] = m_buf[(tail + i) % m_cap];
-        }
-        for (size_t i = got; i < n; ++i) dst[i] = 0.0f;
-        tail += got;
-        return got;
-    }
-
-    // readOrSilence() for a real-time consumer that must not fall behind:
-    // when more than `maxLag` samples are waiting (after a stall such as
-    // system sleep, or after clock drift between capture and render devices
-    // has accumulated), the cursor jumps forward so only `keepLag` samples
-    // remain. Without this, any backlog smaller than the buffer capacity
-    // persists forever as extra latency. Returns the samples read; sets
-    // `resynced` when the cursor jumped.
-    size_t readBounded(float* dst, size_t n, size_t& tail, size_t maxLag, size_t keepLag, bool& resynced)
-    {
-        resynced = false;
-        const size_t head = m_head.load();
-        if (head - tail > maxLag && keepLag < maxLag) {
-            tail = head - keepLag;
-            resynced = true;
-        }
-        return readOrSilence(dst, n, tail);
     }
 
 private:

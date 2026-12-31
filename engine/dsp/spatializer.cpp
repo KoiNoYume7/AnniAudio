@@ -213,9 +213,6 @@ void Spatializer::setDirection(float azimuthDeg, float elevationDeg)
     placeAndTransform(I.irL, delayL, I.padL, I.Hl);
     placeAndTransform(I.irR, delayR, I.padR, I.Hr);
 
-    azimuthDeg_ = azimuthDeg;
-    elevationDeg_ = elevationDeg;
-
     // Intentionally keep the overlap tail: on a live direction change the old
     // IR's decaying tail blends into the new IR's head over the next L-1 samples,
     // which cross-fades far more smoothly than clearing (a clear would drop the

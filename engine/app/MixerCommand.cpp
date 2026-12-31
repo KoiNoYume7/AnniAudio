@@ -234,22 +234,12 @@ bool handleConsoleCommand(AudioMixerMatrix& matrix, const std::string& line, std
     return true;
 }
 
-// The user's main.json: migrated from a pre-0.4.0 repository config on first
-// run, or created empty. Returns "" (after logging) if neither works.
+// The user's main.json, created empty on the first run. Returns "" (after
+// logging) if that does not work.
 std::string prepareDefaultConfig()
 {
     const auto target = defaultMixerConfig();
     std::error_code ec;
-    if (!std::filesystem::exists(target, ec)) {
-        auto m = migrateLegacyConfig(legacyRepoConfigDir(), configDir());
-        if (m.migrated) {
-            ANNI_LOGI("mixer", "migrated %zu file(s) from '%s' to '%s' (originals left in place)",
-                      m.copied.size(), m.from.string().c_str(), configDir().string().c_str());
-            for (const auto& f : m.copied) ANNI_LOGI("mixer", "  migrated %s", f.c_str());
-        } else if (!m.error.empty()) {
-            ANNI_LOGE("mixer", "config migration failed: %s", m.error.c_str());
-        }
-    }
     if (!std::filesystem::exists(target, ec)) {
         std::filesystem::create_directories(target.parent_path(), ec);
         const nlohmann::json empty{ { "controlPort", 8850 },
@@ -415,8 +405,10 @@ int runMixer(const MixerOptions& opt)
     if (autosavePath != configPath) {
         ANNI_LOGI("mixer", "'%s' is an example config; autosaving to '%s'", configPath.c_str(),
                   autosavePath.c_str());
+        // On a first run the folder is not there yet, and every save would fail.
+        std::error_code ec;
+        std::filesystem::create_directories(utf8Path(autosavePath).parent_path(), ec);
     }
-    int exitCode = 0;
     {
         if (opt.testDevices) {
             testdevices::enable();
@@ -530,7 +522,7 @@ int runMixer(const MixerOptions& opt)
     } // matrix destroyed here, releasing all devices
     CoUninitialize();
     ANNI_LOGI("mixer", "stopped");
-    return exitCode;
+    return 0;
 }
 
 void printMixerUsage()

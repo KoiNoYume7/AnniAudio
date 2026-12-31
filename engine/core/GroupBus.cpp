@@ -49,12 +49,6 @@ void GroupBus::removeInput(InputProcessor& input)
                    sources_.end());
 }
 
-void GroupBus::clearInputs()
-{
-    std::lock_guard<std::mutex> lk(sourceMutex_);
-    sources_.clear();
-}
-
 void GroupBus::setGain(float gain)
 {
     gain_.store(gain);
@@ -63,16 +57,6 @@ void GroupBus::setGain(float gain)
 void GroupBus::setMuted(bool muted)
 {
     muted_.store(muted);
-}
-
-float GroupBus::gain() const
-{
-    return gain_.load();
-}
-
-bool GroupBus::muted() const
-{
-    return muted_.load();
 }
 
 float GroupBus::peak() const
@@ -103,7 +87,7 @@ void GroupBus::setLagBounds(uint32_t maxLagMs, uint32_t keepLagMs)
     keepLagMs_.store(keepLagMs);
 }
 
-void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels, int64_t playAt)
+void GroupBus::mix(float* dst, uint32_t frames, uint32_t channels, int64_t playAt)
 {
     pathMs_.store(0.0f);
     const size_t totalSamples = static_cast<size_t>(frames) * channels;
@@ -119,8 +103,8 @@ void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels
         return;
     }
 
-    // Hold the source lock for the whole mix. removeInput()/clearInputs() take
-    // the same lock, so once they return no mix can still be reading from the
+    // Hold the source lock for the whole mix. removeInput() takes
+    // the same lock, so once it returns no mix can still be reading from the
     // removed InputProcessor and the matrix may destroy it safely. Contention
     // only happens during (rare) structural changes.
     std::lock_guard<std::mutex> lk(sourceMutex_);
@@ -144,10 +128,6 @@ void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels
 
         const uint32_t gotFrames =
             s->reader.read(ring, s->srcBuf.data(), frames, boundsFor(*s->input, bounds));
-        if (const uint64_t n = s->reader.resyncs(); n != s->resyncsSeen) {
-            resyncs_.fetch_add(n - s->resyncsSeen, std::memory_order_relaxed);
-            s->resyncsSeen = n;
-        }
         if (const uint64_t n = s->reader.underruns(); n != s->underrunsSeen) {
             underruns_.fetch_add(n - s->underrunsSeen, std::memory_order_relaxed);
             s->underrunsSeen = n;
@@ -200,8 +180,6 @@ void GroupBus::mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels
     pathMs_.store(static_cast<float>(worstPath));
     peak_.store(maxAbs);
     rms_.store(totalSamples > 0 ? std::sqrt(sumSq / static_cast<float>(totalSamples)) : 0.0f);
-
-    (void)rate; // OutputMixer is fixed at 48 kHz; rate is ignored.
 }
 
 std::vector<InputProcessor*> GroupBus::inputProcessors() const

@@ -54,20 +54,6 @@ driver/certs/thumbprint.txt
 
 # ── Config with user/local data — commit only .example files ──
 config/cables.json
-config/cables.local.json
-
-# ── Vendored PowerShell modules (installed, not source) ──
-
-# ── RNNoise generated / downloaded data ──
-engine/third_party/rnnoise/src/rnnoise_data.c
-engine/third_party/rnnoise/src/rnnoise_data.h
-engine/third_party/rnnoise/src/rnnoise_data_little.c
-engine/third_party/rnnoise/src/rnnoise_data_little.h
-engine/third_party/rnnoise/rnnoise_data*.tar.gz
-
-# ── Dev scratch / throwaway scripts ──
-.devin_tmp*.py
-.devin_*.py
 
 # ── Logs ──
 logs/
@@ -103,17 +89,13 @@ __pycache__/
 dist/
 driver/AnniAudioCable.inf
 
-# TUI runtime sidecar (per-app route tracking)
-
 # Personal live mixer config (autosaved at runtime, e.g. main.json). The whole
-# dir is ignored EXCEPT the tracked base templates below, which are re-included
+# dir is ignored EXCEPT the tracked example below, which is re-included
 # explicitly. Note the `config/mixers/*` form (not `config/mixers/`): a
 # trailing-slash directory exclude cannot be overridden per-file, so the `!`
 # negations only work against the `/*` contents pattern.
 config/mixers/*
 !config/mixers/default.json
-!config/mixers/loupedeck.json
-!config/mixers/test_matrix.json
 config/scenes/
 
 # Live user hotkey bindings; the example template is tracked.

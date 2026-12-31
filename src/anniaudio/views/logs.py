@@ -111,22 +111,6 @@ def render_row(tn: Tones, e: LogEntry, search: str = "") -> Table:
     return grid
 
 
-def render_entry(tn: Tones, e: LogEntry, search: str = "") -> Text:
-    """One log line as plain styled text (single line, for copying/tests)."""
-    t = Text(no_wrap=False)
-    t.append(e.time.strftime("%H:%M:%S.%f")[:-3], style=tn.faint)
-    t.append("  ")
-    t.append(f"{e.level:<5}", style=level_style(tn, e.level))
-    t.append("  ")
-    t.append(f"{e.component:<10}", style=tn.accent)
-    t.append(" ")
-    msg = Text(e.message, style=tn.error if e.level == "error" else tn.foreground)
-    if search:
-        msg.highlight_words([search], style=tn.on(tn.warning), case_sensitive=False)
-    t.append_text(msg)
-    return t
-
-
 class LogsView(View):
     FOCUS = "#log-view"
 

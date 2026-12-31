@@ -34,12 +34,11 @@ add_library(audio_core STATIC
     log.cpp
     OutputMixer.cpp
     output_follow.cpp
-    midi_input.cpp
     process_utils.cpp
     safe_file.cpp
     single_cable.cpp
     test_devices.cpp
 )
 target_include_directories(audio_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(audio_core PUBLIC ole32 avrt winmm dbghelp audio_dsp)
+target_link_libraries(audio_core PUBLIC ole32 avrt dbghelp audio_dsp)
 anni_strict_warnings(audio_core)

@@ -51,9 +51,6 @@ public:
     bool load(const std::string& path);
     bool start(Callback cb);
     void stop();
-    bool running() const;
-
-    const std::vector<HotkeyConfig>& config() const { return _config; }
 
 private:
     class Impl;

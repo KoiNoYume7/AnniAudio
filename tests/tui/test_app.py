@@ -345,13 +345,12 @@ async def test_theme_cycles_and_rerenders(sandbox, clean, muted_output, tmp_path
 def test_engine_is_never_offered_for_routing(tmp_path):
     """The engine plays on the default device too, but must never be offered:
     routing it into a group would feed the mix back into itself. This holds even
-    with an empty app-rules ignore list (0.4.0 renamed the exe and the template
-    kept the old name)."""
+    with an empty app-rules ignore list."""
     dflt = "Speakers"
     endpoints = [Endpoint(id="e1", name=dflt, is_render=True, is_default=True)]
     apps = [
         Application(pid=10, name="anniaudio-engine.exe", endpoint=dflt),
-        Application(pid=11, name="ROUTE_CLI.EXE", endpoint=dflt),
+        Application(pid=11, name="ANNIAUDIO-ENGINE.EXE", endpoint=dflt),
         Application(pid=12, name="spotify.exe", endpoint=dflt),
     ]
     rules_file = tmp_path / "app-rules.json"

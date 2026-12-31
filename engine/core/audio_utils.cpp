@@ -29,7 +29,6 @@
 #include <audiopolicy.h>
 #include <audioclientactivationparams.h>
 #include <objidl.h>
-#include <tlhelp32.h>
 
 #pragma comment(lib, "mmdevapi.lib")
 #pragma comment(lib, "ole32.lib")
@@ -38,9 +37,6 @@ namespace anniaudio::core {
 
 const GUID KSCONST_SUBTYPE_IEEE_FLOAT = {
     0x00000003, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 }
-};
-const GUID KSCONST_SUBTYPE_PCM = {
-    0x00000001, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 }
 };
 
 std::string wideToUtf8(const wchar_t* w)
@@ -126,18 +122,6 @@ bool isFloatWfx(const WAVEFORMATEX* wfx)
         wfx->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) {
         auto wfex = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(wfx);
         return IsEqualGUID(wfex->SubFormat, KSCONST_SUBTYPE_IEEE_FLOAT);
-    }
-    return false;
-}
-
-bool isPcm16Wfx(const WAVEFORMATEX* wfx)
-{
-    if (!wfx) return false;
-    if (wfx->wFormatTag == WAVE_FORMAT_PCM) return wfx->wBitsPerSample == 16;
-    if (wfx->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
-        wfx->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) {
-        auto wfex = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(wfx);
-        return IsEqualGUID(wfex->SubFormat, KSCONST_SUBTYPE_PCM) && wfex->Format.wBitsPerSample == 16;
     }
     return false;
 }
@@ -397,7 +381,7 @@ ComPtr<IAudioClient> activateProcessLoopbackClient(uint32_t pid, DWORD timeoutMs
     return client;
 }
 
-bool initProcessLoopbackFormat(WAVEFORMATEXTENSIBLE& wfex)
+void initProcessLoopbackFormat(WAVEFORMATEXTENSIBLE& wfex)
 {
     wfex.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
     wfex.Format.nChannels = 2;
@@ -409,7 +393,6 @@ bool initProcessLoopbackFormat(WAVEFORMATEXTENSIBLE& wfex)
     wfex.Samples.wValidBitsPerSample = 32;
     wfex.dwChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
     wfex.SubFormat = KSCONST_SUBTYPE_IEEE_FLOAT;
-    return true;
 }
 
 std::string resolveHrtfPath(const std::string& userPath)
@@ -419,7 +402,7 @@ std::string resolveHrtfPath(const std::string& userPath)
         return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
     };
     // Relative paths are tried against the working directory, the exe's
-    // directory and the repo root (<root>/build/bin/<Config>/route_cli.exe), so
+    // directory and the repo root (<root>/build/bin/<Config>/anniaudio-engine.exe), so
     // they work no matter where the mixer was started from (e.g. autostart).
     std::vector<std::string> bases{ "" };
     char rootEnv[MAX_PATH] = { 0 };

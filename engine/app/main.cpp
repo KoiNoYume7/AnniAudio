@@ -52,7 +52,6 @@ void printUsage(const char* argv0)
     std::printf("  %s watch [config.json] [options]   Run the mixer and restart it if it fails (see 'watch "
                 "--help')\n",
                 prog);
-    std::printf("  %s midi [list|<device-hint>]       List MIDI inputs or monitor messages\n", prog);
     std::printf("  %s default <render_device>         Set default playback device to the matching endpoint\n",
                 prog);
     std::printf("\nMixer commands while running: v <group> <0-200>, m <group>, o <output>, +/=, -, ?, q.\n");
@@ -60,8 +59,6 @@ void printUsage(const char* argv0)
     std::printf("  %s list\n", prog);
     std::printf("  %s mixer\n", prog);
     std::printf("  %s mixer my-test.json --port 8851 --headless\n", prog);
-    std::printf("  %s midi list\n", prog);
-    std::printf("  %s midi Loupedeck\n", prog);
     std::printf("  %s default \"Speakers\"\n", prog);
     std::printf("\nOptions: --version, --help\n");
 }
@@ -205,9 +202,6 @@ int main(int argc, char* argv[])
         }
         if (!headless) opt.mixerArgs.push_back("--headless");
         return runWatch(opt);
-    } else if (cmd == "midi") {
-        std::string arg = (argc >= 3) ? argv[2] : "list";
-        return runMidi(arg);
     } else if (cmd == "default") {
         if (argc < 3) {
             std::fprintf(stderr, "Usage: default <render_device_name>\n");

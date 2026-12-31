@@ -446,18 +446,6 @@ void AudioMixerMatrix::setControlPort(uint16_t port)
     m_controlPort = port;
 }
 
-bool AudioMixerMatrix::autosaveEnabled() const
-{
-    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    return !m_autosavePath.empty();
-}
-
-std::string AudioMixerMatrix::autosavePath() const
-{
-    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    return m_autosavePath;
-}
-
 // Mutators call this (often while holding mtx); it only flags the config as
 // dirty. autosaveLoop() writes it once things have been quiet for
 // kAutosaveDelay, outside the hot path of knob turns.

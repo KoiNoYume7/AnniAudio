@@ -16,7 +16,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 | CMake 3.20+ | the engine |
 | Python 3.11+ | the TUI, the checks and the test suites |
 | Git with submodules | RNNoise is a submodule |
-| .NET 10 SDK | the Loupedeck plugin only |
+| .NET 10 SDK | the GUI and the Loupedeck plugin |
 | Windows Driver Kit (WDK) | the virtual-cable driver only |
 
 `dev_setup.bat` checks for all of these and installs what is missing with
@@ -74,7 +74,6 @@ cable) is replaced by a real device; it comes back when the mixer starts.
 .\build\bin\Release\anniaudio-engine.exe list                 # audio endpoints
 .\build\bin\Release\anniaudio-engine.exe mixer <config.json>  # run a mixer
 .\build\bin\Release\anniaudio-engine.exe watch [config.json]  # run it under the watchdog
-.\build\bin\Release\anniaudio-engine.exe midi list            # MIDI diagnostics
 .\build\bin\Release\anniaudio-engine.exe --version            # also: anniaudioctl --version
 ```
 
@@ -107,23 +106,15 @@ The engine and the watchdog write a report when they crash
 and lines only while the `.pdb` that was built with the `.exe` is beside it. For the
 whole picture, open the `.dmp` in Visual Studio with that `.exe` and `.pdb`.
 
-### POCs and manual harnesses
+### The 3D listening aid
 
-`engine/tests/` holds the Phase-0 proofs of concept and manual harnesses. They are
-not built by default and no check runs them (the DSP tests replaced them in 0.13.11):
+`poc_hrtf.exe` uses the engine's 3D code to render `hrtf_orbit_48k.wav`, a sound moving
+around your head, for a listening check. Nothing builds or runs it unless you ask:
 
 ```powershell
 cmake -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTS=ON
-cmake --build build --config Release
+cmake --build build --target poc_hrtf --config Release
 ```
-
-| Binary | What it checks |
-|---|---|
-| `poc_eq.exe` | The first EQ experiment. Tests its own copy of the formulas, not the engine's EQ |
-| `poc_rnnoise.exe` | The first RNNoise experiment. Tests the library, not the engine's use of it |
-| `poc_hrtf.exe` | The engine's 3D audio; renders `hrtf_orbit_48k.wav` for a listening check |
-| `poc_wasapi.exe` | Plays a 1 kHz sine and finds it again in loopback capture. **Plays audio.** |
-| `test_input_processor.exe`, `test_new_pipeline.exe`, `test_mixer_matrix.exe` | Manual harnesses for one input, the input → bus → output path, and a whole mixer config. **Need real devices**; stop with Ctrl+C |
 
 ## Python package and TUI
 
@@ -194,8 +185,8 @@ themselves when there is none.
 
 ### C++ unit tests
 
-`engine/tests/unit/` holds fast, device-free tests (ring buffer lag handling,
-data paths and migration, API access and JSON helpers). `engine/tests/dsp/` holds the
+`engine/tests/unit/` holds fast, device-free tests (ring buffer, drift
+correction, data paths, API access and JSON helpers). `engine/tests/dsp/` holds the
 same kind of tests for the sound code (EQ, denoise, 3D), as `anniaudio-dsp-tests.exe`:
 
 ```powershell

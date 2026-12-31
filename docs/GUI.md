@@ -10,9 +10,9 @@ The AnniAudio window: a WinUI 3 app (C#, .NET 10) for everyday mixing. Like the
 TUI and the Loupedeck plugin, it is a client of the
 [control API](MIXER-CONTROL-API.md) and never touches audio itself. Since 0.12.0
 it has the **simple mode**: groups, outputs, live meters, mute and scenes; since
-0.13.0 it lives in the tray. Volume keys and the setup wizard come later in 0.13; full mixer parity with the TUI
-(an Advanced view for routing, sends, DSP, apps and the rest) in 0.14, before
-1.0. Developer views stay in the TUI.
+0.13.0 it lives in the tray, and the volume keys control a group. Full mixer parity
+with the TUI (an Advanced view for routing, sends, DSP, apps and the rest) comes in
+0.14, and a setup wizard before 1.0. Developer views stay in the TUI.
 
 ```powershell
 .\anniaudio-gui.bat              # opens it; builds it on first start (.NET 10 SDK)

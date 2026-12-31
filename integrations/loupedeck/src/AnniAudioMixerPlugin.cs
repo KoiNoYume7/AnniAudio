@@ -43,7 +43,6 @@ namespace Loupedeck.AnniAudioMixerPlugin
         public AnniAudioMixerPlugin()
         {
             PluginLog.Init(this.Log);
-            PluginResources.Init(this.Assembly);
 
             var port = DefaultMixerPort;
             var env = Environment.GetEnvironmentVariable("ANNIAUDIO_MIXER_PORT");

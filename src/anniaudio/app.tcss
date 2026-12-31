@@ -137,11 +137,6 @@ NavItem.-active {
     background: $background;
 }
 
-.view-title {
-    height: auto;
-    padding-bottom: 1;
-}
-
 .panel {
     background: $background;
     border: round $border-blurred;

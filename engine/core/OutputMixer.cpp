@@ -44,8 +44,7 @@ namespace anniaudio::core {
 namespace {
 
 constexpr UINT64 kDefaultBuffer100Ns = 2000000; // 200 ms shared buffer
-constexpr float kLimiterCeilingDb = -0.1f;      // brickwall limiter ceiling
-constexpr float kLimiterCeiling = 0.988553f;    // 10^(-0.1/20)
+constexpr float kLimiterCeiling = 0.988553f;    // the limiter's ceiling: -0.1 dB
 
 // Tags the volume changes the engine makes itself, so the notifications for
 // them can be told apart from Windows' own (they carry the same value anyway).
@@ -172,11 +171,6 @@ public:
         buses_.erase(std::remove_if(buses_.begin(), buses_.end(),
                                     [bus](const std::shared_ptr<GroupBus>& b) { return b.get() == bus; }),
                      buses_.end());
-    }
-    void clearGroupBuses()
-    {
-        std::lock_guard<std::mutex> lk(busesMutex_);
-        buses_.clear();
     }
     bool hasGroupBus(const GroupBus* bus) const
     {
@@ -334,10 +328,6 @@ void OutputMixer::removeGroupBus(const GroupBus* bus)
 {
     p->removeGroupBus(bus);
 }
-void OutputMixer::clearGroupBuses()
-{
-    p->clearGroupBuses();
-}
 bool OutputMixer::hasGroupBus(const GroupBus* bus) const
 {
     return p->hasGroupBus(bus);
@@ -373,11 +363,6 @@ uint32_t OutputMixer::latencyMs() const
 float OutputMixer::bufferedMs() const
 {
     return p->bufferedMs();
-}
-
-uint32_t OutputMixer::effectiveLatencyMs() const
-{
-    return p->effectiveLatencyMs();
 }
 
 bool OutputMixer::playTestSignal(std::vector<float> signal)
@@ -864,7 +849,7 @@ void OutputMixer::Impl::processRender()
     for (auto& bus : localBuses) {
         if (!bus) continue;
         std::fill_n(groupBuf_.data(), outSamples, 0.0f);
-        bus->mix(groupBuf_.data(), toWrite, renderRate_, renderCh_, playAt);
+        bus->mix(groupBuf_.data(), toWrite, renderCh_, playAt);
         for (size_t i = 0; i < outSamples; ++i) mixBuf_[i] += groupBuf_[i];
         worstPath = std::max(worstPath, bus->pathMs());
         if (const float f = bus->sourceFillMs(); f > 0.0f) {

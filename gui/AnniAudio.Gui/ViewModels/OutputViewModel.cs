@@ -23,12 +23,7 @@ namespace AnniAudio.Gui.ViewModels;
 
 public sealed partial class OutputViewModel(string name, MixerApi? api, LatestWins writes, Color accent) : ChannelViewModel
 {
-    private string _status = "idle";
-
     public string Key { get; } = name;
-
-    // active | idle | offline | error
-    public string Status { get => _status; private set => SetProperty(ref _status, value); }
 
     public void Apply(MixerOutput o)
     {
@@ -37,7 +32,6 @@ public sealed partial class OutputViewModel(string name, MixerApi? api, LatestWi
         Glyph = GlyphFor(device);
         SetColor(accent);
         MaxVolume = o.MaxMaster;
-        Status = o.Status;
         RowOpacity = o.Status == "offline" ? 0.6 : 1.0;
         var status = o.Status switch
         {

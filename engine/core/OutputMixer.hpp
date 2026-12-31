@@ -65,7 +65,6 @@ public:
     // snapshotted on each render pass.
     void addGroupBus(std::shared_ptr<GroupBus> bus);
     void removeGroupBus(const GroupBus* bus);
-    void clearGroupBuses();
     // Whether this output mixes `bus`, and how many buses it mixes: the
     // matrix checks it after a rebuild (an output replaced by a new object
     // starts with none).
@@ -118,7 +117,6 @@ public:
     static constexpr uint32_t kLowLatencyBelowMs = 100;
     void setLatencyMs(uint32_t ms);
     uint32_t latencyMs() const; // the setting; 0 = automatic
-    uint32_t effectiveLatencyMs() const;
     // Measured: audio queued at the device after each write, smoothed (ms).
     float bufferedMs() const;
     // Measured: audio waiting at the sources feeding this output (the

@@ -21,9 +21,6 @@
 #include "ServerImpl.hpp"
 
 #include <algorithm>
-#include <cmath>
-#include <filesystem>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -59,6 +56,13 @@ void logGroupChanges(const GroupSnapshot& before, const GroupSnapshot& after)
         ANNI_LOGD("mixer", "group '%s' volume %.0f%%", name, static_cast<double>(after.volume));
 }
 
+// Checked by checkGroupFields: a number, or null for none.
+std::optional<int> knobIndexOf(const nlohmann::json& body)
+{
+    const auto& k = body["knobIndex"];
+    return k.is_null() ? std::nullopt : std::optional<int>(k.get<int>());
+}
+
 } // namespace
 
 void MixerControlServer::Impl::registerGroupRoutes()
@@ -66,16 +70,7 @@ void MixerControlServer::Impl::registerGroupRoutes()
     svr.Post("/api/groups", [this](const httplib::Request& req, httplib::Response& res) {
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
-        if (!body.is_object()) {
-            sendError(res, 400, "body must be a JSON object");
-            return;
-        }
+        if (!readBody(req, body, res) || !checkObject(body, res)) return;
         if (!checkGroupFields(body, matrix.snapshot(), res)) return;
 
         GroupConfig cfg;
@@ -88,16 +83,7 @@ void MixerControlServer::Impl::registerGroupRoutes()
         if (body.contains("outputIds") && body["outputIds"].is_array())
             cfg.outputIds = body["outputIds"].get<std::vector<std::string>>();
 
-        if (body.contains("knobIndex")) {
-            if (body["knobIndex"].is_null()) {
-                cfg.knobIndex = std::nullopt;
-            } else if (body["knobIndex"].is_number_integer()) {
-                cfg.knobIndex = body["knobIndex"].get<int>();
-            } else {
-                sendError(res, 400, "knobIndex must be an integer or null");
-                return;
-            }
-        }
+        if (body.contains("knobIndex")) cfg.knobIndex = knobIndexOf(body);
 
         if (cfg.name.empty()) {
             sendError(res, 400, "missing required field 'name'");
@@ -111,14 +97,9 @@ void MixerControlServer::Impl::registerGroupRoutes()
         }
 
         markDirty();
-        auto snap = matrix.snapshot();
-        for (const auto& g : snap.groups) {
-            if (g.id == *id) {
-                sendJson(res, toJson(g), 201);
-                return;
-            }
-        }
-        sendJson(res, nlohmann::json{ { "id", *id } }, 201);
+        const auto snap = matrix.snapshot();
+        const auto* g = byId(snap.groups, *id);
+        sendJson(res, g ? toJson(*g) : nlohmann::json{ { "id", *id } }, 201);
     });
 
     svr.Patch(R"(/api/groups/(\d+))", [this](const httplib::Request& req, httplib::Response& res) {
@@ -127,28 +108,15 @@ void MixerControlServer::Impl::registerGroupRoutes()
         if (!parseRouteId(req.matches[1], id, "group id", res)) return;
 
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
 
-        auto snap0 = matrix.snapshot();
-        const GroupSnapshot* existing = nullptr;
-        for (const auto& g : snap0.groups)
-            if (g.id == id) {
-                existing = &g;
-                break;
-            }
+        const auto snap0 = matrix.snapshot();
+        const auto* existing = byId(snap0.groups, id);
         if (!existing) {
             sendError(res, 404, "group not found");
             return;
         }
-        if (!body.is_object()) {
-            sendError(res, 400, "body must be a JSON object");
-            return;
-        }
+        if (!checkObject(body, res)) return;
         if (!checkGroupFields(body, snap0, res)) return;
 
         bool changed = false;
@@ -179,18 +147,7 @@ void MixerControlServer::Impl::registerGroupRoutes()
                     changed = true;
             }
         }
-        if (body.contains("knobIndex")) {
-            std::optional<int> k;
-            if (body["knobIndex"].is_null()) {
-                k = std::nullopt;
-            } else if (body["knobIndex"].is_number_integer()) {
-                k = body["knobIndex"].get<int>();
-            } else {
-                sendError(res, 400, "knobIndex must be an integer or null");
-                return;
-            }
-            if (matrix.setGroupKnobIndex(id, k)) changed = true;
-        }
+        if (body.contains("knobIndex") && matrix.setGroupKnobIndex(id, knobIndexOf(body))) changed = true;
 
         if (!changed) {
             sendError(res, 400, "no valid fields to update");
@@ -198,15 +155,10 @@ void MixerControlServer::Impl::registerGroupRoutes()
         }
         markDirty();
 
-        auto snap = matrix.snapshot();
-        for (const auto& g : snap.groups) {
-            if (g.id == id) {
-                logGroupChanges(*existing, g);
-                sendJson(res, toJson(g));
-                return;
-            }
-        }
-        sendJson(res, toJson(*existing)); // fallback
+        const auto snap = matrix.snapshot();
+        const auto* now = byId(snap.groups, id);
+        if (now) logGroupChanges(*existing, *now);
+        sendJson(res, toJson(now ? *now : *existing)); // removed meanwhile: as it was
     });
 
     svr.Delete(R"(/api/groups/(\d+))", [this](const httplib::Request& req, httplib::Response& res) {

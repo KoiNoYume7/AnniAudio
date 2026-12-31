@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from .models import Application, Endpoint, Group, MixerState
-from .paths import ENGINE_EXE, LEGACY_ENGINE_EXE, app_rules_path, app_rules_template
+from .paths import ENGINE_EXE, app_rules_path, app_rules_template
 
 # -- app rules (%APPDATA%/AnniAudio/app-rules.json) ----------------------------
 
@@ -102,14 +102,12 @@ class AppRules:
 
 # -- pure helpers used by the Mixer tab ---------------------------------------
 
+
 #: The mixer engine itself. It renders to the output devices, so Windows lists it
 #: with an audio session, but routing it into a group would feed the mix back
 #: into itself. Never offered, whatever app-rules.json says.
-ENGINE_NAMES = frozenset({ENGINE_EXE.lower(), LEGACY_ENGINE_EXE.lower()})
-
-
 def is_engine(app: Application) -> bool:
-    return app.name.lower() in ENGINE_NAMES
+    return app.name.lower() == ENGINE_EXE.lower()
 
 
 def routable_apps(apps: list[Application]) -> list[Application]:

@@ -75,12 +75,9 @@ public:
     // smoother when the tail is kept.
     void reset() noexcept;
 
-    bool ready() const noexcept { return ready_; }
     uint32_t irLength() const noexcept { return irLen_; }
     uint32_t fftSize() const noexcept { return nfft_; }
     double sampleRate() const noexcept { return sampleRate_; }
-    float azimuth() const noexcept { return azimuthDeg_; }
-    float elevation() const noexcept { return elevationDeg_; }
 
 private:
     struct Impl;
@@ -91,8 +88,6 @@ private:
     uint32_t nfft_ = 0;
     uint32_t maxBlock_ = 0;
     double sampleRate_ = 0.0;
-    float azimuthDeg_ = 0.0f;
-    float elevationDeg_ = 0.0f;
 };
 
 } // namespace anniaudio::dsp

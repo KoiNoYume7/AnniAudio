@@ -133,12 +133,7 @@ void MixerControlServer::Impl::registerMicPathRoutes()
     svr.Put("/api/mic-path", [this](const httplib::Request& req, httplib::Response& res) {
         EnsureComInitializedOnThisThread();
         nlohmann::json body;
-        try {
-            body = parseBody(req.body);
-        } catch (const std::exception&) {
-            sendError(res, 400, "invalid JSON body");
-            return;
-        }
+        if (!readBody(req, body, res)) return;
         if (!body.is_object()) {
             sendError(res, 400, "expected a JSON object");
             return;

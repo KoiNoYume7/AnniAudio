@@ -29,8 +29,8 @@ long-term design that is not yet implemented, see `docs/DESIGN-FUTURE.md`.
 
 | Directory | What it is | Status |
 |---|---|---|
-| `engine/app/` | `anniaudio-engine.exe`: command entry points (`list`, `default`, `midi`, `mixer`) and data locations/migration (`AppPaths`) | Active |
-| `engine/core/` | `audio_core` static library: `AudioMixerMatrix`, `InputProcessor`, `GroupBus`, `OutputMixer`, `audio_utils`, `global_hotkeys`, `midi_input`, `log` | Active |
+| `engine/app/` | `anniaudio-engine.exe`: command entry points (`list`, `default`, `mixer`, `watch`) and data locations (`AppPaths`) | Active |
+| `engine/core/` | `audio_core` static library: `AudioMixerMatrix`, `InputProcessor`, `GroupBus`, `OutputMixer`, `audio_utils`, `global_hotkeys`, `log` | Active |
 | `engine/server/` | `audio_server` static library: `MixerControlServer` (REST + SSE + WebSocket), one `*Routes.cpp` per resource, `ApiAccess` (who may use it), `HttpServer` (httplib's server, able to end open connections), `ApiJson` helpers | Active |
 | `engine/dsp/` | `audio_dsp` static library: `EqChain`, `NoiseSuppressor`, `Spatializer` | Active |
 | `engine/cli/` | `anniaudioctl`, the standalone command-line client of the control API | Active |
@@ -40,7 +40,7 @@ long-term design that is not yet implemented, see `docs/DESIGN-FUTURE.md`.
 | `driver/` | WDM PortCls virtual audio driver source and `.inf` template (MS-PL); `driver/tools/` holds the build/sign/install scripts and the `anniaudio.ps1` control panel | Built but unsigned |
 | `engine/tests/unit/` | C++ unit tests (`anniaudio-unit-tests`), built by default | Active |
 | `engine/tests/dsp/` | Tests of `engine/dsp/` on known signals (`anniaudio-dsp-tests`), built by default | Active |
-| `engine/tests/` | Phase-0 POCs (`poc_*`) and verification tools (`test_input_processor`, `test_new_pipeline`, `test_mixer_matrix`) | Not built by default; see `docs/CONTRIBUTING.md` |
+| `engine/tests/poc_hrtf.cpp` | Renders a file to listen to the 3D audio | Not built by default; see `docs/BUILDING.md` |
 | `config/` | Example mixer configs, app-rules template, presets, cables. Your own config lives in `%APPDATA%\AnniAudio` (see `docs/CONFIG.md`) | Examples |
 
 ---

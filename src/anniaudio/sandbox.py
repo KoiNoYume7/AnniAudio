@@ -32,13 +32,13 @@ import os
 import shutil
 import socket
 import subprocess
-import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
 import httpx
 
+from . import tempdirs
 from .paths import engine_path, live_config_path, repo_root
 
 
@@ -143,7 +143,7 @@ class SandboxMixer:
         self.test_devices = test_devices
         # The key in `config`, if it has one: start() and stop() need it too.
         self.headers = {"X-API-Key": api_key} if api_key else {}
-        self.dir = Path(tempfile.mkdtemp(prefix="anniaudio-sandbox-"))
+        self.dir = tempdirs.make("sandbox")
         self.config_path = self.dir / "config" / "mixers" / "sandbox.json"
         self.log_path = self.dir / "logs" / "mixer.log"
         self.stdout_path = self.dir / "stdout.log"
@@ -182,7 +182,7 @@ class SandboxMixer:
         """Start the engine. fresh=False starts it again on the files a
         previous run left (its config as saved, broken or not): a restart."""
         if not self.exe.exists():
-            raise SandboxError(f"mixer binary not found: {self.exe} (build anniaudio-engine first)")
+            raise self._failed(f"mixer binary not found: {self.exe} (build anniaudio-engine first)")
         if self.alive():
             raise SandboxError("the sandbox mixer is still running")
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -227,7 +227,7 @@ class SandboxMixer:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:
-                raise SandboxError(
+                raise self._failed(
                     f"sandbox mixer exited with {self.proc.returncode}:\n{self.output()}"
                 )
             try:
@@ -236,8 +236,11 @@ class SandboxMixer:
             except httpx.HTTPError:
                 pass
             time.sleep(0.1)
-        self.stop()
-        raise SandboxError(f"sandbox mixer did not answer on port {self.port}:\n{self.output()}")
+        raise self._failed(f"sandbox mixer did not answer on port {self.port}:\n{self.output()}")
+
+    def _failed(self, why: str) -> SandboxError:
+        self.stop()  # the output is in `why`; the files go
+        return SandboxError(why)
 
     def _health(self) -> httpx.Response:
         return httpx.get(self.base_url + "/api/health", timeout=0.5, headers=self.headers)
@@ -261,7 +264,14 @@ class SandboxMixer:
             self._stdout.close()
 
     def stop(self, timeout: float = 10.0) -> int | None:
-        """Graceful shutdown via the API, then kill as a fallback. Returns the exit code."""
+        """Graceful shutdown via the API, then kill as a fallback; deletes the files
+        unless keep_dir. Returns the exit code (None: it never started)."""
+        code = self._end(timeout)
+        if not self.keep_dir:
+            tempdirs.remove(self.dir)
+        return code
+
+    def _end(self, timeout: float) -> int | None:
         if self.proc is None:
             return None
         if self.proc.poll() is None:
@@ -275,8 +285,6 @@ class SandboxMixer:
         code = self.proc.returncode
         with contextlib.suppress(Exception):
             self._stdout.close()
-        if not self.keep_dir:
-            shutil.rmtree(self.dir, ignore_errors=True)
         return code
 
     def __enter__(self) -> SandboxMixer:

@@ -29,6 +29,7 @@ import httpx
 import pytest
 from helpers import no_device, test_cable
 
+from anniaudio import tempdirs
 from anniaudio.sandbox import SandboxMixer, live_cable_use
 
 
@@ -60,6 +61,7 @@ def end_children_with_this_process() -> None:
 
 def pytest_configure(config):
     end_children_with_this_process()
+    tempdirs.sweep()  # what runs that were cut off left behind
 
 
 @pytest.fixture(scope="session")
@@ -68,8 +70,10 @@ def sandbox():
     sb.start()
     yield sb
     code = sb.stop()
+    output = sb.output()
+    tempdirs.remove(sb.dir)
     # Graceful shutdown is part of the contract: POST /api/shutdown -> exit 0.
-    assert code == 0, f"sandbox exited with {code}:\n{sb.output()}"
+    assert code == 0, f"sandbox exited with {code}:\n{output}"
 
 
 @pytest.fixture(scope="session")

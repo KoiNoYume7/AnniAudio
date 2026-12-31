@@ -25,8 +25,6 @@
 namespace Loupedeck
 {
     using System;
-    using System.IO;
-    using System.Reflection;
 
     public enum PluginStatus { Unknown, Normal, Warning, Error }
 
@@ -46,8 +44,6 @@ namespace Loupedeck
         public void Error(Exception ex, String text) { }
     }
 
-    public class BitmapImage { }
-
     public abstract class ClientApplication
     {
         protected virtual String GetProcessName() => "";
@@ -61,7 +57,6 @@ namespace Loupedeck
         public virtual Boolean HasNoApplication => false;
         public PluginStatus PluginStatus => PluginStatus.Unknown;
         public PluginLogFile Log { get; } = new PluginLogFile();
-        public Assembly Assembly => this.GetType().Assembly;
         public virtual void Load() { }
         public virtual void Unload() { }
         protected void OnPluginStatusChanged(PluginStatus status, String message) { }
@@ -94,15 +89,5 @@ namespace Loupedeck
     public static class Extensions
     {
         public static void CheckNullArgument(this Object value, String name) => ArgumentNullException.ThrowIfNull(value, name);
-
-        // On the plugin's assembly: the files embedded in it.
-        public static String[] GetFilesInFolder(this Assembly assembly, String folderName) => null;
-        public static String FindFileOrThrow(this Assembly assembly, String fileName) => null;
-        public static String[] FindFiles(this Assembly assembly, String regexPattern) => null;
-        public static Stream GetStream(this Assembly assembly, String resourceName) => null;
-        public static String ReadTextFile(this Assembly assembly, String resourceName) => null;
-        public static Byte[] ReadBinaryFile(this Assembly assembly, String resourceName) => null;
-        public static BitmapImage ReadImage(this Assembly assembly, String resourceName) => null;
-        public static void ExtractFile(this Assembly assembly, String resourceName, String filePath) { }
     }
 }

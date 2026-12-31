@@ -36,12 +36,10 @@ for /L %%i in (1,1,10) do (
     )
     ping -n 2 127.0.0.1 >nul
 )
-:: anniaudio-engine.exe since 0.4.0; route_cli.exe is the name before that.
-for %%E in (anniaudio-engine.exe route_cli.exe) do taskkill /IM %%E /F >nul 2>&1
+taskkill /IM anniaudio-engine.exe /F >nul 2>&1
 echo Mixer stopped (it did not stop by itself within 10 s, so it was ended).
 exit /b 0
 
 :running
 tasklist /FI "IMAGENAME eq anniaudio-engine.exe" /NH 2>nul | findstr /I /C:"anniaudio-engine.exe" >nul && exit /b 0
-tasklist /FI "IMAGENAME eq route_cli.exe" /NH 2>nul | findstr /I /C:"route_cli.exe" >nul && exit /b 0
 exit /b 1

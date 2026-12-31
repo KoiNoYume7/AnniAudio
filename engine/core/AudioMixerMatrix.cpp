@@ -137,20 +137,6 @@ float AudioMixerMatrix::outputMasterVolume(const std::string& outputName) const
     return p != m_impl->pendingOutputs.end() ? linToPct(p->second.master) : 100.0f;
 }
 
-float AudioMixerMatrix::outputMasterPeak(const std::string& outputName) const
-{
-    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    auto* m = m_impl->findOutputMixer(outputName);
-    return m ? m->masterPeak() : 0.0f;
-}
-
-float AudioMixerMatrix::outputMasterRms(const std::string& outputName) const
-{
-    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    auto* m = m_impl->findOutputMixer(outputName);
-    return m ? m->masterRms() : 0.0f;
-}
-
 void AudioMixerMatrix::setOutputMasterVolume(const std::string& outputName, float v)
 {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
@@ -219,12 +205,6 @@ bool AudioMixerMatrix::setOutputLatency(const std::string& outputName, uint32_t 
     }
     maybeAutosave();
     return true;
-}
-
-uint32_t AudioMixerMatrix::outputLatency(const std::string& outputName) const
-{
-    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    return m_impl->latencyFor(outputName);
 }
 
 void AudioMixerMatrix::setWindowsVolumeEnabled(bool enabled)
@@ -503,71 +483,12 @@ bool AudioMixerMatrix::addGroupInput(GroupId groupId, InputId inputId)
     return true;
 }
 
-bool AudioMixerMatrix::removeGroupInput(GroupId groupId, InputId inputId)
-{
-    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    auto git = m_impl->groups.find(groupId);
-    if (git == m_impl->groups.end()) return false;
-
-    auto& ids = git->second.inputIds;
-    ids.erase(std::remove(ids.begin(), ids.end(), inputId), ids.end());
-    m_impl->rebuildLocked();
-    maybeAutosave();
-    return true;
-}
-
-bool AudioMixerMatrix::addGroupOutput(GroupId groupId, const std::string& outputName)
-{
-    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    auto git = m_impl->groups.find(groupId);
-    if (git == m_impl->groups.end()) return false;
-    if (m_impl->outputs.find(outputName) == m_impl->outputs.end() &&
-        m_impl->pendingOutputs.find(outputName) == m_impl->pendingOutputs.end())
-        return false;
-
-    auto& ids = git->second.outputIds;
-    if (std::find(ids.begin(), ids.end(), outputName) != ids.end()) return true;
-    ids.push_back(outputName);
-    m_impl->rebuildLocked();
-    maybeAutosave();
-    return true;
-}
-
-bool AudioMixerMatrix::removeGroupOutput(GroupId groupId, const std::string& outputName)
-{
-    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    auto git = m_impl->groups.find(groupId);
-    if (git == m_impl->groups.end()) return false;
-
-    auto& ids = git->second.outputIds;
-    ids.erase(std::remove(ids.begin(), ids.end(), outputName), ids.end());
-    m_impl->rebuildLocked();
-    maybeAutosave();
-    return true;
-}
-
-bool AudioMixerMatrix::start()
-{
-    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    m_impl->rebuildLocked(); // starts the outputs that a group uses, and only those
-    return running();
-}
-
 void AudioMixerMatrix::stop()
 {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     for (auto& kv : m_impl->outputs) kv.second->stop();
     for (auto& kv : m_impl->inputs) m_impl->destroyProcessorLocked(kv.second);
     m_impl->micProbe.reset();
-}
-
-bool AudioMixerMatrix::running() const
-{
-    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    for (const auto& kv : m_impl->outputs) {
-        if (kv.second->running()) return true;
-    }
-    return false;
 }
 
 MixerStateSnapshot AudioMixerMatrix::snapshotNoLock() const
@@ -808,7 +729,7 @@ void AudioMixerMatrix::Impl::rebuildLocked()
         for (InputId iid : g.inputIds) {
             auto iit = inputs.find(iid);
             if (iit == inputs.end()) continue;
-            InputProcessor* proc = ensureInputProcessorLocked(iid, iit->second.cfg);
+            InputProcessor* proc = ensureInputProcessorLocked(iid);
             if (proc) desiredProcs.insert(proc);
         }
 

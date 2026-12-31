@@ -16,12 +16,11 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Device subcommands: list endpoints, set the default device, monitor MIDI.
+// Device subcommands: list endpoints, set the default device.
 
 #include "Commands.hpp"
 
 #include "audio_utils.hpp"
-#include "midi_input.hpp"
 
 #include <windows.h>
 #include <mmdeviceapi.h>
@@ -31,7 +30,6 @@
 
 #include <cctype>
 #include <cstdio>
-#include <iostream>
 #include <string>
 
 using Microsoft::WRL::ComPtr;
@@ -114,34 +112,6 @@ int runDefault(const std::string& hint)
     std::printf("[default] Default playback set to: %s\n", target->name.c_str());
     enumerator.Reset(); // release COM objects before tearing down the apartment
     CoUninitialize();
-    return 0;
-}
-
-int runMidi(const std::string& arg)
-{
-    if (arg == "list" || arg.empty()) {
-        std::printf("MIDI input devices:\n");
-        auto devs = anniaudio::midi::MidiInput::listDevices();
-        for (size_t i = 0; i < devs.size(); ++i) {
-            std::printf("  %zu: %s\n", i, devs[i].c_str());
-        }
-        if (arg == "list") return 0;
-    }
-
-    std::string hint = arg.empty() ? "Loupedeck" : arg;
-    std::printf("[midi] Listening on first device matching '%s'. Press q + Enter to stop.\n", hint.c_str());
-
-    anniaudio::midi::MidiInput midi;
-    bool opened = midi.open(hint, [](const anniaudio::midi::MidiMessage& msg) {
-        std::printf("[midi] status=0x%02X data1=%3u data2=%3u\n", msg.status, msg.data1, msg.data2);
-    });
-    if (!opened) return 1;
-
-    std::string line;
-    while (std::getline(std::cin, line)) {
-        size_t pos = line.find_first_not_of(" \t\r\n");
-        if (pos != std::string::npos && std::tolower(static_cast<unsigned char>(line[pos])) == 'q') break;
-    }
     return 0;
 }
 

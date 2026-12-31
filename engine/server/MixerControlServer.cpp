@@ -40,13 +40,6 @@ MixerControlServer::~MixerControlServer()
     stop();
 }
 
-bool MixerControlServer::start(uint16_t port, const std::string& bindAddress, const std::string& apiKey)
-{
-    if (!bind(port, bindAddress, apiKey)) return false;
-    serve();
-    return true;
-}
-
 bool MixerControlServer::bind(uint16_t port, const std::string& bindAddress, const std::string& apiKey)
 {
     if (apiKey.empty() && !isLoopbackAddress(bindAddress)) {
@@ -90,13 +83,11 @@ bool MixerControlServer::bind(uint16_t port, const std::string& bindAddress, con
         ANNI_LOGE("mixer-api", "could not bind %s:%u (port in use?)", bindAddress.c_str(), port);
         return false;
     }
-    m_port = port;
     return true;
 }
 
 void MixerControlServer::serve()
 {
-    m_running = true;
     m_impl->listenThread = std::thread([this] {
         log::nameThisThread(L"http listen");
         m_impl->svr.listen_after_bind();
@@ -115,7 +106,6 @@ void MixerControlServer::stop()
     m_impl->dirtyCv.notify_all();
     if (m_impl->listenThread.joinable()) m_impl->listenThread.join();
     if (m_impl->broadcastThread.joinable()) m_impl->broadcastThread.join();
-    m_running = false;
 }
 
 void MixerControlServer::setAllowedOrigins(std::vector<std::string> origins)

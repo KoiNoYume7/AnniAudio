@@ -33,7 +33,7 @@
       build         Build driver without installing.
       version       Show AnniAudio version and git ref.
       restore-default Set the default playback device by name hint.
-      tui           Launch the curses TUI for the running mixer.
+      tui           Launch the TUI for the running mixer.
 
     Usage:
       .\driver\tools\anniaudio.ps1 <subcommand> [options]

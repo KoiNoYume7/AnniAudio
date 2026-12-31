@@ -65,7 +65,7 @@ std::vector<float> play(GroupBus& bus, const std::vector<FakeSource*>& sources, 
     std::vector<float> out(static_cast<size_t>(kFrames) * channels);
     for (int b = 0; b < blocks; ++b) {
         for (auto* s : sources) s->produce(kFrames);
-        bus.mix(out.data(), kFrames, InputProcessor::kProcessingRate, channels);
+        bus.mix(out.data(), kFrames, channels);
     }
     return out;
 }

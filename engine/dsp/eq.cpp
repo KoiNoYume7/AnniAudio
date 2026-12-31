@@ -120,12 +120,6 @@ void EqChain::addBand(FilterType type, double freq, double gainDb, double q)
     prepared_ = false;
 }
 
-void EqChain::clearBands()
-{
-    bands_.clear();
-    prepared_ = false;
-}
-
 void EqChain::prepare(double sampleRate, uint32_t channels)
 {
     if (sampleRate <= 0.0 || channels == 0) return;

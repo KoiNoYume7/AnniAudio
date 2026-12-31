@@ -238,8 +238,6 @@ public:
         if (thread_.joinable()) thread_.join();
     }
 
-    bool isRunning() const { return running_.load(); }
-
 private:
     void run()
     {
@@ -344,11 +342,6 @@ bool GlobalHotkeys::start(Callback cb)
 void GlobalHotkeys::stop()
 {
     p->stop();
-}
-
-bool GlobalHotkeys::running() const
-{
-    return p && p->isRunning();
 }
 
 } // namespace anniaudio::core

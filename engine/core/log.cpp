@@ -207,13 +207,6 @@ void shutdown()
     s.writerRunning = false;
 }
 
-void setConsoleLevel(Level level)
-{
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mtx);
-    s.consoleLevel = level;
-}
-
 void write(Level level, const char* component, const char* fmt, ...)
 {
     char stackBuf[1024];

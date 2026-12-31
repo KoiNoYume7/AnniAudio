@@ -47,7 +47,6 @@ public sealed class KeyboardHook : IDisposable
         {
             _threadId = GetCurrentThreadId();
             var hook = SetWindowsHookEx(WhKeyboardLl, _proc, GetModuleHandle(null), 0);
-            Installed = hook != IntPtr.Zero;
             ready.Set();
             while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
             {
@@ -60,8 +59,6 @@ public sealed class KeyboardHook : IDisposable
         _thread.Start();
         ready.Wait(TimeSpan.FromSeconds(5));
     }
-
-    public bool Installed { get; private set; }
 
     public void Dispose()
     {

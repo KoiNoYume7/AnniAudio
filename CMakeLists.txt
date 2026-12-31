@@ -26,7 +26,7 @@ project(AnniAudio VERSION ${ANNI_VERSION} LANGUAGES CXX C)
 # folder kept the version it was configured with, and the engine reported it.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 
-option(BUILD_TESTS "Build the engine test programs (engine/tests)" OFF)
+option(BUILD_TESTS "Build the 3D audio listening aid (engine/tests/poc_hrtf.cpp)" OFF)
 
 # Every executable lands in build/bin/<Config>/.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)

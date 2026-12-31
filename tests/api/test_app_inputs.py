@@ -22,6 +22,7 @@ A copy of ping.exe under a unique name stands in for an app: it plays nothing,
 but process loopback capture attaches to it like to any other process.
 """
 
+import os
 import shutil
 import subprocess
 import uuid
@@ -66,6 +67,9 @@ def app_input(api, iid):
 
 @pytest.mark.slow
 def test_application_input_follows_the_app(api, out, fake_app):
+    if os.environ.get("ANNI_TEST_DEVICES") == "1":
+        # GitHub's machine for these tests has no sound at all (seen 2026-12-31).
+        pytest.skip("recording a program needs Windows' own sound, not test devices")
     exe, start = fake_app
     r = api.post("/api/inputs", json={"name": "App", "type": "application", "source": exe})
     assert r.status_code == 201, r.text

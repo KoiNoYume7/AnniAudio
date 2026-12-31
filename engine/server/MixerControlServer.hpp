@@ -18,7 +18,6 @@
 
 #pragma once
 
-#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -48,17 +47,10 @@ public:
     // an address the network can reach, without an apiKey). Requests wait until
     // serve(). If apiKey is non-empty, every request must carry an "X-API-Key"
     // header matching it (SSE and WebSocket upgrades included).
-    bool bind(uint16_t port, const std::string& bindAddress = "127.0.0.1",
-              const std::string& apiKey = std::string{});
+    bool bind(uint16_t port, const std::string& bindAddress, const std::string& apiKey);
     // Starts answering requests on the port bind() took.
     void serve();
-    // bind() then serve().
-    bool start(uint16_t port, const std::string& bindAddress = "127.0.0.1",
-               const std::string& apiKey = std::string{});
     void stop();
-
-    bool running() const noexcept { return m_running.load(); }
-    uint16_t port() const noexcept { return m_port; }
 
     // Web pages (their origin, "http://localhost:5199") that may use the API.
     // Call before bind().
@@ -66,7 +58,7 @@ public:
 
     void setAutosavePath(const std::string& path);
 
-    // Reported by GET /api/health. Call before start().
+    // Reported by GET /api/health. Call before bind().
     void setServerInfo(const std::string& version, const std::string& logFile);
 
     // Called (on a server thread) for POST /api/shutdown. Without a handler
@@ -76,8 +68,6 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> m_impl;
-    std::atomic<bool> m_running{ false };
-    uint16_t m_port = 0;
 };
 
 } // namespace anniaudio::core

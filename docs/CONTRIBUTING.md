@@ -19,8 +19,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
   committing**, run `.\anniaudio.bat check`. CI runs the same checks on every push.
   [BUILDING.md](BUILDING.md) explains every check.
 - **Never test against your live mixer.** The test suites use sandbox mixers with
-  muted outputs. Per-app routing changes system-wide Windows settings, so it is
-  never exercised by tests.
+  muted outputs, or with devices that exist only inside the engine
+  (`--test-devices`). They never change a Windows default device.
 
 ## Commit messages
 
@@ -41,7 +41,6 @@ the version (`v0.5.2`).
 | `test` | tests only |
 | `docs` | documentation only |
 | `chore` | build system, CI, dependencies, tooling |
-| `poc` | proof-of-concept harnesses in `engine/tests/` |
 
 | Scope | Covers |
 |---|---|

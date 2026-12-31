@@ -128,7 +128,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     public bool HasNotice => Notice.Length > 0;
-    public bool HasGroups => Groups.Count > 0;
     public bool HasOutputs => Outputs.Count > 0;
     public bool HasScenes => Scenes.Count > 0;
     public bool NoGroups => _hasState && Groups.Count == 0;
@@ -287,7 +286,6 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             o => new OutputViewModel(o.Name, _api, _writes, _accent), (vm, o) => vm.Apply(o));
         var first = !_hasState;
         _hasState = true;
-        OnPropertyChanged(nameof(HasGroups));
         OnPropertyChanged(nameof(HasOutputs));
         OnPropertyChanged(nameof(NoGroups));
         if (!first) return;

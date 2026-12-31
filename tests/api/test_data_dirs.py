@@ -16,15 +16,13 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The engine's default config: first-run migration and creation.
+"""The engine's default config: where it is, and what the first run creates.
 
-Each test runs the engine without a config argument, with its user-data
-directories (ANNIAUDIO_CONFIG_DIR / ANNIAUDIO_DATA_DIR) and the legacy
-repository (ANNI_ROOT) all pointing into a temporary directory, so the real
-%APPDATA% and the real repository are never touched.
+Each test runs the engine with its user-data directories (ANNIAUDIO_CONFIG_DIR /
+ANNIAUDIO_DATA_DIR) and the repository (ANNI_ROOT) pointing into a temporary
+directory, so the real %APPDATA% and the real repository are never touched.
 """
 
-import json
 import os
 import subprocess
 import tempfile
@@ -34,21 +32,22 @@ from pathlib import Path
 import httpx
 import pytest
 
-from anniaudio.paths import engine_path
+from anniaudio.paths import engine_path, repo_root
 from anniaudio.sandbox import SandboxMixer, free_port
 
 
-def run_engine(tmp_path, legacy_root):
+def run_engine(tmp_path, *args):
     port = free_port()
     env = os.environ | {
         "ANNIAUDIO_CONFIG_DIR": str(tmp_path / "appdata"),
         "ANNIAUDIO_DATA_DIR": str(tmp_path / "localappdata"),
-        "ANNI_ROOT": str(legacy_root),
+        "ANNI_ROOT": str(tmp_path / "repo"),
     }
     proc = subprocess.Popen(
         [
             str(engine_path()),
             "mixer",
+            *args,
             "--port",
             str(port),
             "--headless",
@@ -85,34 +84,6 @@ def stop(proc, base):
         proc.kill()
 
 
-def make_legacy_repo(root, groups):
-    (root / "config" / "mixers").mkdir(parents=True)
-    (root / "config" / "scenes").mkdir()
-    (root / "VERSION").write_text("0.3.0\n")
-    (root / "config" / "mixers" / "main.json").write_text(
-        json.dumps({"inputs": [], "outputs": [], "groups": groups})
-    )
-    (root / "config" / "scenes" / "quiet.json").write_text("{}")
-
-
-def test_first_run_migrates_the_repository_config(tmp_path):
-    legacy = tmp_path / "repo"
-    make_legacy_repo(
-        legacy, [{"id": 1, "name": "Migrated", "volume": 55, "inputIds": [], "outputIds": []}]
-    )
-    proc, base = run_engine(tmp_path, legacy)
-    try:
-        groups = httpx.get(base + "/api/state").json()["groups"]
-        assert [g["name"] for g in groups] == ["Migrated"]
-        health = httpx.get(base + "/api/health").json()
-        assert health["logFile"] == str(tmp_path / "localappdata" / "logs" / "mixer.log")
-    finally:
-        stop(proc, base)
-    assert (tmp_path / "appdata" / "mixers" / "main.json").exists()
-    assert (tmp_path / "appdata" / "scenes" / "quiet.json").exists()
-    assert (legacy / "config" / "mixers" / "main.json").exists(), "originals are left in place"
-
-
 def read_saved(path: Path) -> str:
     """The config as saved. The engine swaps the file in by renaming a new one
     over it; a read that lands during the swap gets PermissionError on Windows
@@ -125,30 +96,38 @@ def read_saved(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def test_changes_are_saved_to_the_user_config_not_the_repository(tmp_path):
-    legacy = tmp_path / "repo"
-    make_legacy_repo(legacy, [])
-    proc, base = run_engine(tmp_path, legacy)
+def test_the_first_run_creates_an_empty_config(tmp_path):
+    proc, base = run_engine(tmp_path)
     try:
-        httpx.post(base + "/api/groups", json={"name": "New"})
+        state = httpx.get(base + "/api/state").json()
+        assert state["groups"] == [] and state["inputs"] == [] and state["outputs"] == []
+        health = httpx.get(base + "/api/health").json()
+        assert health["logFile"] == str(tmp_path / "localappdata" / "logs" / "mixer.log")
+    finally:
+        stop(proc, base)
+    assert (tmp_path / "appdata" / "mixers" / "main.json").exists()
+
+
+def test_the_example_config_loads_and_is_never_written_to(tmp_path):
+    """The example was an empty file up to 0.13.14, which the engine refuses.
+    It is a template, so changes go to the user's main.json."""
+    example = tmp_path / "repo" / "config" / "mixers" / "default.json"
+    example.parent.mkdir(parents=True)
+    original = (repo_root() / "config" / "mixers" / "default.json").read_bytes()
+    example.write_bytes(original)
+    proc, base = run_engine(tmp_path, str(example), "--test-devices")
+    try:
+        groups = httpx.get(base + "/api/state").json()["groups"]
+        assert [g["name"] for g in groups] == ["Game", "Chat", "Music"]
+        assert httpx.post(base + "/api/groups", json={"name": "New"}).status_code == 201
         user_cfg = tmp_path / "appdata" / "mixers" / "main.json"
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline and "New" not in read_saved(user_cfg):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not user_cfg.exists():
             time.sleep(0.05)
         assert "New" in read_saved(user_cfg)
     finally:
         stop(proc, base)
-    assert "New" not in (legacy / "config" / "mixers" / "main.json").read_text(encoding="utf-8")
-
-
-def test_first_run_without_legacy_config_creates_an_empty_one(tmp_path):
-    proc, base = run_engine(tmp_path, tmp_path / "no-repo")
-    try:
-        state = httpx.get(base + "/api/state").json()
-        assert state["groups"] == [] and state["inputs"] == [] and state["outputs"] == []
-    finally:
-        stop(proc, base)
-    assert (tmp_path / "appdata" / "mixers" / "main.json").exists()
+    assert example.read_bytes() == original
 
 
 @pytest.mark.parametrize("user", ["Jürgen Müller", "日本 Łukasz"])

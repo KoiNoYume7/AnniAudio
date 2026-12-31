@@ -48,23 +48,20 @@ public:
     // Blocks until any mix() in progress has finished; afterwards the bus no
     // longer touches `input`, so it may be destroyed.
     void removeInput(InputProcessor& input);
-    void clearInputs();
 
     void setGain(float gain); // linear
     void setMuted(bool muted);
-    float gain() const;
-    bool muted() const;
 
     // Peak and RMS level from the last mix() call (linear).
     float peak() const;
     float rms() const;
 
     // Fill `dst` (interleaved `channels` x `frames`) with the mixed group signal.
-    // `rate` is the destination sample rate. The first call sizes internal scratch
-    // buffers; after that it is allocation-free.
+    // Always 48 kHz. The first call sizes internal scratch buffers; after that it
+    // is allocation-free.
     // `playAt` is when dst's first frame will play (QPC, 100 ns; 0 = unknown),
     // for measuring pathMs().
-    void mix(float* dst, uint32_t frames, uint32_t rate, uint32_t channels, int64_t playAt = 0);
+    void mix(float* dst, uint32_t frames, uint32_t channels, int64_t playAt = 0);
     // From the last mix(): recording to playback of the slowest source (ms;
     // 0 = unknown). See OutputMixer::pathMs.
     float pathMs() const { return pathMs_.load(); }
@@ -72,9 +69,6 @@ public:
     // Current inputs feeding this bus.
     std::vector<InputProcessor*> inputProcessors() const;
 
-    // How often a source skipped ahead after a long stall (sleep/resume).
-    // Diagnostics only.
-    uint64_t resyncCount() const { return resyncs_.load(); }
     // How often a source ran dry and the bus waited for it to refill.
     uint64_t underrunCount() const { return underruns_.load(); }
     // Audio waiting per source, on average (ms), and the largest clock
@@ -100,7 +94,6 @@ private:
     struct Source {
         InputProcessor* input = nullptr;
         DriftReader reader;
-        uint64_t resyncsSeen = 0;
         uint64_t underrunsSeen = 0;
         std::vector<float> srcBuf;
     };
@@ -112,7 +105,6 @@ private:
     std::atomic<bool> muted_{ false };
     std::atomic<float> peak_{ 0.0f };
     std::atomic<float> rms_{ 0.0f };
-    std::atomic<uint64_t> resyncs_{ 0 };
     std::atomic<uint64_t> underruns_{ 0 };
     std::atomic<float> fillMs_{ 0.0f };
     std::atomic<float> driftPpm_{ 0.0f };

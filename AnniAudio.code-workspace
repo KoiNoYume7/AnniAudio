@@ -14,7 +14,6 @@
 			"**/.git": false
 		},
 		"workbench.startupEditor": "readme",
-		"workbench.editor.restoreViewState": true,
-		"powershell.cwd": "AnniAudio (main)"
+		"workbench.editor.restoreViewState": true
 	}
 }

@@ -9,9 +9,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 The mixer (`anniaudio-engine mixer`) exposes an HTTP+SSE control API (default `127.0.0.1:8850`).
 Any client — the Textual TUI, the Loupedeck plugin, the `anniaudioctl` standalone CLI,
 a future graphical UI, or a manual `curl` script — is just another consumer of this API.
-The bind address and API key are configurable in the mixer JSON (`bindAddress`, `apiKey`);
-This supersedes the earlier MIDI-CC-binding approach that lived directly inside
-`cmdMixer`.
+The bind address and API key are configurable in the mixer JSON (`bindAddress`, `apiKey`).
 
 ## Who may use it
 
@@ -43,55 +41,6 @@ address) without an `apiKey` is not done: the engine runs, listens on
 
 ---
 
-## Why not MIDI-in-the-mixer-config
-
-The first pass wired MIDI CC/note messages directly into `anniaudio-engine mixer` (a
-`"midi"` block in the mixer JSON, parsed and bound to mixer controls at startup).
-It worked, but it was the wrong shape:
-
-- It only worked while `anniaudio-engine mixer` itself was running with stdin attached —
-  no GUI, no multi-client access, no way for a Logitech/Loupedeck **plugin** (which
-  runs inside the Logi Plugin Service host process, not as a child of
-  `anniaudio-engine`) to participate.
-- MIDI CC numbers are not a stable, discoverable protocol — every user has to go
-  run a separate "monitor raw MIDI" tool and hand-edit numbers into JSON.
-- It coupled a specific input device's protocol (MIDI) to the mixer's core, when
-  the mixer should not need to know anything about *what* controls it.
-
-The correct shape: the mixer exposes a **generic control API**. Anything — a
-graphical UI, a Loupedeck plugin, a future physical device, our own CLI — becomes
-just another client of that API. `anniaudio-engine midi` remains as a small standalone
-diagnostic (list MIDI devices, print raw messages) with no special relationship to
-the mixer.
-
----
-
-## Design Principles
-
-Same principles as `docs/ARCHITECTURE.md`, applied to this layer specifically:
-
-**API-first.** The TUI and the Loupedeck plugin are equally "just clients."
-Nothing the TUI can do is unavailable to the API, and vice versa.
-
-**Loopback by default, opt-in LAN with auth.** The control server binds to
-`127.0.0.1` by default. `bindAddress` can be set to `0.0.0.0` (or a specific interface)
-to allow LAN access, which needs an `apiKey` (without one it stays on `127.0.0.1`). When
-`apiKey` is set, every request must carry an `X-API-Key` header matching it; the
-pre-routing handler rejects mismatches with `401`.
-
-**Never glitch audio for a control-plane operation.** Adjusting master/group volume
-or mute is lock-free and glitch-free (`std::atomic<float>`/`std::atomic<bool>`,
-read directly by the audio thread). Adding, removing, renaming, or re-sourcing an
-input or group is a *structural* change handled on the control thread; it never
-causes a dropout on any *other* input's audio or on the render output.
-
-**IDs, not positions.** A group's index in a list is not a safe identifier once
-groups can be added or removed while running. Every input and group gets a stable,
-opaque, monotonically increasing `id` at creation time. All control-API and public
-`AudioMixerMatrix` calls address inputs and groups by `id`.
-
----
-
 ## Threading model: seamless structural changes
 
 The audio graph is decoupled by ring buffers:
@@ -99,8 +48,8 @@ The audio graph is decoupled by ring buffers:
 - Each `InputProcessor` writes its processed 48 kHz stereo signal to a
   `MultiReaderRingBuffer`.
 - Each `GroupBus` (one per group+output pair) reads from each input's ring with its
-  own cursor; `readOrSilence()` never blocks and silence-pads if an input is
-  momentarily behind.
+  own `DriftReader`, which never waits: an input that is momentarily behind is
+  silent until it has caught up.
 - Each `OutputMixer` render thread calls `GroupBus::mix()` into a scratch buffer,
   sums the results, applies master volume/mute, and writes to the render device.
 
@@ -241,59 +190,10 @@ struct MixerStateSnapshot {
     std::vector<GroupSnapshot>  groups;
     std::vector<OutputSnapshot> outputs;
 };
-
-class AudioMixerMatrix {
-public:
-    // Outputs
-    bool addOutput(const std::string& outputHint);
-    bool removeOutput(const std::string& outputName);
-    std::vector<std::string> outputNames() const;
-    float outputMasterVolume(const std::string& outputName) const;
-    float outputMasterPeak(const std::string& outputName) const;
-    float outputMasterRms(const std::string& outputName) const;
-    void  setOutputMasterVolume(const std::string& outputName, float v);
-    bool  setOutputMuted(const std::string& outputName, bool muted);
-    bool  outputMuted(const std::string& outputName) const;
-
-    // Inputs
-    std::optional<InputId> addInput(const InputConfig& cfg);
-    bool removeInput(InputId id);
-    bool updateInput(InputId id, const InputConfig& cfg);
-    bool setInputDirection(InputId id, float azimuth, float elevation);
-
-    // Groups
-    std::optional<GroupId> addGroup(const GroupConfig& cfg);
-    bool removeGroup(GroupId id);
-    bool setGroupName(GroupId id, const std::string& name);
-    bool setGroupColor(GroupId id, const std::string& color);
-    bool setGroupCable(GroupId id, const std::string& cable);
-    bool setGroupVolume(GroupId id, float vol);
-    bool setGroupMuted(GroupId id, bool muted);
-    bool setGroupOutputGain(GroupId id, const std::string& output, float gainPct);
-    bool setGroupKnobIndex(GroupId id, std::optional<int> knobIndex);
-    bool setGroupInputIds(GroupId id, std::vector<InputId> ids);
-    bool setGroupOutputIds(GroupId id, std::vector<std::string> ids);
-    bool addGroupInput(GroupId groupId, InputId inputId);
-    bool removeGroupInput(GroupId groupId, InputId inputId);
-    bool addGroupOutput(GroupId groupId, const std::string& outputName);
-    bool removeGroupOutput(GroupId groupId, const std::string& outputName);
-
-    // Transport / info
-    bool start();
-    void stop();
-    bool running() const;
-    MixerStateSnapshot snapshot() const;
-    std::vector<EndpointInfo> listEndpoints() const;
-    std::vector<ApplicationInfo> listApplications() const;
-
-    // Persistence
-    bool save(const std::string& path) const;
-    bool load(const std::string& path);
-    void setAutosavePath(const std::string& path);
-    void setControlPort(uint16_t port);
-    bool autosaveEnabled() const;
-};
 ```
+
+The class behind it is `AudioMixerMatrix` (`engine/core/AudioMixerMatrix.hpp`); its
+header is the list of what it can do.
 
 `anniaudio-engine mixer`'s interactive text commands (`o <n>`, `+`, `-`, `v <n> <vol>`,
 `m <n>`) still address groups and outputs by their **1-based position in the
@@ -347,9 +247,9 @@ and nothing is changed.
 | `POST`   | `/api/outputs/auto`     | `{ device }` | The automatic output (`"Automatic output"`, added like any output with `POST /api/outputs`) plays on this connected device now: it moves to the front of the order the output follows. `400` for a device that is not connected, a virtual cable or a hands-free endpoint. Works whether or not the automatic output exists. Returns `{ device, order }` |
 | `POST`   | `/api/outputs/master`   | `{ name, volume?, muted?, windowsVolume?, latencyMs? }` | Set an output's master volume, mute, latency and/or whether it follows the device's Windows volume (at least one required). `latencyMs` is how much audio the output keeps queued at the device: `0` = automatic (two device periods, one more after each glitch up to 50 ms; short periods on a device that offers them and keeps time), or 10–200 (never below two device periods; 200 is the whole device buffer, the most robust). Switching between automatic and a set value reopens the device (a short gap). The state reports the measured `bufferMs`, `sourceMs`, `driftPpm`, `periodMs`, `shortPeriod`, `glitches` and `underruns`. While it follows Windows (`windowsVolumeActive`), `volume` and `muted` *are* the Windows volume and mute (0–100 %; higher values are clamped), and Windows' own changes show up in the state. Otherwise they are the engine's own gain (0–200 %). `windowsVolume: false` keeps Windows' level and resets the engine gain to 100 %. Returns `{ name, master, muted, windowsVolume, windowsVolumeActive }` |
 | `GET`    | `/api/scenes`           | —                                               | List saved scenes (`%APPDATA%\AnniAudio\scenes\*.json`) |
-| `POST`   | `/api/scenes/save`      | `{ name }`                                      | Snapshot current levels (group volumes/mutes/send gains, output masters/mutes) as a named scene |
+| `POST`   | `/api/scenes/save`      | `{ name }`                                      | Snapshot current levels (group volumes/mutes/send gains, output masters/mutes) as a named scene. `name`: 1-64 letters, digits, spaces, `-` or `_`; 400 for anything else and for a name this Windows keeps for devices (`CON`, `NUL`, ...: Windows 11 allows most of them as files, older versions none) |
 | `POST`   | `/api/scenes/apply`     | `{ name }`                                      | Apply a scene by matching group/output NAMES; instant level overlay, never a topology change. Returns `{ applied, missing }` |
-| `POST`   | `/api/presets/save`     | `{ path? }`                                     | Write current live state to a preset file; empty `path` writes the autosave file. A `path` is relative to the autosave file's folder (`config\mixers\`) and gets `.json` when it has none (0.13.9: it was relative to the engine's working folder, so a bare name landed there; and an empty path was refused). 400 for absolute paths, `..`, more than 200 bytes, control characters and any of `<>:"\|?*` (the last three since 0.13.14). A folder in it that does not exist is created. Saving elsewhere does **not** change where autosave writes. Returns `{ path, saved }` (the full path) |
+| `POST`   | `/api/presets/save`     | `{ path? }`                                     | Write current live state to a preset file; empty `path` writes the autosave file. A `path` is relative to the autosave file's folder (`config\mixers\`) and gets `.json` when it has none (0.13.9: it was relative to the engine's working folder, so a bare name landed there; and an empty path was refused). 400 for absolute paths, `..`, more than 200 bytes, control characters any of `<>:"\|?*` (the last three since 0.13.14) and names this Windows keeps for devices (0.13.15). A folder in it that does not exist is created. Saving elsewhere does **not** change where autosave writes. Returns `{ path, saved }` (the full path) |
 | `POST`   | `/api/presets/load`     | `{ path }`                                      | Replace the live matrix with a preset file, found as `presets/save` names it (404 if it does not exist). Returns `{ path, loaded }`. The loaded state is then autosaved to the unchanged autosave path; the preset file itself is never modified afterwards. `apiKey`, `bindAddress`, `allowedOrigins` and `controlPort` stay as they are, whatever the preset says (0.13.14) |
 | `POST`   | `/api/shutdown`         | —                                               | Graceful stop: answers **202**, then flushes autosave, stops audio and exits 0. **501** when the host process did not register a shutdown handler |
 
@@ -421,11 +321,9 @@ Plugin Service and hot-reloads it. See `integrations/loupedeck/README.md` for de
 ## Migration notes
 
 - Removed: the `"midi"` block in `config/mixers/*.json` and its handling in
-  `cmdMixer`. Mixer JSON files are now pure presets. The current shape is
-  `inputs`, `groups`, and `outputs`. Legacy shapes (`output` + `strips`, or
-  `outputs` + `routes`) may still be accepted and converted automatically on load.
-- Kept: `anniaudio-engine midi list` / `anniaudio-engine midi <device-hint>` as a standalone
-  diagnostic with no relationship to the mixer.
+  `cmdMixer`. Mixer JSON files are now pure presets. The shape is
+  `inputs`, `groups`, and `outputs`. Older shapes (`output` + `strips`, or
+  `outputs` + `routes`) are not read any more.
 - `anniaudio-engine mixer` drives `AudioMixerMatrix`, which owns `InputProcessor`
   (one per input), `GroupBus` (one per group+output pair), and `OutputMixer` (one
   per output). The interactive text commands resolve position → group/output at the
