@@ -25,6 +25,7 @@ no devices: nothing is opened or played.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -35,20 +36,36 @@ from pathlib import Path
 
 import httpx
 import pytest
+from helpers import memory_checker
 
 from anniaudio.paths import engine_path, repo_root
 from anniaudio.sandbox import SandboxMixer, free_port
 
 
 class Watched:
-    def __init__(self) -> None:
+    """A watchdog with its engine. With test_devices both see only devices that do
+    not exist, so moving the "Windows default" is allowed: it is not the real one."""
+
+    def __init__(
+        self,
+        config: dict | None = None,
+        test_devices: bool = False,
+        moved: list[dict] | None = None,
+    ) -> None:
         self.port = free_port()
         self.dir = Path(tempfile.mkdtemp(prefix="anniaudio-watch-"))
         cfg = self.dir / "config" / "mixers" / "watch.json"
         cfg.parent.mkdir(parents=True)
         cfg.write_text(
-            json.dumps({"controlPort": self.port, "inputs": [], "groups": [], "outputs": []})
+            json.dumps(
+                {"controlPort": self.port, "inputs": [], "groups": [], "outputs": []}
+                | (config or {})
+            )
         )
+        if moved is not None:  # what an earlier watchdog did and wrote down
+            record = self.dir / "data" / "state" / f"default-takeover-{self.port}.json"
+            record.parent.mkdir(parents=True)
+            record.write_text(json.dumps(moved))
         self.watch_log = self.dir / "data" / "logs" / "watchdog.log"
         self.proc = subprocess.Popen(
             [
@@ -57,11 +74,11 @@ class Watched:
                 str(cfg),
                 "--port",
                 str(self.port),
-                "--no-windows-volume",
-                "--no-default-changes",
-                "--no-fallback",
                 "--log-file",
                 str(self.dir / "mixer.log"),
+                "--no-windows-volume",
+                "--no-default-changes",
+                "--test-devices" if test_devices else "--no-fallback",
             ],
             cwd=self.dir,
             env=os.environ
@@ -76,9 +93,11 @@ class Watched:
             creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
         )
 
-    def health(self) -> dict | None:
+    def health(self, key: str = "") -> dict | None:
         try:
-            r = httpx.get(f"http://127.0.0.1:{self.port}/api/health", timeout=1)
+            r = httpx.get(
+                f"http://127.0.0.1:{self.port}/api/health", timeout=1, headers={"X-API-Key": key}
+            )
             return r.json() if r.status_code == 200 else None
         except httpx.HTTPError:
             return None
@@ -107,20 +126,26 @@ def kill(pid: int) -> None:
     )
 
 
-@pytest.fixture
-def watched() -> Iterator[Watched]:
+@contextlib.contextmanager
+def running(key: str = "", **options: object) -> Iterator[Watched]:
     if not engine_path().exists():
         pytest.skip(f"engine not built: {engine_path()}")
-    w = Watched()
+    w = Watched(**options)  # type: ignore[arg-type]
     try:
         yield w
     finally:
         # Only what this test started: the watchdog, then its engine.
-        h = w.health()
+        h = w.health(key)
         if w.proc.poll() is None:
             kill(w.proc.pid)
         if h:
             kill(h["pid"])
+
+
+@pytest.fixture
+def watched() -> Iterator[Watched]:
+    with running() as w:
+        yield w
 
 
 def test_restarts_a_killed_engine_and_stops_with_it(watched: Watched) -> None:
@@ -218,3 +243,71 @@ def test_follows_an_engine_that_already_runs() -> None:
         if now and now != first["pid"]:
             kill(now)
         sb.stop()
+
+
+# -- with test devices: the defaults it moves are not Windows' own ----------------
+
+SPEAKERS = {"id": "{test}.0", "name": "Test Speakers"}
+HEADPHONES = {"id": "{test}.1", "name": "Test Headphones"}
+CABLE = {"id": "{test}.2", "name": "Test Line (Virtual Audio Cable)"}
+
+
+@pytest.mark.parametrize(
+    ("cable", "real", "expected"),
+    [
+        (CABLE, SPEAKERS, "Windows default output 'Test Speakers' -> 'Test Line"),
+        # The default is what the watchdog wants already: the engine was faster.
+        (SPEAKERS, HEADPHONES, "'Test Speakers' is the default output again already"),
+        # Somebody chose another device meanwhile: that is respected.
+        (CABLE, HEADPHONES, "the default output was changed while the engine was down"),
+    ],
+)
+def test_takes_back_the_default_it_moved(cable: dict, real: dict, expected: str) -> None:
+    moved = [{"capture": False, "cable": cable, "real": real}]
+    with running(test_devices=True, moved=moved) as w:
+        assert wait_for(lambda: "leaving it" in w.log() or "the engine is back" in w.log()), w.log()
+        assert expected in w.log()
+
+
+def test_reads_the_api_key_from_the_config() -> None:
+    """With an apiKey in the config and none on the command line the watchdog saw
+    only "401": alive, but not which default to move while the engine is down."""
+    key = "a key only the config knows"
+    config = {
+        "apiKey": key,
+        "inputs": [
+            {"id": 1, "name": "Apps", "type": "device", "source": CABLE["name"]},
+        ],
+        "groups": [
+            {"id": 1, "name": "Main", "inputIds": [1], "outputIds": [HEADPHONES["name"]]},
+        ],
+        "outputs": [{"name": HEADPHONES["name"]}],
+    }
+    # The watchdog first makes the cable the default (it "moved" it earlier).
+    moved = [{"capture": False, "cable": CABLE, "real": SPEAKERS}]
+    with running(key=key, test_devices=True, moved=moved, config=config) as w:
+        assert wait_for(lambda: w.health(key)), w.log()
+        assert w.health() is None, "the engine answers without the key"
+        assert wait_for(lambda: "-> 'Test Line" in w.log()), w.log()
+        httpx.post(f"http://127.0.0.1:{w.port}/api/shutdown", timeout=5, headers={"X-API-Key": key})
+        w.proc.wait(timeout=20)
+        assert w.proc.returncode == 0
+        assert "the engine stopped cleanly" in w.log()
+        assert "asks for an API key" not in w.log(), "it had the key all the time"
+
+
+@pytest.mark.skipif(memory_checker(), reason="the memory checker writes its own crash reports")
+def test_says_where_the_crash_report_is() -> None:
+    with running(test_devices=True) as w:
+        assert wait_for(lambda: w.health()), w.log()
+        url = f"http://127.0.0.1:{w.port}/api/test/crash"
+        assert httpx.post(url, json={"how": "throw"}, timeout=5).status_code == 200
+        assert wait_for(lambda: "it crashed" in w.log()), w.log()
+        assert "thrown by a test hook; the report is '" in w.log()
+        report = Path(w.log().split("the report is '")[1].split("'")[0])
+        assert report.is_file()
+        # The next engine knows it too.
+        assert wait_for(lambda: (h := w.health()) and h["lastCrash"]), w.log()
+        crash = (w.health() or {})["lastCrash"]
+        assert Path(crash["report"]).samefile(report)
+        assert "thrown by a test hook" in crash["what"]

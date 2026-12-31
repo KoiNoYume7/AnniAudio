@@ -298,7 +298,7 @@ developer. No new features. The findings, the rules and the open decisions are i
 - [x] 0.13.11 Security: who may use the API; the DSP check tests the real code
 - [x] 0.13.12 Speed: builds, engine, how long the checks take
 - [x] 0.13.13 CI (see "CI" below); a quick and a full check
-- [ ] 0.13.14 Safety net: crash reports, safe saving, tests with real signals,
+- [x] 0.13.14 Safety net: crash reports, safe saving, tests with real signals,
       long-running tests
 - [ ] 0.13.15 Dead code and leftovers; the server's repeated blocks
 - [ ] 0.13.16 The engine's big functions (high risk)
@@ -361,12 +361,11 @@ API console) stay TUI-only.
       diagnostic reports
 
 ### CI (safety-critical)
-Mostly 0.13.13; the long-running and signal tests are 0.13.14. On v0.13.10 a run takes
+0.13.13 and 0.13.14. On v0.13.10 a run takes
 about 8 minutes and is green, but skips 184 of 432 tests for want of audio devices.
 - [x] A virtual sound device on GitHub's own machines (0.13.13). It plays one output at a
       time, so tests that need two do not run there
-- [ ] For those: test devices inside the engine (options in
-      [POLISH-PLAN.md](POLISH-PLAN.md), K1)
+- [x] For those: test devices inside the engine (0.13.14, `--test-devices`)
 - [ ] Self-hosted runner in a Hyper-V VM with a virtual cable: GitHub runners have no
       audio devices and skip the audio tests (not the author's daily PC). Only if the two
       ways above are not enough; it must never run a stranger's pull request, since

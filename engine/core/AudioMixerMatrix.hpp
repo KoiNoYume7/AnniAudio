@@ -382,6 +382,8 @@ public:
     // -----------------------------------------------------------------------
     bool save(const std::string& path) const;
     bool load(const std::string& path);
+    // load() for a preset: the control API's port, address, key and web pages stay.
+    bool loadPreset(const std::string& path);
     void setAutosavePath(const std::string& path);
     void setControlPort(uint16_t port);
     bool autosaveEnabled() const;

@@ -100,7 +100,7 @@ def cable_not_default(endpoints, cable_device):
 def cable_capture(endpoints, cable_device):
     """The recording side of cable_device: the same name (Virtual Audio Cable),
     or the one in ANNI_TEST_CABLE_CAPTURE (VB-CABLE: "Input" and "Output")."""
-    wanted = os.environ.get("ANNI_TEST_CABLE_CAPTURE", cable_device).lower()
+    wanted = (os.environ.get("ANNI_TEST_CABLE_CAPTURE") or cable_device).lower()
     for e in endpoints:
         if not e["isRender"] and e["name"].lower() == wanted:
             return e["name"]
@@ -110,6 +110,8 @@ def cable_capture(endpoints, cable_device):
 @pytest.fixture
 def silent_player(tmp_path):
     """start(exe name, device): a uniquely named app playing silence on device."""
+    if os.environ.get("ANNI_TEST_DEVICES") == "1":
+        pytest.skip("a program plays on Windows' devices, not on the engine's test devices")
     exe = engine_path().parent / "anniaudio-silent-player.exe"
     if not exe.exists():
         pytest.skip(f"test helper not built: {exe}")

@@ -30,7 +30,10 @@
 #include "Commands.hpp"
 #include "audio_utils.hpp"
 #include "default_fallback.hpp"
+#include "crash_report.hpp"
 #include "log.hpp"
+#include "safe_file.hpp"
+#include "test_devices.hpp"
 
 #include <windows.h>
 
@@ -44,6 +47,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace anniaudio::app {
@@ -110,6 +114,7 @@ class Watchdog {
 public:
     explicit Watchdog(const WatchOptions& opt) : opt_(opt)
     {
+        key_ = readKey();
         recordPath_ = dataDir() / "state" / ("default-takeover-" + std::to_string(opt.port) + ".json");
     }
 
@@ -160,6 +165,9 @@ public:
                     code,
                     static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(ran).count()),
                     ran >= kStableRun ? 1 : delaySec);
+                if (const auto report = crash::find(crashDir(), "mixer", pid_))
+                    ANNI_LOGW("watchdog", "it crashed: %s; the report is '%s'", report->what.c_str(),
+                              report->file.string().c_str());
                 if (ran >= kStableRun) delaySec = 1;
                 nextSpawn = now + std::chrono::seconds(delaySec);
                 delaySec = std::min(delaySec * 2, kMaxRestartDelaySec);
@@ -200,6 +208,8 @@ public:
 private:
     WatchOptions opt_;
     std::filesystem::path recordPath_;
+    std::string key_; // the engine's API key, empty when it has none
+    bool toldNoKey_ = false;
     HANDLE child_ = nullptr;
     DWORD pid_ = 0;
     bool up_ = false;
@@ -212,15 +222,46 @@ private:
     std::vector<FallbackStep> plan_; // the engine's, from its last answer
     std::vector<FallbackStep> done_; // what the fallback changed (kept on disk)
 
-    Health health() const
+    httplib::Headers headers() const
+    {
+        httplib::Headers h;
+        if (!key_.empty()) h.emplace("X-API-Key", key_);
+        return h;
+    }
+
+    // The key the engine asks for: --api-key, else the one in the config it
+    // reads. Without it the watchdog sees that the engine is alive but not which
+    // defaults to move while it is down.
+    std::string readKey() const
+    {
+        if (opt_.apiKey) return *opt_.apiKey;
+        try {
+            std::ifstream f(
+                utf8Path(opt_.configPath.empty() ? defaultMixerConfig().string() : opt_.configPath));
+            return nlohmann::json::parse(f).value("apiKey", std::string{});
+        } catch (const std::exception&) {
+            return {}; // no config yet, or an unreadable one: the engine says so
+        }
+    }
+
+    Health health()
     {
         Health h;
         httplib::Client c("127.0.0.1", opt_.port);
         c.set_connection_timeout(0, 500000);
         c.set_read_timeout(2, 0);
-        httplib::Headers headers;
-        if (opt_.apiKey) headers.emplace("X-API-Key", *opt_.apiKey);
-        auto r = c.Get("/api/health", headers);
+        auto r = c.Get("/api/health", headers());
+        if (r && r->status == 401) {
+            const std::string key = readKey();
+            if (key != key_) {
+                key_ = key;
+                r = c.Get("/api/health", headers());
+            }
+            if (r && r->status == 401 && !std::exchange(toldNoKey_, true))
+                ANNI_LOGW("watchdog", "the engine asks for an API key that is neither in its config nor in "
+                                      "--api-key: it cannot be stopped cleanly from here, and the default "
+                                      "devices stay as they are while it is down");
+        }
         if (!r) return h;
         h.answered = true;
         if (r->status != 200) return h;
@@ -238,9 +279,7 @@ private:
         httplib::Client c("127.0.0.1", opt_.port);
         c.set_connection_timeout(0, 500000);
         c.set_read_timeout(2, 0);
-        httplib::Headers headers;
-        if (opt_.apiKey) headers.emplace("X-API-Key", *opt_.apiKey);
-        c.Post("/api/shutdown", headers, "", "application/json");
+        c.Post("/api/shutdown", headers(), "", "application/json");
     }
 
     bool spawn()
@@ -322,8 +361,7 @@ private:
     std::vector<EndpointInfo> endpoints() const
     {
         ComPtr<IMMDeviceEnumerator> en;
-        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))))
-            return {};
+        if (FAILED(createDeviceEnumerator(en))) return {};
         return enumEndpoints(en.Get());
     }
 
@@ -370,11 +408,15 @@ private:
                 }
                 continue;
             }
-            bool stillReal = false;
+            std::string now;
             for (const auto& e : eps)
-                if (e.isRender != s.capture && e.isDefault && e.id == s.real.id) stillReal = true;
-            if (stillReal) {
+                if (e.isRender != s.capture && e.isDefault) now = e.id;
+            if (now == s.real.id) {
                 keep.push_back(s); // the cable is not there yet; try again
+            } else if (now == s.cable.id) {
+                // The engine keeps its cable the default by itself (default_keeper.hpp).
+                ANNI_LOGI("watchdog", "the engine is back: '%s' is the default %s again already",
+                          s.cable.name.c_str(), what(s));
             } else {
                 ANNI_LOGI("watchdog", "the default %s was changed while the engine was down; leaving it",
                           what(s));
@@ -410,14 +452,9 @@ private:
             return;
         }
         std::filesystem::create_directories(recordPath_.parent_path(), ec);
-        const auto tmp = recordPath_.string() + ".tmp";
-        {
-            std::ofstream f(tmp, std::ios::trunc);
-            f << fallbackJson(done_).dump(2);
-        }
-        std::filesystem::rename(tmp, recordPath_, ec);
-        if (ec)
-            ANNI_LOGW("watchdog", "cannot save '%s': %s", recordPath_.string().c_str(), ec.message().c_str());
+        std::string why;
+        if (!writeFileSafely(recordPath_, fallbackJson(done_).dump(2), &why))
+            ANNI_LOGW("watchdog", "%s", why.c_str());
     }
 };
 
@@ -434,6 +471,9 @@ int runWatch(const WatchOptions& opt)
     struct LogGuard {
         ~LogGuard() { anniaudio::log::shutdown(); }
     } logGuard;
+
+    crash::install(crashDir(), "watchdog", ANNI_VERSION_STR);
+    if (opt.testDevices) testdevices::enable();
 
     // One watchdog per port.
     const std::wstring mutexName = L"Local\\AnniAudioWatchdog-" + std::to_wstring(opt.port);

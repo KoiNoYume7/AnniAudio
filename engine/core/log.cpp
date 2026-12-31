@@ -295,6 +295,9 @@ uint64_t lastSeq()
 void nameThisThread(const wchar_t* name)
 {
     SetThreadDescription(GetCurrentThread(), name);
+    // Room for the crash report to start when this thread runs out of stack.
+    ULONG spare = 32 * 1024;
+    SetThreadStackGuarantee(&spare);
 }
 
 } // namespace anniaudio::log

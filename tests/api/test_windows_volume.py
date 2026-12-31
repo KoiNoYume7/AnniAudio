@@ -76,6 +76,8 @@ def test_windows_volume_validation(api, out):
 @pytest.fixture
 def linked():
     """Starts mixers that follow Windows volumes; stops them afterwards."""
+    if os.environ.get("ANNI_TEST_DEVICES") == "1":
+        pytest.skip("test devices have no Windows volume")
     started = []
 
     def start(config=None):

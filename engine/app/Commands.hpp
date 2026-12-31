@@ -42,6 +42,7 @@ struct MixerOptions {
     bool headless = false;      // no interactive stdin commands
     bool windowsVolume = true;  // outputs follow their Windows volume (--no-windows-volume)
     bool testHooks = false;     // POST /api/test/* for the tests (--test-hooks)
+    bool testDevices = false;   // devices that exist only in this process (--test-devices)
     bool defaultChanges = true; // may change Windows default devices (--no-default-changes)
 };
 
@@ -59,7 +60,9 @@ struct WatchOptions {
     std::optional<std::string> apiKey;  // --api-key, for its health checks
     std::optional<std::string> logFile; // the watchdog's own log; "" disables the file
     anniaudio::log::Level consoleLevel = anniaudio::log::Level::Info;
-    bool fallback = true; // move cable defaults to a real device while the engine is down
+    bool fallback = true;     // move cable defaults to a real device while the engine is down
+    std::string configPath;   // the engine's config: its API key is in there; empty = main.json
+    bool testDevices = false; // --test-devices, for the watchdog's own look at the devices
 };
 
 int runWatch(const WatchOptions& opt);

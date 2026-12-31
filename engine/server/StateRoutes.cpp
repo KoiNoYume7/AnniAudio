@@ -19,6 +19,7 @@
 // Control API: state, health, shutdown, logs, endpoints, applications, SSE and WebSocket.
 
 #include "ServerImpl.hpp"
+#include "crash_report.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -53,6 +54,11 @@ void MixerControlServer::Impl::registerStateRoutes()
         j["defaultFallback"] = fallbackJson(matrix.defaultFallback());
         // What went wrong at startup and was worked around (see CONFIG.md).
         j["problems"] = matrix.problems();
+        j["lastCrash"] = nullptr;
+        if (const auto crash = crash::previous())
+            j["lastCrash"] = { { "at", crash->at },
+                               { "what", crash->what },
+                               { "report", wideToUtf8(crash->file.c_str()) } };
         sendJson(res, j);
     });
 

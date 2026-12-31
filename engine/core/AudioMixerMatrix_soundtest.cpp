@@ -27,8 +27,7 @@ std::string defaultCaptureName()
 {
     EnsureComInitializedOnThisThread();
     ComPtr<IMMDeviceEnumerator> en;
-    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))))
-        return {};
+    if (FAILED(createDeviceEnumerator(en))) return {};
     auto dev = findDevice(en.Get(), eCapture, "");
     return dev ? friendlyName(dev.Get()) : std::string();
 }
@@ -218,6 +217,15 @@ SoundTestResult AudioMixerMatrix::runSoundTest(const std::string& outputName, co
     r.heard = static_cast<int>(after.size());
     r.snr = static_cast<float>(weakest);
     if (after.empty()) {
+        // Even a quiet room is far above this: nothing at all reaches the mic.
+        const float loudest = std::accumulate(rec.begin(), rec.end(), 0.0f,
+                                              [](float a, float b) { return std::max(a, std::fabs(b)); });
+        if (loudest < 1e-5f) {
+            r.error = "'" + r.input +
+                      "' records only silence: is it muted (a key, a switch on the mic), or blocked in "
+                      "Windows' privacy settings?";
+            return r;
+        }
         r.error = "the mic did not hear the test sound: turn the volume up or bring the mic closer";
         return r;
     }

@@ -43,8 +43,7 @@ public:
         };
         EnsureComInitializedOnThisThread();
         ComPtr<IMMDeviceEnumerator> enumerator;
-        HRESULT hr =
-            CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
+        HRESULT hr = createDeviceEnumerator(enumerator);
         if (FAILED(hr)) return fail("cannot enumerate devices");
         auto dev = findDevice(enumerator.Get(), eCapture, device);
         if (!dev) return fail("'" + device + "' is not connected");

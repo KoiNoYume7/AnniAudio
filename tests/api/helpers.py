@@ -28,6 +28,7 @@ import time
 
 import pytest
 
+from anniaudio.paths import engine_path
 from anniaudio.sandbox import live_cable_use
 
 CABLE_HINTS = ("virtual audio cable", "vb-audio", "cable input")
@@ -68,6 +69,11 @@ def no_device(reason: str):
     if os.environ.get("ANNI_REQUIRE_DEVICES"):
         pytest.fail(f"no device: {reason}")
     pytest.skip(reason)
+
+
+def memory_checker() -> bool:
+    """Is this an engine built with ANNI_ASAN? (Its library lies beside it.)"""
+    return any(engine_path().parent.glob("clang_rt.asan*.dll"))
 
 
 def state(api) -> dict:

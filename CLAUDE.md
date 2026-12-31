@@ -160,6 +160,9 @@ Audio flows one way: **inputs → groups → outputs**.
   `--state-file` shows a fixed state, `--screenshot out.png` renders off-screen
   without focus and writes `out.json` (the rows shown): use it to review UI work
   and in tests. See `docs/GUI.md`.
+- `engine/core/safe_file.cpp` — `writeFileSafely()`: every file the engine saves goes through it.
+  `engine/core/crash_report.cpp`: reports in `%LOCALAPPDATA%\AnniAudio\crashes` (`lastCrash` in
+  `/api/health`).
 - `engine/core/log.cpp` — structured logger: ring buffer served at `/api/logs` and
   `/api/logs/stream`, rotating file `%LOCALAPPDATA%\AnniAudio\logs\mixer.log`. Use `ANNI_LOGI/W/E/D(component, ...)`,
   never `fprintf`.
@@ -228,7 +231,9 @@ volumes when its output levels change; `SandboxMixer` passes the flag unless
 `/api/shutdown` or Ctrl+C), `--log-file` (default `%LOCALAPPDATA%\AnniAudio\logs\mixer.log`), `--log-level`,
 `--no-default-changes` (test and sandbox mixers: never change a Windows default device),
 `--test-hooks` (tests only: `POST /api/test/*` fault injection: a lost device, failing or
-slow opens, a crash in a save). A second engine on a port in use stops with exit code 3
+slow opens, a crash in a save), `--test-devices` (only fake devices inside the engine,
+`engine/core/test_devices.cpp`: tones in, recordings out, nothing to hear;
+`SandboxMixer(test_devices=True)` or `ANNI_TEST_DEVICES=1`; prefer them for new tests). A second engine on a port in use stops with exit code 3
 before opening any device.
 
 ## Checks before committing
@@ -245,6 +250,9 @@ before opening any device.
   `python -m mypy` (strict, `src/`); licence headers:
   `python tools/license_headers.py --check`; C++ formatting:
   `python tools/clang_format.py --check` (`--fix` to apply; style in `.clang-format`).
+- `python tools/soak.py --minutes 5`: daily use by chance on test devices; memory, handles and
+  sound must stay as they were. Random broken input: `tests/api/test_broken_input.py`, whose
+  hotkeys must never name a real key.
 - `python tools/engine_load.py old.exe new.exe` compares the processor time of two
   engines under a fixed silent load (sandbox, never the live mixer). Name a new
   engine thread with `log::nameThisThread(L"...")` so it shows up there.

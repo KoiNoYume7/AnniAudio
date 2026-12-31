@@ -25,9 +25,12 @@
 #include "ApiAccess.hpp"
 #include "AudioMixerMatrix.hpp"
 #include "MixerControlServer.hpp"
+#include "test_devices.hpp"
 #include "audio_utils.hpp"
 #include "global_hotkeys.hpp"
+#include "crash_report.hpp"
 #include "log.hpp"
+#include "safe_file.hpp"
 
 #include <windows.h>
 
@@ -249,17 +252,15 @@ std::string prepareDefaultConfig()
     }
     if (!std::filesystem::exists(target, ec)) {
         std::filesystem::create_directories(target.parent_path(), ec);
-        std::ofstream f(target);
-        if (!f) {
-            ANNI_LOGE("mixer", "cannot create '%s'", target.string().c_str());
+        const nlohmann::json empty{ { "controlPort", 8850 },
+                                    { "inputs", nlohmann::json::array() },
+                                    { "groups", nlohmann::json::array() },
+                                    { "outputs", nlohmann::json::array() } };
+        std::string why;
+        if (!writeFileSafely(target, empty.dump(2) + "\n", &why)) {
+            ANNI_LOGE("mixer", "%s", why.c_str());
             return {};
         }
-        f << nlohmann::json{ { "controlPort", 8850 },
-                             { "inputs", nlohmann::json::array() },
-                             { "groups", nlohmann::json::array() },
-                             { "outputs", nlohmann::json::array() } }
-                 .dump(2)
-          << "\n";
         ANNI_LOGI("mixer", "created an empty mixer config at '%s'", target.string().c_str());
     }
     return target.string();
@@ -314,21 +315,10 @@ bool recoverConfig(const std::filesystem::path& file, nlohmann::json& j, const s
                             { "outputs", nlohmann::json::array() } };
         from = "an empty mixer (no good copy: " + backupWhy + ")";
     }
-    fs::path tmp = file;
-    tmp += ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        f << j.dump(2) << "\n";
-        if (!f) {
-            ANNI_LOGE("mixer", "config '%s' cannot be read (%s) and cannot be replaced",
-                      file.string().c_str(), why.c_str());
-            return false;
-        }
-    }
-    fs::rename(tmp, file, ec);
-    if (ec) {
+    std::string writeWhy;
+    if (!writeFileSafely(file, j.dump(2) + "\n", &writeWhy)) {
         ANNI_LOGE("mixer", "config '%s' cannot be read (%s) and cannot be replaced (%s)",
-                  file.string().c_str(), why.c_str(), ec.message().c_str());
+                  file.string().c_str(), why.c_str(), writeWhy.c_str());
         return false;
     }
     problem = "the config could not be read (" + why + "); it was kept as '" + kept.string() +
@@ -350,6 +340,11 @@ int runMixer(const MixerOptions& opt)
     struct LogGuard {
         ~LogGuard() { anniaudio::log::shutdown(); }
     } logGuard;
+
+    crash::install(crashDir(), "mixer", ANNI_VERSION_STR);
+    if (const auto last = crash::previous())
+        ANNI_LOGI("mixer", "the newest crash report is '%s' (%s)", last->file.string().c_str(),
+                  last->what.c_str());
 
     const std::string configPath = opt.configPath.empty() ? prepareDefaultConfig() : opt.configPath;
     if (configPath.empty()) return 1;
@@ -423,6 +418,10 @@ int runMixer(const MixerOptions& opt)
     }
     int exitCode = 0;
     {
+        if (opt.testDevices) {
+            testdevices::enable();
+            ANNI_LOGW("mixer", "using test devices only, no real ones (--test-devices)");
+        }
         AudioMixerMatrix matrix;
         // Before load(), so a sandbox never touches a device's Windows volume.
         matrix.setWindowsVolumeEnabled(opt.windowsVolume);
@@ -548,7 +547,8 @@ void printMixerUsage()
                "                        device's Windows volume (test and sandbox mixers)\n"
                "  --no-default-changes  never change the Windows default devices (test and\n"
                "                        sandbox mixers)\n"
-               "  --test-hooks          enable POST /api/test/* (fault injection for the tests)\n",
+               "  --test-hooks          enable POST /api/test/* (fault injection for the tests)\n"
+               "  --test-devices        use test devices instead of real ones; includes --test-hooks\n",
                stderr);
 }
 

@@ -19,6 +19,8 @@
 // Control API: /api/scenes and /api/presets.
 
 #include "ServerImpl.hpp"
+#include "log.hpp"
+#include "safe_file.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -30,6 +32,12 @@
 namespace anniaudio::core {
 
 using namespace anniaudio::core::api;
+
+namespace {
+constexpr const char* kPresetPathRule =
+    "path must be a relative path: no '..', no characters Windows does not allow in file names, at most "
+    "200 bytes";
+}
 
 void MixerControlServer::Impl::registerSceneAndPresetRoutes()
 {
@@ -77,12 +85,12 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
 
         std::error_code ec;
         std::filesystem::create_directories(this->sceneDir(), ec);
-        std::ofstream f(this->scenePath(name));
-        if (!f) {
+        std::string why;
+        if (!writeFileSafely(this->scenePath(name), scene.dump(2), &why)) {
+            ANNI_LOGE("mixer-api", "scene '%s' could not be saved: %s", name.c_str(), why.c_str());
             sendError(res, 500, "could not write scene file");
             return;
         }
-        f << scene.dump(2);
         sendJson(res, nlohmann::json{ { "name", name } }, 201);
     });
 
@@ -176,12 +184,14 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
             }
             path = autosavePath;
         } else if (!isSafePresetPath(path)) {
-            sendError(res, 400, "path must be a relative path with no '..' segments");
+            sendError(res, 400, kPresetPathRule);
             return;
         } else {
             path = presetPath(path);
         }
 
+        std::error_code ec;
+        std::filesystem::create_directories(utf8Path(path).parent_path(), ec); // "tour/friday"
         if (!matrix.save(path)) {
             sendError(res, 500, "failed to save preset");
             return;
@@ -207,7 +217,7 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
             return;
         }
         if (!isSafePresetPath(path)) {
-            sendError(res, 400, "path must be a relative path with no '..' segments");
+            sendError(res, 400, kPresetPathRule);
             return;
         }
         path = presetPath(path);
@@ -216,7 +226,7 @@ void MixerControlServer::Impl::registerSceneAndPresetRoutes()
             sendError(res, 404, "preset not found");
             return;
         }
-        if (!matrix.load(path)) {
+        if (!matrix.loadPreset(path)) {
             sendError(res, 500, "failed to load preset");
             return;
         }

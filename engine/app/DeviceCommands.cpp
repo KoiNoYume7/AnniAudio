@@ -44,8 +44,7 @@ int runList()
     EnsureComInitializedOnThisThread();
 
     ComPtr<IMMDeviceEnumerator> enumerator;
-    HRESULT hr =
-        CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
+    HRESULT hr = createDeviceEnumerator(enumerator);
     if (FAILED(hr) || !enumerator) {
         std::fprintf(stderr, "[list] Failed to create device enumerator: 0x%08X\n", (unsigned)hr);
         return 1;
@@ -78,7 +77,7 @@ int runDefault(const std::string& hint)
     }
 
     ComPtr<IMMDeviceEnumerator> enumerator;
-    hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
+    hr = createDeviceEnumerator(enumerator);
     if (FAILED(hr) || !enumerator) {
         std::fprintf(stderr, "[default] Failed to create device enumerator: 0x%08X\n", (unsigned)hr);
         CoUninitialize();

@@ -77,6 +77,11 @@ fs::path defaultLogFile()
     return dataDir() / "logs" / "mixer.log";
 }
 
+fs::path crashDir()
+{
+    return dataDir() / "crashes";
+}
+
 fs::path autosavePathFor(const fs::path& configPath)
 {
     const auto name = configPath.filename().string();

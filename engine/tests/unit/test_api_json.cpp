@@ -51,6 +51,11 @@ TEST_CASE("api: preset paths stay relative, inside the working directory")
     CHECK(isSafePresetPath("config/presets/stream.json"));
     CHECK(!isSafePresetPath("../outside.json"));
     CHECK(!isSafePresetPath("C:/Windows/evil.json"));
+    CHECK(isSafePresetPath("f\xC3\xBCr sp\xC3\xA4ter"));
+    CHECK(!isSafePresetPath("name:hidden part"));
+    CHECK(!isSafePresetPath("what?"));
+    CHECK(!isSafePresetPath(std::string("a\0b", 3)));
+    CHECK(!isSafePresetPath(std::string(201, 'x')));
 }
 
 TEST_CASE("api: route ids parse or answer 400")

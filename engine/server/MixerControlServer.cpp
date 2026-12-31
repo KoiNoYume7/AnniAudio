@@ -246,6 +246,7 @@ void MixerControlServer::Impl::registerRoutes()
     // -----------------------------------------------------------------------
     registerSingleCableRoutes();
     registerMicPathRoutes();
+    registerTestRoutes(); // only with --test-hooks
 }
 
 } // namespace anniaudio::core

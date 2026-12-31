@@ -19,7 +19,7 @@
 // Where the engine keeps the user's data. Nothing is written next to the code:
 //
 //   config  %APPDATA%\AnniAudio          mixers\main.json, scenes\, hotkeys.json
-//   data    %LOCALAPPDATA%\AnniAudio     logs\mixer.log, state\
+//   data    %LOCALAPPDATA%\AnniAudio     logs\mixer.log, state\, crashes\
 //
 // ANNIAUDIO_CONFIG_DIR and ANNIAUDIO_DATA_DIR override both (tests, portable
 // setups). Versions before 0.4.0 kept the config inside the repository
@@ -40,6 +40,7 @@ fs::path dataDir();
 
 fs::path defaultMixerConfig(); // <config>\mixers\main.json
 fs::path defaultLogFile();     // <data>\logs\mixer.log
+fs::path crashDir();           // <data>\crashes
 
 // The mixer config an explicit path resolves to when it names one of the
 // read-only example configs shipped in the repository: those are templates,

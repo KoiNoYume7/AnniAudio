@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <stdexcept>
 
@@ -199,17 +200,21 @@ void sendError(httplib::Response& res, int status, const std::string& message)
 
 bool isSafePresetPath(const std::string& path)
 {
-    if (path.empty()) return false;
+    // Long before Windows' own limit for a whole path.
+    if (path.empty() || path.size() > 200) return false;
+    // Not allowed in file names; "name:part" would even write a hidden part.
+    for (const char c : path)
+        if (static_cast<unsigned char>(c) < 32 || std::strchr("<>:\"|?*", c)) return false;
 
     namespace fs = std::filesystem;
-    fs::path p(path);
+    fs::path p = utf8Path(path);
 
     // Reject absolute paths, Windows drive-relative paths (e.g. C:foo), and any
     // path whose normalized form still contains a parent-directory component.
     if (p.is_absolute()) return false;
     if (path.size() > 2 && path[1] == ':') return false;
 
-    std::string norm = p.lexically_normal().string();
+    const std::string norm = wideToUtf8(p.lexically_normal().c_str());
     if (norm.empty()) return false;
     if (norm.find("..") != std::string::npos) return false;
     if (norm[0] == '/' || norm[0] == '\\') return false;

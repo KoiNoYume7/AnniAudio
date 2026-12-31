@@ -136,8 +136,7 @@ inline ComPtr<IMMDeviceEnumerator> ownEnumerator()
 {
     EnsureComInitializedOnThisThread();
     ComPtr<IMMDeviceEnumerator> en;
-    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))))
-        return nullptr;
+    if (FAILED(createDeviceEnumerator(en))) return nullptr;
     return en;
 }
 
@@ -151,6 +150,7 @@ struct AudioMixerMatrix::Impl {
         std::unique_ptr<InputProcessor> processor;
         std::string error;    // why the last open attempt failed; empty when fine
         bool offline = false; // the failure is "device not connected", not an error
+        bool listed = false;  // its device was in the last endpoint list
         std::chrono::steady_clock::time_point failedAt{};
         int failures = 0; // consecutive failed opens, for the retry back-off
     };
@@ -283,7 +283,8 @@ struct AudioMixerMatrix::Impl {
     std::atomic<int> failOpens{ 0 };
     std::atomic<uint32_t> openDelayMs{ 0 };
     std::atomic<bool> crashDuringSave{ false };
-    // Called before each open of the maintenance pass, without mtx: waits as
+    // Called before each open of the maintenance pass and of an output being
+    // added, without mtx: waits as
     // a slow driver would and says whether this open is to fail.
     bool openFaultInjected()
     {
@@ -436,8 +437,7 @@ struct AudioMixerMatrix::Impl {
     bool ensureEnumerator()
     {
         if (enumerator) return true;
-        HRESULT hr =
-            CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
+        HRESULT hr = createDeviceEnumerator(enumerator);
         return SUCCEEDED(hr);
     }
 

@@ -175,6 +175,9 @@ class ProcessView(View):
             row("LOG FILE", h.log_file)
             for n, p in enumerate(h.problems):
                 row("PROBLEMS" if n == 0 else "", p, tn.warning)
+            if (c := h.last_crash) is not None:
+                when = datetime.fromtimestamp(c.at)
+                row("LAST CRASH", f"{when:%Y-%m-%d %H:%M} · {c.what}", extra=c.report)
         else:
             row("API", "not reachable", tn.error)
         if live.pid:

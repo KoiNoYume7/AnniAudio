@@ -220,9 +220,64 @@ jobs:
             throw "No virtual sound device: the tests that need one did not run."
           }
 
+  soak:
+    name: Half an hour of daily use
+    needs: changed
+    if: needs.changed.outputs.new == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: AnniAudio
+    env:
+      ANNI_ENGINE: ${{ github.workspace }}\AnniAudio\build\bin\Release\anniaudio-engine.exe
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: AnniAudio
+          ref: ${{ env.BRANCH }}
+          submodules: recursive
+          persist-credentials: false
+      # The shared Anni package is expected next to the repo (..\Anni).
+      - uses: actions/checkout@v7
+        with:
+          repository: KoiNoYume7/Anni
+          path: Anni
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: AnniAudio/pyproject.toml
+      - name: Install
+        run: python -m pip install --disable-pip-version-check -e ..\Anni -e .[dev]
+      # RNNoise's trained model is not in its repository. Its name is its checksum.
+      - uses: actions/cache@v6
+        with:
+          path: AnniAudio/engine/third_party/rnnoise/rnnoise_data-*.tar.gz
+          key: rnnoise-model-${{ hashFiles('AnniAudio/engine/third_party/rnnoise/model_version') }}
+      - name: RNNoise model data
+        shell: pwsh
+        run: tools\rnnoise_model.ps1
+      - name: Build
+        run: |
+          cmake -B build -G "Visual Studio 17 2022" -A x64
+          cmake --build build --config Release --parallel --target anniaudio-engine
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      # On test devices: no sound device needed. The number of the run is the seed, so
+      # every night is another one and any of them can be repeated.
+      - name: Daily use
+        run: python tools/soak.py --minutes 30 --seed ${{ github.run_number }} --engine build\bin\Release\anniaudio-engine.exe
+      - name: Random broken input
+        if: always()
+        env:
+          ANNI_RANDOM_SEED: ${{ github.run_number }}
+          ANNI_RANDOM_COUNT: 1000
+        run: python -m pytest tests/api/test_broken_input.py -q
+
   passed:
     name: Remember this commit
-    needs: [changed, mutations, memory]
+    needs: [changed, mutations, memory, soak]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

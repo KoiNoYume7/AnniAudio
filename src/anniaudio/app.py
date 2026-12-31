@@ -70,6 +70,7 @@ class Target:
 VIEW_IDS = tuple(v.id for v in VIEWS)
 #: Health answers missed in a row (every 2 s) before a mixer whose state stream
 #: still runs is shown as not running.
+CRASH_IS_NEWS_S = 120  # said when the engine started this soon after its crash
 HEALTH_MISSES = 3
 
 
@@ -285,7 +286,13 @@ class AnniAudioApp(AnniApp):
         """Say each startup problem once per engine (they repeat in every poll)."""
         if h is None:
             return
-        for p in h.problems:
+        said = list(h.problems)
+        # A crash just before this engine started: that is why it started.
+        if h.last_crash and h.started_at - h.last_crash.at < CRASH_IS_NEWS_S:
+            said.append(
+                f"it crashed and was started again: {h.last_crash.what} (see the Engine tab)"
+            )
+        for p in said:
             key = (h.pid, p)
             if key not in self._announced:
                 self._announced.add(key)

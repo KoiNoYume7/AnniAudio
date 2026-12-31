@@ -106,7 +106,10 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: engine
-          path: AnniAudio/build/bin/Release/*.exe
+          # The .pdb: crash reports name functions and lines.
+          path: |
+            AnniAudio/build/bin/Release/*.exe
+            AnniAudio/build/bin/Release/anniaudio-engine.pdb
           if-no-files-found: error
           retention-days: 3
 
@@ -148,6 +151,9 @@ jobs:
       matrix:
         include:
           - { name: API tests, checks: api }
+          # Again on devices that exist only in the engine: with more than one output
+          # at a time, which the virtual cable cannot do, and with sound to measure.
+          - { name: API tests on test devices, checks: api, test-devices: "1" }
           - { name: TUI tests, checks: tui }
           - { name: GUI and its tests, checks: gui gui-tests }
     defaults:
@@ -156,9 +162,10 @@ jobs:
     env:
       ANNI_ENGINE: ${{ github.workspace }}\AnniAudio\build\bin\Release\anniaudio-engine.exe
       # The virtual cable's recording side has another name than its playback side.
-      ANNI_TEST_CABLE_CAPTURE: CABLE Output (VB-Audio Virtual Cable)
+      ANNI_TEST_CABLE_CAPTURE: ${{ !matrix.test-devices && 'CABLE Output (VB-Audio Virtual Cable)' || '' }}
       # It has two playback sides, but Windows can open only one at a time.
-      ANNI_TESTS_IN_TURN: 1
+      ANNI_TESTS_IN_TURN: ${{ !matrix.test-devices && '1' || '' }}
+      ANNI_TEST_DEVICES: ${{ matrix.test-devices }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -189,6 +196,7 @@ jobs:
       # (VB-CABLE, from its maker's site) on the machine, which is thrown away
       # afterwards. If it fails, the tests that need a device say so on the run's page.
       - name: Virtual sound device
+        if: ${{ !matrix.test-devices }}
         continue-on-error: true
         timeout-minutes: 5
         uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # 2026-12-23

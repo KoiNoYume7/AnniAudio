@@ -166,7 +166,7 @@ RNNoise is the only noise-cancellation backend in the current code. It is skippe
 **HRTF dataset bundled:**
 - MIT KEMAR — default, no restrictions: http://sound.media.mit.edu/resources/KEMAR.html
 
-SOFA files can be loaded via `libmysofa`.
+SOFA files can be loaded via `libmysofa`. A file is read once and shared by all inputs (0.13.14).
 
 **Libraries:**
 - `libmysofa` — reads SOFA format HRTF files, BSD-3-Clause license: https://github.com/hoene/libmysofa
@@ -196,7 +196,7 @@ The server runs a thread pool for HTTP handlers and a dedicated broadcast thread
 
 **Technology:** nlohmann/json — header-only, MIT licensed: https://github.com/nlohmann/json
 
-**Behavior:** `AudioMixerMatrix::load()` reads a mixer preset, `save()` writes it, and `maybeAutosave()` writes `m_autosavePath` after every mutating API call.
+**Behavior:** `AudioMixerMatrix::load()` reads a mixer preset, `save()` writes it, and `maybeAutosave()` writes `m_autosavePath` after every mutating API call. Every file is written through `writeFileSafely()` (`engine/core/safe_file.cpp`): a temporary file, forced onto the disk, then renamed over the old one.
 
 ---
 

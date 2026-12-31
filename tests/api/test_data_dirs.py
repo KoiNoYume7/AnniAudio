@@ -27,6 +27,7 @@ repository (ANNI_ROOT) all pointing into a temporary directory, so the real
 import json
 import os
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -34,7 +35,7 @@ import httpx
 import pytest
 
 from anniaudio.paths import engine_path
-from anniaudio.sandbox import free_port
+from anniaudio.sandbox import SandboxMixer, free_port
 
 
 def run_engine(tmp_path, legacy_root):
@@ -148,3 +149,31 @@ def test_first_run_without_legacy_config_creates_an_empty_one(tmp_path):
     finally:
         stop(proc, base)
     assert (tmp_path / "appdata" / "mixers" / "main.json").exists()
+
+
+@pytest.mark.parametrize("user", ["Jürgen Müller", "日本 Łukasz"])
+def test_a_user_name_with_any_letters(tmp_path, monkeypatch, user):
+    """Windows user names are part of every path the engine uses. Its paths went
+    through Windows' old code page, which has no letters for the second one (and was
+    then read as UTF-8, which broke the first one too)."""
+    home = tmp_path / user
+    home.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(home))
+    config = {
+        "inputs": [],
+        "groups": [{"id": 1, "name": "Größe 日本", "inputIds": [], "outputIds": []}],
+        "outputs": [],
+    }
+    with SandboxMixer(test_devices=True, config=config, keep_dir=True) as sb:
+        with httpx.Client(base_url=sb.base_url, timeout=10) as c:
+            assert c.patch("/api/groups/1", json={"volume": 44}).status_code == 200
+            assert c.post("/api/scenes/save", json={"name": "Night"}).status_code == 201
+            assert c.post("/api/presets/save", json={"path": "für später"}).status_code == 200
+            assert c.post("/api/presets/load", json={"path": "für später"}).status_code == 200
+            assert Path(c.get("/api/health").json()["logFile"]).samefile(sb.log_path)
+        assert sb.stop(timeout=20) == 0
+        assert (sb.scenes_dir / "Night.json").is_file()
+        assert (sb.config_path.parent / "für später.json").is_file()
+        sb.start(fresh=False)
+        s = httpx.get(sb.base_url + "/api/state", timeout=10).json()
+        assert s["groups"][0]["name"] == "Größe 日本" and round(s["groups"][0]["volume"]) == 44

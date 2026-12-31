@@ -17,6 +17,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "AudioMixerMatrixImpl.hpp"
+#include "safe_file.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -28,6 +29,8 @@ namespace {
 constexpr auto kAutosaveDelay = std::chrono::milliseconds(250);
 // After a failed autosave (the file held open by another program), try again.
 constexpr auto kAutosaveRetry = std::chrono::seconds(2);
+
+constexpr int64_t kMaxConfigId = 1'000'000'000; // leaves room for new ones after it
 
 nlohmann::json toJson(const MixerStateSnapshot& s)
 {
@@ -101,19 +104,25 @@ nlohmann::json toJson(const MixerStateSnapshot& s)
     return j;
 }
 
-// Copies the config about to replace <target> (complete, in `written`) to
-// <target>.bak: the copy the engine starts from when the file is broken later
-// (an edit by hand, a disk fault). Made before the rename, so whatever the
-// file holds the copy holds too, even when the engine is killed right after.
-// Best effort: a failed copy only costs that.
-void keepBackupOf(const std::filesystem::path& written, const std::filesystem::path& target)
+// The id of an input or a group in the config; 0 (none) when it is not a number
+// an id can be.
+uint32_t idOf(const nlohmann::json& entry)
 {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    fs::path backup = target;
-    backup += ".bak";
-    fs::copy_file(written, backup, fs::copy_options::overwrite_existing, ec);
-    if (ec) ANNI_LOGD("matrix", "could not keep '%s': %s", backup.string().c_str(), ec.message().c_str());
+    if (!entry.is_object() || !entry.contains("id") || !entry["id"].is_number_integer()) return 0;
+    const auto id = entry["id"].get<int64_t>();
+    return id > 0 && id <= kMaxConfigId ? static_cast<uint32_t>(id) : 0;
+}
+
+void reserveIds(const nlohmann::json& config, const char* list, std::atomic<uint32_t>& next)
+{
+    if (!config.contains(list) || !config[list].is_array()) return;
+    for (const auto& entry : config[list]) next.store(std::max(next.load(), idOf(entry) + 1));
+}
+
+// To -180..180, as the API wants it.
+float wrapAngle(float degrees)
+{
+    return std::isfinite(degrees) ? std::remainder(degrees, 360.0f) : 0.0f;
 }
 
 } // namespace
@@ -127,38 +136,12 @@ bool AudioMixerMatrix::saveSnapshot(const std::string& path, const MixerStateSna
         if (!quiet) ANNI_LOGE("matrix", "save to '%s' failed: %s", path.c_str(), why.c_str());
         return false;
     };
-    // Write to a temp file and rename over the target, so a crash or kill
-    // mid-write can never leave a truncated config behind.
-    namespace fs = std::filesystem;
     try {
-        const fs::path target = utf8Path(path);
-        fs::path tmp = target;
-        tmp += ".tmp";
-        {
-            const std::string text = toJson(s).dump(2);
-            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-            if (!f) return fail("cannot write '" + tmp.string() + "'");
-            if (m_impl->crashDuringSave.exchange(false)) { // test hook
-                f.write(text.data(), static_cast<std::streamsize>(text.size() / 2));
-                f.close();
-                TerminateProcess(GetCurrentProcess(), 0xDEAD);
-            }
-            f << text;
-            f.flush();
-            if (!f) return fail("cannot write '" + tmp.string() + "'");
-        }
-        if (keepBackup) keepBackupOf(tmp, target);
-        // Windows refuses to replace a file another program has open (a test or
-        // a virus scanner reading it): that lasts milliseconds, so try again.
-        std::error_code ec;
-        for (int attempt = 0; attempt < 5; ++attempt) {
-            if (attempt > 0) std::this_thread::sleep_for(std::chrono::milliseconds(20 << attempt));
-            fs::rename(tmp, target, ec);
-            if (!ec) return true;
-        }
-        const std::string why = ec.message();
-        fs::remove(tmp, ec);
-        return fail(why);
+        SafeWriteOptions how;
+        how.keepBackup = keepBackup;
+        how.crashHalfway = m_impl->crashDuringSave.exchange(false); // test hook
+        std::string why;
+        return writeFileSafely(utf8Path(path), toJson(s).dump(2), &why, how) || fail(why);
     } catch (const std::exception& e) {
         return fail(e.what());
     }
@@ -170,9 +153,26 @@ bool AudioMixerMatrix::save(const std::string& path) const
     return saveSnapshot(path, snapshotNoLock());
 }
 
+bool AudioMixerMatrix::loadPreset(const std::string& path)
+{
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    // Who may use the control API is not part of a preset: an old one brought its
+    // old key (or none) back at the next start.
+    const auto port = m_controlPort;
+    const auto address = m_bindAddress;
+    const auto key = m_apiKey;
+    const auto origins = m_allowedOrigins;
+    const bool ok = load(path);
+    m_controlPort = port;
+    m_bindAddress = address;
+    m_apiKey = key;
+    m_allowedOrigins = origins;
+    return ok;
+}
+
 bool AudioMixerMatrix::load(const std::string& path)
 {
-    std::ifstream f(path);
+    std::ifstream f(utf8Path(path));
     if (!f) return false;
 
     nlohmann::json j;
@@ -305,6 +305,10 @@ bool AudioMixerMatrix::load(const std::string& path)
         }
     }
 
+    // An entry without an id gets one that no other entry has, wherever it is.
+    reserveIds(j, "inputs", m_impl->nextInputId);
+    reserveIds(j, "groups", m_impl->nextGroupId);
+
     if (j.contains("inputs") && j["inputs"].is_array()) {
         std::vector<ProcessEntry> procs; // filled on first use
         bool procsLoaded = false;
@@ -320,8 +324,8 @@ bool AudioMixerMatrix::load(const std::string& path)
                 ic.muted = i.value("muted", false);
                 ic.eqPreset = i.value("eqPreset", std::string{});
                 ic.spatial = i.value("spatial", false);
-                ic.azimuth = i.value("azimuth", 0.0f);
-                ic.elevation = i.value("elevation", 0.0f);
+                ic.azimuth = wrapAngle(i.value("azimuth", 0.0f));
+                ic.elevation = std::clamp(wrapAngle(i.value("elevation", 0.0f)), -90.0f, 90.0f);
                 ic.hrtfPath = i.value("hrtfPath", std::string{});
                 if (ic.source.empty()) return;
                 if (ic.name.empty()) ic.name = ic.source;
@@ -345,11 +349,13 @@ bool AudioMixerMatrix::load(const std::string& path)
                         ic.source = exe;
                     }
                 }
-                InputId iid = i.value("id", 0);
-                if (iid == 0)
-                    iid = m_impl->nextInputId.fetch_add(1);
-                else
-                    m_impl->nextInputId.store(std::max(m_impl->nextInputId.load(), (InputId)(iid + 1)));
+                InputId iid = idOf(i);
+                if (iid != 0 && m_impl->inputs.count(iid) != 0) {
+                    ANNI_LOGW("mixer", "config: input '%s' has the same id as '%s'; it gets a new one",
+                              ic.name.c_str(), m_impl->inputs[iid].cfg.name.c_str());
+                    iid = 0;
+                }
+                if (iid == 0) iid = m_impl->nextInputId.fetch_add(1);
                 m_impl->inputs[iid] = { ic, nullptr };
             });
         }
@@ -385,14 +391,27 @@ bool AudioMixerMatrix::load(const std::string& path)
                 }
                 if (gc.color.empty()) gc.color = nextColor();
                 if (gc.name.empty()) return;
-                GroupId gid = g.value("id", 0);
-                if (gid == 0)
-                    gid = m_impl->nextGroupId.fetch_add(1);
-                else
-                    m_impl->nextGroupId.store(std::max(m_impl->nextGroupId.load(), (GroupId)(gid + 1)));
+                GroupId gid = idOf(g);
+                if (gid != 0 && m_impl->groups.count(gid) != 0) {
+                    ANNI_LOGW("mixer", "config: group '%s' has the same id as '%s'; it gets a new one",
+                              gc.name.c_str(), m_impl->groups[gid].name.c_str());
+                    gid = 0;
+                }
+                if (gid == 0) gid = m_impl->nextGroupId.fetch_add(1);
                 m_impl->groups[gid] = std::move(gc);
             });
         }
+    }
+
+    // A group may name an input that is not there (one just skipped, an edit by
+    // hand). Until 0.13.14 the number stayed, and the next input that was added got
+    // it and with it a place in that group.
+    for (auto& kv : m_impl->groups) {
+        const auto gone =
+            std::erase_if(kv.second.inputIds, [this](InputId id) { return m_impl->inputs.count(id) == 0; });
+        if (gone > 0)
+            ANNI_LOGW("mixer", "config: group '%s' names %zu input(s) that do not exist; left out",
+                      kv.second.name.c_str(), gone);
     }
 
     // What was skipped is dropped by the next autosave: keep the file as it

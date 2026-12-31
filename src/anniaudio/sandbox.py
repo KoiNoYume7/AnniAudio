@@ -127,6 +127,7 @@ class SandboxMixer:
         windows_volume: bool = False,
         test_hooks: bool = False,
         api_key: str | None = None,
+        test_devices: bool | None = None,
     ):
         self.exe = Path(exe) if exe else engine_path()
         self.port = port or free_port()
@@ -135,6 +136,11 @@ class SandboxMixer:
         self.windows_volume = windows_volume
         # POST /api/test/* (fault injection); for tests only.
         self.test_hooks = test_hooks
+        # Devices that exist only inside the engine; it sees no real one.
+        # ANNI_TEST_DEVICES=1: for every sandbox that does not say.
+        if test_devices is None:
+            test_devices = os.environ.get("ANNI_TEST_DEVICES") == "1"
+        self.test_devices = test_devices
         # The key in `config`, if it has one: start() and stop() need it too.
         self.headers = {"X-API-Key": api_key} if api_key else {}
         self.dir = Path(tempfile.mkdtemp(prefix="anniaudio-sandbox-"))
@@ -202,6 +208,7 @@ class SandboxMixer:
                 # A sandbox never changes the Windows default devices (0.13.8).
                 "--no-default-changes",
                 *(["--test-hooks"] if self.test_hooks else []),
+                *(["--test-devices"] if self.test_devices else []),
             ],
             # Point the engine's user-data directories at the sandbox so it can
             # never read or write the real %APPDATA% / %LOCALAPPDATA% data.

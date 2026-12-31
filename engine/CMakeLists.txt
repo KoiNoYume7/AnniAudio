@@ -38,6 +38,15 @@ if(MSVC)
     add_compile_options(/MP)
 endif()
 
+# A .pdb next to each program, so a crash report names functions and lines. It
+# changes nothing in the program itself (/OPT keeps it as small as without).
+# /PDBALTPATH: the program names the file only, not the folder it was built in.
+if(MSVC)
+    add_compile_options($<$<CONFIG:Release>:/Z7>)
+    add_link_options($<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF>
+                     $<$<CONFIG:Release>:/OPT:ICF> $<$<CONFIG:Release>:/PDBALTPATH:$<TARGET_PROPERTY:NAME>.pdb>)
+endif()
+
 # --- Extra checks, for CI and by hand; each needs a build folder of its own ---
 option(ANNI_ASAN "Find memory errors while the programs run (AddressSanitizer)" OFF)
 option(ANNI_ANALYZE "Search our own code for mistakes while compiling (/analyze)" OFF)
@@ -146,6 +155,13 @@ function(anni_strict_warnings target)
 endfunction()
 anni_strict_warnings(audio_dsp)
 
+# Our programs talk UTF-8 with Windows (see the file).
+function(anni_utf8 target)
+    if(MSVC)
+        target_sources(${target} PRIVATE ${PROJECT_SOURCE_DIR}/engine/app/utf8.manifest)
+    endif()
+endfunction()
+
 add_subdirectory(core)
 
 # --- Control API (HTTP + SSE + WebSocket on the vendored cpp-httplib) --------
@@ -159,7 +175,8 @@ add_library(audio_server STATIC
     server/OutputRoutes.cpp
     server/SceneRoutes.cpp
     server/SingleCableRoutes.cpp
-    server/MicPathRoutes.cpp)
+    server/MicPathRoutes.cpp
+    server/TestRoutes.cpp)
 target_include_directories(audio_server PUBLIC server)
 target_link_libraries(audio_server PUBLIC audio_core ws2_32)
 # Every file here needs these two large headers; read them once.
@@ -177,6 +194,7 @@ target_include_directories(anniaudio-engine PRIVATE app)
 target_link_libraries(anniaudio-engine PRIVATE audio_server audio_core audio_dsp ole32 avrt)
 target_compile_definitions(anniaudio-engine PRIVATE ANNI_VERSION_STR="${PROJECT_VERSION}")
 anni_strict_warnings(anniaudio-engine)
+anni_utf8(anniaudio-engine)
 
 # --- anniaudioctl: command-line client of the control API -------------------
 add_executable(anniaudioctl cli/anniaudioctl.cpp)
@@ -184,6 +202,7 @@ target_include_directories(anniaudioctl PRIVATE cli)
 target_link_libraries(anniaudioctl PRIVATE ws2_32)
 target_compile_definitions(anniaudioctl PRIVATE ANNI_VERSION_STR="${PROJECT_VERSION}")
 anni_strict_warnings(anniaudioctl)
+anni_utf8(anniaudioctl)
 
 # --- Unit tests (fast, no audio devices) -------------------------------------
 option(ANNI_BUILD_UNIT_TESTS "Build the engine unit tests (engine/tests/unit)" ON)

@@ -164,7 +164,7 @@ private:
     uint32_t captureBufFrames_ = 0;
 
     double srcToProcRatio_ = 1.0;
-    double srcPhaseL_ = 0.0, srcPhaseR_ = 0.0;
+    ConvertState convertL_, convertR_; // L: also the stereo pair without 3D
     uint32_t cvtMax_ = 0;
 
     DspState dsp_;
@@ -303,8 +303,7 @@ bool InputProcessor::Impl::init(const InputProcessorConfig& cfg)
 
     EnsureComInitializedOnThisThread();
 
-    HRESULT hr =
-        CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator_));
+    HRESULT hr = createDeviceEnumerator(enumerator_);
     if (FAILED(hr) || !enumerator_) {
         return fail("CoCreateInstance(MMDeviceEnumerator) failed 0x%08X", (unsigned)hr);
     }
@@ -484,6 +483,7 @@ bool InputProcessor::Impl::openApplicationLoopback(uint32_t pid)
 bool InputProcessor::Impl::setupDsp(const InputProcessorConfig& cfg)
 {
     srcToProcRatio_ = static_cast<double>(kProcessingRate) / static_cast<double>(captureRate_);
+    convertL_ = convertR_ = {};
     cvtMax_ = static_cast<uint32_t>(std::ceil(static_cast<double>(captureBufFrames_) * srcToProcRatio_)) +
               kProcessingChannels;
 
@@ -713,9 +713,9 @@ void InputProcessor::Impl::processPacket()
 
     if (dsp_.spatialL) {
         uint32_t oL = convertBuffer(chL_.data(), frames, 1, resL_.data(), static_cast<uint32_t>(resL_.size()),
-                                    1, srcToProcRatio_, srcPhaseL_);
+                                    1, srcToProcRatio_, convertL_);
         uint32_t oR = convertBuffer(chR_.data(), frames, 1, resR_.data(), static_cast<uint32_t>(resR_.size()),
-                                    1, srcToProcRatio_, srcPhaseR_);
+                                    1, srcToProcRatio_, convertR_);
         const uint32_t outFrames = std::min(oL, oR);
 
         if (spkTmp_.size() < static_cast<size_t>(outFrames) * 2)
@@ -738,7 +738,7 @@ void InputProcessor::Impl::processPacket()
         // Non-spatial: resample the stereo L/R pair directly into mixTmp.
         uint32_t outFrames = convertBuffer(captureTmp_.data(), frames, captureCh_, mixTmp_.data(),
                                            static_cast<uint32_t>(mixTmp_.size() / kProcessingChannels),
-                                           kProcessingChannels, srcToProcRatio_, srcPhaseL_);
+                                           kProcessingChannels, srcToProcRatio_, convertL_);
 
         // convertBuffer zeros extra channels, but for mono it only copies L and zeroes R.
         // Duplicate mono to both channels for a proper stereo feed.

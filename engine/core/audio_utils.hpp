@@ -26,6 +26,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -73,6 +74,10 @@ struct ApplicationInfo {
     float volume = 1.0f;
     bool isSystem = false; // true if process id is 0 (system sounds session)
 };
+
+// Windows' list of audio devices; with --test-devices the test devices instead.
+// Everything in the engine gets its devices from here.
+HRESULT createDeviceEnumerator(ComPtr<IMMDeviceEnumerator>& enumerator);
 
 // Enumerate all active endpoints (render + capture) into EndpointInfo structs.
 // Caller must have called CoInitializeEx on the current thread.
@@ -156,10 +161,16 @@ uint32_t checkedBufferFrames(HRESULT hr, uint32_t frames, uint32_t sampleRate);
 std::string resolveHrtfPath(const std::string& userPath = std::string{});
 
 // Format conversion: src (float) -> dst (float), handling sample-rate
-// mismatch and channel-count mismatch via linear interpolation.
-// phase persists between calls.
+// mismatch and channel-count mismatch via linear interpolation. Returns the
+// frames written. The state carries over from one packet to the next, so a
+// stream sounds the same however it is cut into packets.
+struct ConvertState {
+    static constexpr uint32_t kMaxChannels = 2;
+    double position = 0.0;                  // of the next output frame, in source frames of the next packet
+    std::array<float, kMaxChannels> last{}; // the last source frame of the packet before
+};
 uint32_t convertBuffer(const float* src, uint32_t srcFrames, uint32_t srcCh, float* dst,
-                       uint32_t dstMaxFrames, uint32_t dstCh, double srcToDstRatio, double& phase);
+                       uint32_t dstMaxFrames, uint32_t dstCh, double srcToDstRatio, ConvertState& state);
 
 void pcm16ToFloat(const BYTE* src, size_t sampleCount, float* dst);
 

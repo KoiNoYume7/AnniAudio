@@ -17,6 +17,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "global_hotkeys.hpp"
+#include "audio_utils.hpp"
 #include "log.hpp"
 
 #include <algorithm>
@@ -149,7 +150,7 @@ public:
     bool load(const std::string& path, std::vector<HotkeyConfig>& config)
     {
         config.clear();
-        std::ifstream f(path);
+        std::ifstream f(utf8Path(path));
         if (!f) return false;
 
         nlohmann::json j;

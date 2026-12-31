@@ -545,9 +545,12 @@ class ApiTests(PytestSuite):
             "test_robustness.py",
             "test_streams.py",
         ),
+        # These bring their own devices, which exist only in the engine.
+        "sound": ("test_signals.py", "test_broken_input.py"),
+        "crashes and daily use": ("test_crash_reports.py", "test_soak.py"),
     }
-    slow_parts: tuple[str, ...] = ("cable", "over time")
-    left_out = "the files with cable tests, tests over time, slow tests"
+    slow_parts: tuple[str, ...] = ("cable", "over time", "crashes and daily use")
+    left_out = "the files with cable tests, tests over time and of crashes, slow tests"
 
     def steps(self) -> list[Step] | str:
         from .paths import engine_path

@@ -519,8 +519,7 @@ bool OutputMixer::Impl::init(const std::string& outputHint)
 
     EnsureComInitializedOnThisThread();
 
-    HRESULT hr =
-        CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator_));
+    HRESULT hr = createDeviceEnumerator(enumerator_);
     if (FAILED(hr) || !enumerator_) {
         return fail("CoCreateInstance(MMDeviceEnumerator) failed 0x%08X", (unsigned)hr);
     }

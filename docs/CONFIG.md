@@ -18,6 +18,7 @@ repository's `config/` folder only holds examples and starter files.
 | `%APPDATA%\AnniAudio\gui.json` | GUI settings (volume keys) |
 | `%LOCALAPPDATA%\AnniAudio\logs\mixer.log` | Engine log (rotated) |
 | `%LOCALAPPDATA%\AnniAudio\state\` | Machine-local runtime state |
+| `%LOCALAPPDATA%\AnniAudio\crashes\` | Crash reports, the newest 10 of each program: `.txt` to read, `.dmp` for a debugger. They stay on this PC. A `.dmp` can hold parts of the engine's memory, an `apiKey` included: look before you send one to somebody |
 
 `ANNIAUDIO_CONFIG_DIR` and `ANNIAUDIO_DATA_DIR` override the two roots
 (the test sandbox uses them).
@@ -40,6 +41,10 @@ output, input or group, the mic path or single-cable settings; for example
 The next autosave no longer has it, so the file as it was is first copied to
 `main.json.unreadable.json` next to it, and an error in the log says so.
 
+**Numbers that fit nothing.** An input or group whose `id` is missing, not a whole number
+or out of range gets a new one, and an input id in a group that no input has is left out
+(0.13.14).
+
 **A file that cannot be read at all** (not JSON: an edit by hand gone wrong, a
 disk fault). Every autosave also copies the file it wrote to `main.json.bak`.
 When `main.json` is not readable JSON at startup, the engine copies it to
@@ -52,9 +57,10 @@ This only applies to the file the engine autosaves to; an example config
 Both cases are logged as errors and listed in `problems` of `GET /api/health`
 until the engine restarts, so a client can show that something was replaced.
 
-**Saving.** The engine writes `main.json.tmp` and renames it over `main.json`,
-so a crash or power cut in the middle never leaves a half-written config: the
-last complete save stays.
+**Saving.** The engine writes `main.json.tmp`, has Windows put it on the disk
+(0.13.14) and renames it over `main.json`, so a crash or power cut in the middle
+never leaves a half-written config: the last complete save stays. Scenes and
+presets are saved the same way.
 
 ## Example mixer configs (`config/mixers/`)
 

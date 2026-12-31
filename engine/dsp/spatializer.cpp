@@ -22,6 +22,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <utility>
 
 #include "kiss_fftr.h"
 #include "mysofa.h"
@@ -38,8 +43,45 @@ uint32_t nextPow2(uint32_t n)
 }
 } // namespace
 
+namespace {
+
+using Hrtf = std::shared_ptr<MYSOFA_EASY>;
+
+// Reading a file and preparing it for lookups takes most of a second, and every
+// input needs it twice (left and right), again at each change of its effects. The
+// data never changes, so it is read once and kept: about 3 MB for the usual file.
+Hrtf sharedHrtf(const std::string& path, double sampleRate, int& err)
+{
+    static std::mutex m;
+    struct Loaded {
+        Hrtf hrtf;
+        std::filesystem::file_time_type written;
+    };
+    static std::map<std::pair<std::string, double>, Loaded> loaded;
+    std::lock_guard<std::mutex> lk(m); // held while loading: a second user waits for it
+    auto& [entry, written] = loaded[{ path, sampleRate }];
+    std::error_code ec;
+    const auto now = std::filesystem::last_write_time(path, ec);
+    if (now != written) entry = nullptr; // another file by that name; who has the old one keeps it
+    written = now;
+    if (!entry) {
+        int filterLen = 0;
+        MYSOFA_EASY* easy = mysofa_open(path.c_str(), static_cast<float>(sampleRate), &filterLen, &err);
+        if (easy && (err != MYSOFA_OK || filterLen <= 0)) {
+            mysofa_close(easy);
+            easy = nullptr;
+        }
+        if (easy) entry = Hrtf(easy, mysofa_close); // a failure is tried again next time
+    }
+    return entry;
+}
+
+} // namespace
+
 struct Spatializer::Impl {
-    MYSOFA_EASY* easy = nullptr;
+    Hrtf hrtf;              // shared, only read
+    std::vector<float> fir; // libmysofa writes its result here: one per user
+    MYSOFA_EASY easy{};     // hrtf's data with our own fir
 
     kiss_fftr_cfg fwd = nullptr; // real -> complex, size nfft
     kiss_fftr_cfg inv = nullptr; // complex -> real, size nfft
@@ -68,7 +110,6 @@ struct Spatializer::Impl {
     {
         if (fwd) kiss_fftr_free(fwd);
         if (inv) kiss_fftr_free(inv);
-        if (easy) mysofa_close(easy);
     }
 };
 
@@ -80,18 +121,19 @@ bool Spatializer::loadHrtf(const std::string& sofaPath, double sampleRate, uint3
     ready_ = false;
     if (sampleRate <= 0.0 || maxBlock == 0) return false;
 
-    int filterLen = 0, err = 0;
-    MYSOFA_EASY* easy = mysofa_open(sofaPath.c_str(), static_cast<float>(sampleRate), &filterLen, &err);
-    if (!easy || err != MYSOFA_OK || filterLen <= 0) {
+    int err = 0;
+    Hrtf hrtf = sharedHrtf(sofaPath, sampleRate, err);
+    if (!hrtf) {
         std::fprintf(stderr, "[spatializer] mysofa_open('%s') failed: err=%d\n", sofaPath.c_str(), err);
-        if (easy) mysofa_close(easy);
         return false;
     }
 
     auto& I = *p_;
-    if (I.easy) mysofa_close(I.easy);
-    I.easy = easy;
-    I.irLen = static_cast<uint32_t>(filterLen);
+    I.hrtf = std::move(hrtf);
+    I.fir.assign(static_cast<size_t>(I.hrtf->hrtf->N) * I.hrtf->hrtf->R, 0.0f);
+    I.easy = *I.hrtf;
+    I.easy.fir = I.fir.data();
+    I.irLen = I.hrtf->hrtf->N;
     // Onset-delay headroom: libmysofa may return a per-ear delay separate from the
     // IR taps (this is the broadband ITD). Reserve ~2 ms so we can place the IR at
     // that offset and reproduce the interaural time difference.
@@ -154,7 +196,7 @@ void Spatializer::setDirection(float azimuthDeg, float elevationDeg)
     mysofa_s2c(coord);
 
     float delayL = 0.0f, delayR = 0.0f;
-    mysofa_getfilter_float(I.easy, coord[0], coord[1], coord[2], I.irL.data(), I.irR.data(), &delayL,
+    mysofa_getfilter_float(&I.easy, coord[0], coord[1], coord[2], I.irL.data(), I.irR.data(), &delayL,
                            &delayR);
 
     // Place each ear's IR at its (clamped, integer) onset delay so the interaural

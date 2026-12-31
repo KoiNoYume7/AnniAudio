@@ -211,6 +211,7 @@ struct MixerControlServer::Impl {
     void registerSingleCableRoutes();
     nlohmann::json singleCableJson();
     void registerMicPathRoutes();
+    void registerTestRoutes();
     nlohmann::json micPathJson();
 };
 

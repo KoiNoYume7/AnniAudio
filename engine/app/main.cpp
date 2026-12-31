@@ -138,6 +138,8 @@ int main(int argc, char* argv[])
                 opt.defaultChanges = false;
             } else if (al == "--test-hooks") {
                 opt.testHooks = true;
+            } else if (al == "--test-devices") {
+                opt.testDevices = opt.testHooks = true;
             } else if (!al.empty() && al[0] == '-') {
                 std::fprintf(stderr, "Unknown option: %s\n", a.c_str());
                 printMixerUsage();
@@ -192,7 +194,13 @@ int main(int argc, char* argv[])
                 opt.mixerArgs.push_back(v);
             } else {
                 if (al == "--headless") headless = true;
+                if (al == "--test-devices") opt.testDevices = true;
                 opt.mixerArgs.push_back(a);
+                if (al == "--log-file" && hasValue) {
+                    opt.mixerArgs.push_back(argv[++i]);
+                } else if (!al.empty() && al[0] != '-' && opt.configPath.empty()) {
+                    opt.configPath = a;
+                }
             }
         }
         if (!headless) opt.mixerArgs.push_back("--headless");

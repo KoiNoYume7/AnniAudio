@@ -27,7 +27,10 @@
 #include <mysofa.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <thread>
 #include <vector>
 
 using anniaudio::dsp::Spatializer;
@@ -155,4 +158,40 @@ TEST_CASE("3d: the near ear hears it louder and first")
     CHECK(arrival(fromRight.right) < arrival(fromRight.left));
 
     CHECK(std::fabs(louderLeft(click(sp, 0.0f))) < 3.0);
+}
+
+TEST_CASE("3d: the file is read once for everyone")
+{
+    // Reading it takes most of a second: until 0.13.14 every input did so twice.
+    const auto start = std::chrono::steady_clock::now();
+    std::vector<Spatializer> many(30);
+    for (auto& sp : many) REQUIRE(sp.loadHrtf(ANNI_HRTF_FILE, kRate, kMaxBlock));
+    const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+    CHECK(took.count() < 6.0);
+
+    Spatializer none;
+    CHECK(!none.loadHrtf("no such file.sofa", kRate, kMaxBlock));
+    CHECK(!none.loadHrtf("no such file.sofa", kRate, kMaxBlock));
+}
+
+TEST_CASE("3d: two inputs that turn at the same time do not disturb each other")
+{
+    Spatializer a, b;
+    REQUIRE(a.loadHrtf(ANNI_HRTF_FILE, kRate, kMaxBlock));
+    REQUIRE(b.loadHrtf(ANNI_HRTF_FILE, kRate, kMaxBlock));
+    // Between two measured directions: only there is the response worked out.
+    const auto want = click(a, 92.3f);
+    std::atomic<bool> done{ false };
+    std::thread other([&] {
+        while (!done) b.setDirection(-41.7f, 3.0f);
+    });
+    double worst = 0;
+    for (int i = 0; i < 3000; ++i) {
+        const auto got = click(a, 92.3f);
+        worst = std::max(
+            { worst, largestDifference(got.left, want.left), largestDifference(got.right, want.right) });
+    }
+    done = true;
+    other.join();
+    CHECK(worst < 1e-6);
 }

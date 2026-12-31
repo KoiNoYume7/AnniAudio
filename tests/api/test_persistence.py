@@ -165,3 +165,75 @@ def test_an_output_without_a_group_stays_closed_after_a_start(render_device):
             s = httpx.get(sb.base_url + "/api/state", timeout=10).json()
             o = find(s["outputs"], name=render_device)
             assert o["status"] == status and o["muted"], o
+
+
+def test_a_preset_in_a_new_folder(api, sandbox):
+    """'tour/friday' gave a server error when there was no folder 'tour'."""
+    assert api.post("/api/presets/save", json={"path": "tour/friday"}).status_code == 200
+    assert (sandbox.config_path.parent / "tour" / "friday.json").is_file()
+    assert api.post("/api/presets/load", json={"path": "tour/friday"}).status_code == 200
+    for bad in ("a:b", "what?", "x" * 300, "tour/../../out", "C:x", "/x"):
+        r = api.post("/api/presets/save", json={"path": bad})
+        assert r.status_code == 400 and "relative path" in r.json()["error"], (bad[:20], r.text)
+
+
+def test_a_preset_leaves_the_api_key_alone(api, sandbox):
+    """A preset holds the whole config it was saved from. Loading it is about the
+    sound: who may use the control API stays as it is."""
+    preset = sandbox.config_path.parent / "old.json"
+    preset.write_text(
+        json.dumps(
+            {
+                "apiKey": "an old key",
+                "bindAddress": "0.0.0.0",
+                "allowedOrigins": ["https://old.example"],
+                "controlPort": 1234,
+                "inputs": [],
+                "groups": [{"id": 1, "name": "From the preset"}],
+                "outputs": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert api.post("/api/presets/load", json={"path": "old"}).status_code == 200
+    saved = read_config(sandbox)
+    assert [g["name"] for g in saved["groups"]] == ["From the preset"]
+    assert not saved.get("apiKey") and not saved.get("allowedOrigins")
+    assert saved.get("bindAddress", "127.0.0.1") == "127.0.0.1"
+    assert saved["controlPort"] != 1234
+
+
+def test_a_group_forgets_inputs_the_config_does_not_have(api, sandbox):
+    """An unreadable input is left out; its group kept the number, and the next input
+    that was added got it: a new microphone joined a group nobody put it in."""
+    preset = sandbox.config_path.parent / "gap.json"
+    preset.write_text(
+        json.dumps(
+            {
+                "inputs": [
+                    {"name": "No number", "source": "zz one"},
+                    {"id": 1, "name": "One", "source": "zz two", "azimuth": 700},
+                    {"id": 2, "name": "Unreadable", "source": "zz three", "volume": "loud"},
+                    {"id": -4, "name": "Odd number", "source": "zz four"},
+                    {"id": 1, "name": "Copied by hand", "source": "zz five"},
+                ],
+                "groups": [
+                    {"id": 1, "name": "G", "inputIds": [1, 2, 77]},
+                    {"name": "H"},
+                    {"id": 1, "name": "Copied"},
+                ],
+                "outputs": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert api.post("/api/presets/load", json={"path": "gap"}).status_code == 200
+    s = state(api)
+    assert {i["name"] for i in s["inputs"]} == {"No number", "One", "Odd number", "Copied by hand"}
+    assert find(s["inputs"], name="One")["azimuth"] == pytest.approx(-20)
+    assert {g["name"] for g in s["groups"]} == {"G", "H", "Copied"}
+    assert find(s["groups"], name="G")["inputIds"] == [1]
+    new = [
+        api.post("/api/inputs", json={"name": n, "source": f"zz {n}"}).json()["id"] for n in "ab"
+    ]
+    assert find(state(api)["groups"], name="G")["inputIds"] == [1], new

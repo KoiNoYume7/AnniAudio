@@ -71,17 +71,17 @@ sound. A nicer structure, a faster this or a better that goes to `IDEAS.md`.
 | # | Finding | How sure | Version |
 |---|---|---|---|
 | R1 | One stuck WebSocket client can delay the state for all others: the broadcast sends while holding the client list's lock | read | 0.13.11, done |
-| R2 | A crash leaves no trace of its cause: no crash dump, only an exit code in `watchdog.log`. (That log shows no real crash so far, only the two restarts caused by profiling on 2026-12-22) | read | 0.13.14 |
-| R3 | The config is not forced onto the disk before it replaces the old one, so a power cut can lose the last save. The `.bak` limits the damage | read | 0.13.14 |
-| R4 | No long-running test. Slow memory growth or a rare lock-up would only show in daily use | read | 0.13.14 |
-| R5 | No test plays a real signal through a whole engine; they play silence. The mixing path alone is tested with signals | read | 0.13.14 |
-| R6 | Two holes listed in `TESTING.md`: slow device opens outside the maintenance pass, and a change made while the engine stops | read | 0.13.14 |
+| R2 | A crash leaves no trace of its cause: no crash dump, only an exit code in `watchdog.log`. (That log shows no real crash so far, only the two restarts caused by profiling on 2026-12-22) | read | 0.13.14, done |
+| R3 | The config is not forced onto the disk before it replaces the old one, so a power cut can lose the last save. The `.bak` limits the damage | read | 0.13.14, done |
+| R4 | No long-running test. Slow memory growth or a rare lock-up would only show in daily use | read | 0.13.14, done |
+| R5 | No test plays a real signal through a whole engine; they play silence. The mixing path alone is tested with signals | read | 0.13.14, done |
+| R6 | Two holes listed in `TESTING.md`: slow device opens outside the maintenance pass, and a change made while the engine stops | read | 0.13.14, done |
 | R7 | One recursive lock guards the whole mixer. It works and has written rules, so it stays; the split in 0.13.16 must not change who holds it when | read | keep |
 | R8 | Test and sandbox runs that are cut off leave folders in `%TEMP%` (about 20 there now) | tried | 0.13.15 |
 | R9 | **The DSP check is not testing the current code.** It runs `poc_eq`, `poc_rnnoise` and `poc_hrtf` as built on 2026-07-27; no check rebuilds them, and the sound code changed since (last in 0.10.1). Its green result means nothing at the moment. Found while fixing it: `poc_eq` tested its own copy of the EQ and `poc_rnnoise` only the library, so rebuilding was not enough; real tests of the engine's code replace them | tried | 0.13.11, done |
-| R10 | The watchdog does not know an `apiKey` that is only in the config (it takes one only from `--api-key`). The engine counts as alive, but if it crashes the watchdog has no plan for the default device, and it cannot stop the engine cleanly | read | 0.13.14 |
-| R11 | Found by the review of 0.13.11: single bad inputs ended the whole engine (`/%FF` with a log stream open, a deeply nested request, a wrong type in `hotkeys.json` or `app-rules.json`). Lesson for 0.13.14 and 0.13.15: feed the routes and config files random broken input as a regular test | tried | 0.13.11, done; random input test: 0.13.14 |
-| R12 | Two texts that point the wrong way (seen on the live mixer with 0.13.11): the watchdog logs "the default output was changed while the engine was down; leaving it" when the engine itself had already taken the cable back; and the sound test says "turn the volume up" when the mic gives only silence (switched off by a key or a privacy setting) | tried | 0.13.14 |
+| R10 | The watchdog does not know an `apiKey` that is only in the config (it takes one only from `--api-key`). The engine counts as alive, but if it crashes the watchdog has no plan for the default device, and it cannot stop the engine cleanly | read | 0.13.14, done |
+| R11 | Found by the review of 0.13.11: single bad inputs ended the whole engine (`/%FF` with a log stream open, a deeply nested request, a wrong type in `hotkeys.json` or `app-rules.json`). Lesson for 0.13.14 and 0.13.15: feed the routes and config files random broken input as a regular test | tried | 0.13.11, done; random input test: 0.13.14, done |
+| R12 | Two texts that point the wrong way (seen on the live mixer with 0.13.11): the watchdog logs "the default output was changed while the engine was down; leaving it" when the engine itself had already taken the cable back; and the sound test says "turn the volume up" when the mic gives only silence (switched off by a key or a privacy setting) | tried | 0.13.14, done |
 
 Microsoft's code analyzer ran over the audio core and the DSP code and found nothing
 serious (a few ignored return values, fixed). Since 0.13.13 it covers all of our C++ code
@@ -131,7 +131,7 @@ silence, speech, start and stop. The order is Q3, Q1, Q4, Q5, Q2.
 | K3 | Not in CI: the mutation check, the Loupedeck plugin (the DSP tests are since 0.13.11) | read | 0.13.13, done: mutations in the night run, the plugin against a stand-in for Logi's library |
 | K4 | Everything runs in one long job. Nothing is kept between runs except Python packages, so every run builds from zero: 8:29 on v0.13.10, of which the engine build is 3:34, the tests 2:26 and the GUI build 0:57 | measured | 0.13.13, done: seven jobs |
 | K5 | No code analyzer, no memory checker (ASan), no security scan (CodeQL), no updates for the actions and packages (Dependabot) | read | 0.13.13, done |
-| K6 | Nothing runs at night: no long-running test, no full mutation check | read | the night run: 0.13.13, done (`dev` is the default branch since 2026-12-30, from which GitHub starts it). Long-running tests: 0.13.14 |
+| K6 | Nothing runs at night: no long-running test, no full mutation check | read | the night run: 0.13.13, done (`dev` is the default branch since 2026-12-30, from which GitHub starts it). Long-running tests: 0.13.14, done |
 | K7 | `main` is not protected: it can be changed without a green CI. All work is on `dev`, 126 commits ahead of `main` | measured | open: needs the user (GitHub settings) |
 
 How K1 can be solved, in the order to try:

@@ -19,6 +19,7 @@
 #include "audio_utils.hpp"
 #include "log.hpp"
 #include "process_utils.hpp"
+#include "test_devices.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -60,6 +61,16 @@ std::wstring utf8ToWide(const std::string& s)
     std::wstring w(n - 1, L'\0');
     MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
     return w;
+}
+
+HRESULT createDeviceEnumerator(ComPtr<IMMDeviceEnumerator>& enumerator)
+{
+    if (testdevices::enabled()) {
+        enumerator = testdevices::enumerator();
+        return S_OK;
+    }
+    return CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                            IID_PPV_ARGS(enumerator.ReleaseAndGetAddressOf()));
 }
 
 std::string friendlyName(IMMDevice* dev)
@@ -491,29 +502,40 @@ uint32_t checkedBufferFrames(HRESULT hr, uint32_t frames, uint32_t sampleRate)
 }
 
 uint32_t convertBuffer(const float* src, uint32_t srcFrames, uint32_t srcCh, float* dst,
-                       uint32_t dstMaxFrames, uint32_t dstCh, double srcToDstRatio, double& phase)
+                       uint32_t dstMaxFrames, uint32_t dstCh, double srcToDstRatio, ConvertState& state)
 {
-    uint32_t dstFrame = 0;
-    while (dstFrame < dstMaxFrames) {
-        auto idx0 = static_cast<uint32_t>(phase);
-        double frac = phase - idx0;
-        uint32_t idx1 = std::min(idx0 + 1, srcFrames - 1);
-
-        if (idx0 >= srcFrames) break;
-
-        uint32_t chsToCopy = std::min(srcCh, dstCh);
-        for (uint32_t c = 0; c < chsToCopy; ++c) {
-            float s0 = src[idx0 * srcCh + c];
-            float s1 = src[idx1 * srcCh + c];
-            dst[dstFrame * dstCh + c] = s0 + static_cast<float>(frac) * (s1 - s0);
-        }
-        for (uint32_t c = chsToCopy; c < dstCh; ++c) dst[dstFrame * dstCh + c] = 0.0f;
-
-        phase += 1.0 / srcToDstRatio;
-        ++dstFrame;
+    const uint32_t shared = std::min({ srcCh, dstCh, ConvertState::kMaxChannels });
+    const auto put = [&](uint32_t frame, auto&& sample) {
+        for (uint32_t c = 0; c < dstCh; ++c) dst[frame * dstCh + c] = c < shared ? sample(c) : 0.0f;
+    };
+    if (srcToDstRatio == 1.0) {
+        const uint32_t n = std::min(srcFrames, dstMaxFrames);
+        for (uint32_t f = 0; f < n; ++f) put(f, [&](uint32_t c) { return src[f * srcCh + c]; });
+        return n;
     }
-    phase = std::max(0.0, phase - srcFrames);
-    return dstFrame;
+    // Each output frame lies between two source frames. The last source frame
+    // of a packet waits for the first of the next one: position -1 is the frame
+    // kept from the packet before. (Until 0.13.14 it was used twice instead,
+    // which clicked once per packet.)
+    uint32_t n = 0;
+    for (; n < dstMaxFrames; ++n) {
+        const double floor = std::floor(state.position);
+        const auto i = static_cast<int64_t>(floor);
+        if (i + 1 >= static_cast<int64_t>(srcFrames)) break;
+        const auto frac = static_cast<float>(state.position - floor);
+        put(n, [&](uint32_t c) {
+            const float s0 = i < 0 ? state.last[c] : src[static_cast<size_t>(i) * srcCh + c];
+            const float s1 = src[static_cast<size_t>(i + 1) * srcCh + c];
+            return s0 + frac * (s1 - s0);
+        });
+        state.position += 1.0 / srcToDstRatio;
+    }
+    if (srcFrames > 0) {
+        for (uint32_t c = 0; c < shared; ++c)
+            state.last[c] = src[static_cast<size_t>(srcFrames - 1) * srcCh + c];
+        state.position = std::max(-1.0, state.position - srcFrames);
+    }
+    return n;
 }
 
 void pcm16ToFloat(const BYTE* src, size_t sampleCount, float* dst)
@@ -821,6 +843,11 @@ std::string hex32(HRESULT hr)
 
 bool setDefaultEndpoint(const std::string& deviceId, std::string* error)
 {
+    if (testdevices::enabled()) { // never the real one
+        if (testdevices::setDefault(deviceId)) return true;
+        if (error) *error = "no such test device";
+        return false;
+    }
     ComPtr<IPolicyConfig> pc;
     HRESULT hr = CoCreateInstance(CLSID_PolicyConfigClient, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&pc));
     if (FAILED(hr) || !pc) {

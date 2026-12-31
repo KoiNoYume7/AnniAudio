@@ -16,6 +16,58 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.14] - unreleased
+
+The safety net: when something goes wrong, it leaves a trace, loses nothing and is
+more likely to be found before you meet it. The new tests found seven bugs on their way.
+
+### Added
+- **Crash reports.** When the engine or its watchdog crashes, it writes what happened and
+  where into `%LOCALAPPDATA%\AnniAudio\crashes`: a text to read and a `.dmp` file for a
+  debugger. The TUI says so when the engine is back, and its Engine view shows the last
+  one. Nothing is sent anywhere.
+- **Tests with real sound, in silence.** `--test-devices` gives an engine speakers,
+  headphones, a cable and microphones that exist only inside it. Tests now play a tone
+  through the whole mixer and measure what arrives: level, mute, mono, two inputs at
+  once, a device at 44.1 kHz, clocks that drift, an unplugged device.
+- **A long-running test**, `python tools/soak.py`: a day of use in minutes, by chance,
+  after which the sound, memory and settings must be as they were. A short one runs with
+  every full check, half an hour every night.
+- **Random broken input** for the control API and all config files; every night another set.
+- CI runs the API tests a second time on the test devices, so the tests that need two
+  outputs run there too.
+
+### Changed
+- **Saving survives a power cut.** The config, scenes and the watchdog's note are forced
+  onto the disk before they replace the old file.
+- **Changing effects with 3D on takes a moment instead of 1.5 seconds** (only the
+  first use after a start still takes about one). The file with the 3D data was read twice
+  for every input, again at every change of its effects; now once for all.
+- The watchdog reads the API key from the config. With a key only there, it could not stop
+  the engine cleanly or help the Windows default output after a crash. It says so when it has
+  no key that fits.
+- The names of presets may not contain characters Windows does not allow in file names.
+
+### Fixed
+- **The engine did not start for a Windows user whose name has letters like "ü" or "日"**
+  in it.
+- **A microphone or app that does not run at 48 kHz clicked quietly about 100 times a second.**
+  Each packet was converted on its own, with a jump to the next one.
+- **A microphone that was plugged in again stayed silent for up to a minute.** It waited for
+  the engine's next try; now it is used within two seconds, as headphones already were.
+  If its driver needs a moment longer, the next try follows after 5 seconds, for both.
+- **Loading a preset replaced the API key**, the network address and the allowed web pages
+  with those in the preset, or removed them.
+- A group in a config could name an input that no longer exists; the next input that was
+  added then joined that group.
+- Of two inputs or groups with the same number in a config (copied by hand, or one without a
+  number), one disappeared without a word. Now the second gets a new number.
+- Saving a preset into a new folder failed.
+- The watchdog said "the default output was changed while the engine was down" when the
+  engine itself had already put it right.
+- The sound test asked to turn the volume up when the microphone records nothing at all.
+  It now says that the microphone is muted or blocked.
+
 ## [0.13.13] - unreleased
 
 The checks: a quick one for daily work, and a CI that says what it did not check. The

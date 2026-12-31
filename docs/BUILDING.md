@@ -80,7 +80,8 @@ cable) is replaced by a real device; it comes back when the mixer starts.
 
 `mixer` options: `--port` (default 8850), `--headless` (no console; stop it with
 `POST /api/shutdown`), `--log-file`, `--log-level`, `--no-windows-volume` (outputs
-keep their own volume instead of following the Windows volume; sandboxes use it).
+keep their own volume instead of following the Windows volume; sandboxes use it),
+`--test-devices` (only devices that exist inside the engine; see `docs/TESTING.md`).
 
 `watch` runs `mixer` (always `--headless`, the other options passed on) and keeps it
 running: a crash, or no answer on `/api/health` for 15 s, restarts it after 1 s
@@ -98,6 +99,13 @@ so a reboot in between is fine. `--no-fallback` leaves the defaults alone (the
 tests use it); the watchdog logs to `%LOCALAPPDATA%\AnniAudio\logs\watchdog.log`
 (`--watch-log`). `start-mixer.bat`, `install-autostart.bat` and the TUI's Engine
 view run the mixer this way on `%APPDATA%\AnniAudio\mixers\main.json`.
+
+### Crash reports
+
+The engine and the watchdog write a report when they crash
+(`%LOCALAPPDATA%\AnniAudio\crashes`, the newest 10 of each). The text names our functions
+and lines only while the `.pdb` that was built with the `.exe` is beside it. For the
+whole picture, open the `.dmp` in Visual Studio with that `.exe` and `.pdb`.
 
 ### POCs and manual harnesses
 
@@ -216,16 +224,18 @@ Windows machines, as jobs that run at the same time:
 | Engine | builds everything, runs the unit and DSP tests, hands the programs to the test jobs |
 | Code analyzer | builds with Microsoft's `/analyze`; a finding in our own code fails |
 | Loupedeck plugin | builds it against a stand-in for Logi's `PluginApi.dll` (`integrations/loupedeck/stub`) |
+| API tests on test devices | `check api` again with `ANNI_TEST_DEVICES=1`: no sound device, two outputs at once |
 | API tests, TUI tests, GUI and its tests | `check api`, `check tui`, `check gui gui-tests` on the engine from the Engine job |
 
-Each test job installs a virtual sound device first (VB-CABLE; GitHub's machines have
-none) and lists on the run's page (Actions, the run, Summary) what did not run and why.
+The other test jobs install a virtual sound device first (VB-CABLE; GitHub's machines have
+none), and every job lists on the run's page (Actions, the run, Summary) what did not run and why.
 The cable can play only one output at a time, so the tests run one after another there
-(`ANNI_TESTS_IN_TURN`), and those that need two outputs at once are listed as not run.
+(`ANNI_TESTS_IN_TURN`), and those that need two outputs at once run only on the test
+devices.
 
 | Other workflow | When | What |
 |---|---|---|
-| `nightly.yml` | at night, or by hand | the mutation check, the tests on an engine that reports memory errors, security notices for the bundled libraries |
+| `nightly.yml` | at night, or by hand | the mutation check, the tests on an engine that reports memory errors, half an hour of daily use, more random broken input, security notices for the bundled libraries |
 | `codeql.yml` | every push, and Mondays | GitHub's security scan; findings in the Security tab |
 | `dependabot.yml` | monthly | proposes updates of packages and actions as pull requests against `dev` |
 

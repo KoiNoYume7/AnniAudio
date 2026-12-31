@@ -24,6 +24,7 @@ works against an older mixer build that lacks e.g. input status.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -479,6 +480,15 @@ class LogEntry:
 
 
 @dataclass(frozen=True)
+class Crash:
+    """The newest crash report of an earlier run (0.13.14)."""
+
+    at: int = 0  # Unix time
+    what: str = ""
+    report: str = ""  # the .txt; the .dmp for a debugger is beside it
+
+
+@dataclass(frozen=True)
 class Health:
     version: str = ""
     pid: int = 0
@@ -488,9 +498,16 @@ class Health:
     log_seq: int = 0
     # What went wrong at startup and was worked around (a config replaced).
     problems: tuple[str, ...] = ()
+    last_crash: Crash | None = None
+
+    @property
+    def started_at(self) -> float:
+        """Unix time of the engine's start."""
+        return time.time() - self.uptime_sec
 
     @classmethod
     def from_json(cls, j: dict[str, Any]) -> Health:
+        crash = j.get("lastCrash")
         return cls(
             version=j.get("version", ""),
             pid=int(j.get("pid", 0)),
@@ -499,4 +516,9 @@ class Health:
             log_file=j.get("logFile", ""),
             log_seq=int(j.get("logSeq", 0)),
             problems=tuple(str(p) for p in j.get("problems") or ()),
+            last_crash=Crash(
+                int(crash.get("at", 0)), str(crash.get("what", "")), str(crash.get("report", ""))
+            )
+            if crash
+            else None,
         )

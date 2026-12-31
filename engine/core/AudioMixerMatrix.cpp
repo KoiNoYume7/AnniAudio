@@ -68,6 +68,7 @@ bool AudioMixerMatrix::addOutput(const std::string& outputHint, std::string* err
         std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
         device = m_impl->deviceFor(outputHint);
     }
+    if (m_impl->openFaultInjected()) out->failNextInit("failed by a test hook");
     if (!out->init(device)) {
         if (error) *error = isAuto ? "no headphones or speakers are connected" : out->lastError();
         return false;

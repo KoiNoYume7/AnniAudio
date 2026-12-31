@@ -24,6 +24,7 @@ mixer on 8850 is never contacted.
 
 import asyncio
 import contextlib
+import time
 
 import pytest
 from helpers import focus, until
@@ -828,3 +829,25 @@ def test_input_level_from_json():
     i = Input.from_json({"id": 1, "volume": 35, "muted": True})
     assert i.volume == 35 and i.muted
     assert Input.from_json({"id": 2}).volume == 100
+
+
+@pytest.mark.parametrize(("up", "news"), [(5, True), (100_000, False)])
+async def test_a_crash_is_said_when_it_was_just_now(monkeypatch, up, news):
+    """The engine is running again: only the report tells that it crashed (0.13.14)."""
+    from anniaudio.models import Health
+
+    crash = {"at": int(time.time()) - 60, "what": "access violation", "report": "C:/x/1.txt"}
+    h = Health.from_json({"pid": 7, "uptimeSec": up, "lastCrash": crash})
+    assert h.last_crash and h.last_crash.report == "C:/x/1.txt"
+    assert Health.from_json({"pid": 7}).last_crash is None  # engines before 0.13.14
+    assert Health.from_json({"pid": 7, "lastCrash": None}).last_crash is None
+    if not news:  # it crashed long before this engine started
+        old = {**crash, "at": int(time.time()) - up - 3600}
+        h = Health.from_json({"pid": 7, "uptimeSec": up, "lastCrash": old})
+    said: list[str] = []
+    app = AnniAudioApp(port=1, label="nobody")
+    monkeypatch.setattr(app, "notify", lambda message, **_: said.append(message))
+    app.announce_problems(h)
+    app.announce_problems(h)  # every poll brings it again
+    assert len(said) == news
+    assert all("access violation" in s for s in said)

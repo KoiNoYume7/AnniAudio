@@ -257,6 +257,7 @@ void AudioMixerMatrix::maintainDevices()
             });
             const bool arrived = listed && !p.listed; // once, when it appears
             p.listed = listed;
+            if (arrived) p.failures = 0; // may need a second try soon: a driver still setting up
             if (!arrived && !Impl::retryDue(p.failedAt, p.failures)) continue;
             OutputJob job;
             job.name = kv.first;
@@ -267,10 +268,17 @@ void AudioMixerMatrix::maintainDevices()
         }
 
         // Inputs that are due and that a route wants.
-        for (const auto& kv : m_impl->inputs) {
-            const auto& e = kv.second;
-            if (e.processor || e.error.empty() || !Impl::retryDue(e.failedAt, e.failures)) continue;
-            if (!m_impl->inputWantedLocked(kv.first)) continue;
+        for (auto& kv : m_impl->inputs) {
+            auto& e = kv.second;
+            if (e.processor || e.error.empty() || !m_impl->inputWantedLocked(kv.first)) continue;
+            // As for the outputs: one that has just appeared is tried at once.
+            const bool listed = std::any_of(eps.begin(), eps.end(), [&](const EndpointInfo& ep) {
+                return sameNameCi(ep.name, e.cfg.source);
+            });
+            const bool arrived = listed && !e.listed;
+            e.listed = listed;
+            if (arrived) e.failures = 0;
+            if (!arrived && !Impl::retryDue(e.failedAt, e.failures)) continue;
             InputJob job;
             job.id = kv.first;
             job.cfg = e.cfg;
