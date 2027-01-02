@@ -61,9 +61,8 @@ bool AudioMixerMatrix::setMicPath(const MicPathConfig& cfg, std::string* error)
             std::string name = findName(next.output);
             if (name.empty()) {
                 std::string why;
-                if (!addOutputLocked(next.output, &why))
-                    return fail(why.empty() ? "could not open the cable" : why);
-                name = findName(next.output);
+                name = addOutputLocked(next.output, &why);
+                if (name.empty()) return fail(why.empty() ? "could not open the cable" : why);
                 if (auto* m = m_impl->findOutputMixer(name)) m_impl->applyOutputSettings(name, *m);
             }
             next.output = name;

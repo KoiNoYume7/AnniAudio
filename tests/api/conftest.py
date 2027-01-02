@@ -31,9 +31,10 @@ import subprocess
 
 import httpx
 import pytest
-from helpers import no_device, one_device, test_cable
+from helpers import no_device, test_cable
 
 from anniaudio.paths import engine_path
+from anniaudio.sandbox import one_device
 
 
 def reset(client: httpx.Client) -> None:

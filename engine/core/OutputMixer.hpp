@@ -52,6 +52,7 @@ public:
     bool running() const;
 
     // True once the endpoint disappeared (unplugged/disabled). Re-init to retry.
+    bool isOpen() const; // false before init(), and after one that failed
     bool deviceLost() const;
 
     // Human-readable reason the last init()/start() failed, empty on success.
@@ -78,6 +79,10 @@ public:
     // Tests only: the next init() fails with this reason, as a device that is
     // connected but cannot be opened does.
     void failNextInit(const std::string& reason);
+    // Tests only: every output waits this long before each mix, so that a change of
+    // the routes lands in the middle of one, and reports a bus that was taken off
+    // but still has inputs.
+    static void slowMixForTests(uint32_t ms);
 
     // The output's level and mute. While the output follows the Windows volume
     // (see setWindowsVolumeLinked) these read and set the device's Windows

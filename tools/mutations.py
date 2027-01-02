@@ -998,4 +998,102 @@ MUTATIONS: list[Mutation] = [
         tests=("tests/api/test_data_dirs.py", "-k", "example_config"),
         caught_by=("the_example_config_loads",),
     ),
+    Mutation(
+        id="reopen-failure-forgotten",
+        bug="up to 0.13.15: an output that could not be opened again stays silent and looks fine",
+        file="engine/core/AudioMixerMatrixImpl.hpp",
+        find="            if (out.isOpen()) {\n",
+        replace="            if (out.isOpen() || !out.isOpen()) {\n",
+        tests=("tests/api/test_signals.py", "-k", "reopened"),
+        caught_by=("cannot_be_reopened_comes_back", "unplugged_while_it_is_reopened"),
+    ),
+    Mutation(
+        id="group-keeps-gone-outputs",
+        bug="up to 0.13.15: a group that names an output that is gone cannot be routed any more",
+        file="engine/core/AudioMixerMatrix_config.cpp",
+        find="""            if (m_impl->outputs.count(name) || m_impl->pendingOutputs.count(name)) return false;
+""",
+        replace="""            if (!name.empty()) return false;
+""",
+        tests=("tests/api/test_persistence.py", "-k", "forgets_outputs"),
+        caught_by=("test_a_group_forgets_outputs_the_config_does_not_have",),
+    ),
+    Mutation(
+        id="short-output-name-loses-settings",
+        bug="up to 0.13.15: an output saved by part of its name loses its routes and settings",
+        file="engine/core/AudioMixerMatrix_config.cpp",
+        find="                if (key != name) openedAs[name] = key;\n",
+        replace="",
+        tests=("tests/api/test_persistence.py", "-k", "part_of_its_name"),
+        caught_by=("test_an_output_saved_by_part_of_its_name_keeps_its_settings",),
+    ),
+    Mutation(
+        id="section-dropped-silently",
+        bug="up to 0.13.15: a config section of the wrong type is dropped without a word",
+        file="engine/core/AudioMixerMatrix_config.cpp",
+        find="""        if (it->type() == type) return &*it;
+        ++skipped;
+""",
+        replace="""        if (it->type() == type) return &*it;
+""",
+        tests=("tests/api/test_persistence.py", "-k", "wrong_type"),
+        caught_by=("test_a_section_of_the_wrong_type_is_reported_and_kept",),
+    ),
+    Mutation(
+        id="dropped-bus-keeps-inputs",
+        bug="up to 0.13.15: the sound thread can mix an input that was just destroyed (a crash)",
+        file="engine/core/AudioMixerMatrix.cpp",
+        find="            it->second->removeAllInputs();\n",
+        replace="",
+        tests=("tests/api/test_signals.py", "-k", "lets_go"),
+        caught_by=("test_a_bus_taken_off_an_output_lets_go_of_its_inputs",),
+    ),
+    Mutation(
+        id="port-cut-to-fit",
+        bug="up to 0.13.15: controlPort 65536 becomes 0, which switches the control API off",
+        file="engine/core/config_port.hpp",
+        find="    if (!it->is_number_integer() || negative || it->get<uint64_t>() > UINT16_MAX)\n",
+        replace="    if (!it->is_number() || (negative && it->is_boolean()))\n",
+        tests=("unit",),
+        caught_by=("a port outside 0 to 65535",),
+    ),
+    Mutation(
+        id="foreign-address-is-port-in-use",
+        bug="up to 0.13.15: a bindAddress of another PC ends the engine with port in use",
+        file="engine/app/MixerCommand.cpp",
+        find="    } else if (controlPort != 0 && !api::canListenOn(bindAddress)) {\n",
+        replace="    } else if (controlPort == 0 && !api::canListenOn(bindAddress)) {\n",
+        tests=("tests/api/test_access.py", "-k", "this_pc_does_not_have"),
+        caught_by=("test_an_address_this_pc_does_not_have",),
+    ),
+    Mutation(
+        id="reopened-but-not-started",
+        bug="up to 0.13.15: an output reopened right after its device was lost stays silent",
+        file="engine/core/AudioMixerMatrix.cpp",
+        find="""            m_impl->reopenLocked(outputName, *m);
+            m_impl->rebuildLocked();
+""",
+        replace="""            if (!m_impl->reopenLocked(outputName, *m)) m_impl->rebuildLocked();
+""",
+        tests=("tests/api/test_signals.py", "-k", "right_after_its_device_was_lost"),
+        caught_by=("test_an_output_reopened_right_after_its_device_was_lost_plays_again",),
+    ),
+    Mutation(
+        id="part-of-a-name-wins",
+        bug="up to 0.13.15: 'Speakers (X)' opens 'Back Speakers (X)' when that is listed first",
+        file="engine/core/audio_utils.cpp",
+        find="        if (lowerAscii(names[i]) == lowerAscii(hint)) return i;\n",
+        replace="",
+        tests=("unit",),
+        caught_by=("whole name wins over a part",),
+    ),
+    Mutation(
+        id="live-mic-cable-counts-as-free",
+        bug="up to 0.13.15: tests use the cable a group feeds as the mic when the mic path is off",
+        file="src/anniaudio/sandbox.py",
+        find="        if is_test_cable(name):\n            used.add(name.lower())\n",
+        replace="",
+        tests=("tests/tui/test_devtools.py", "-k", "live_cables_alone"),
+        caught_by=("test_tests_leave_the_live_cables_alone",),
+    ),
 ]

@@ -70,6 +70,7 @@ def api(engine):
             device(c, name, connected=True, ppm=0, level=level)
         for name in (SPEAKERS, HEADPHONES):
             device(c, name, connected=True, ppm=0)
+        c.post("/api/test/device-open", json={"fail": 0, "delayMs": 0})
         yield c
     assert engine.alive(), engine.output()
 
@@ -378,16 +379,87 @@ def test_stopping_while_a_device_opens_keeps_every_change():
             status = lambda: state(c)["outputs"][0]["status"]  # noqa: E731
             assert wait_for(lambda: status() == "offline", timeout=20)
             assert c.post("/api/test/device-open", json={"delayMs": 4000}).status_code == 200
-            back = time.monotonic()
             device(c, HEADPHONES, connected=True)
             time.sleep(2.5)  # a pass every 2 s: it is inside the 4 s of opening now
             assert status() == "offline"
             assert c.patch("/api/groups/1", json={"volume": 37}).status_code == 200
             assert sb.stop(timeout=20) == 0
-            assert time.monotonic() - back >= 4, "it did not wait for the thread that opens"
+            # Not by the clock: on a busy PC stopping alone takes that long.
+            log = sb.log_path.read_text(encoding="utf-8", errors="replace")
+            assert "available again" in log, "it did not wait for the thread that opens"
             saved = json.loads(sb.config_path.read_text(encoding="utf-8"))
             assert round(saved["groups"][0]["volume"]) == 37
             assert saved["groups"][0]["outputIds"] == [HEADPHONES]
         finally:
             sb.stop()
             shutil.rmtree(sb.dir, ignore_errors=True)
+
+
+# -- what must not go wrong while a route changes (0.13.15.1) -----------------------
+
+
+def sounds_again(api, name):
+    """A test device counts on while it plays silence, so this listens."""
+    return wait_for(lambda: loudest(record(api, name, 0.2)[0]) > LEVEL / 2, 15)
+
+
+def test_an_output_that_cannot_be_reopened_comes_back(api):
+    """A new latency opens the device again. When that failed, the output stayed in
+    the list as if all was well, played nothing and was never tried again."""
+    add_output(api, SPEAKERS)
+    add_group(api, "Music", [add_input(api, MIC)], [SPEAKERS])
+    settle(api)
+    assert api.post("/api/test/device-open", json={"fail": 1}).status_code == 200
+    r = api.post("/api/outputs/master", json={"name": SPEAKERS, "latencyMs": 60})
+    assert r.status_code == 200, r.text
+    assert sounds_again(api, SPEAKERS), "the output stays silent"
+    out = find(state(api)["outputs"], name=SPEAKERS)
+    assert (out["status"], out["latencyMs"], out["master"]) == ("active", 60, 100)
+
+
+def test_an_output_reopened_right_after_its_device_was_lost_plays_again(api):
+    """It was open again but never started: silent until another route changed."""
+    add_output(api, SPEAKERS)
+    add_group(api, "Music", [add_input(api, MIC)], [SPEAKERS])
+    settle(api)
+    for latency in (60, 0, 60):  # once the maintenance pass may come first and help
+        assert api.post("/api/test/device-lost", json={"output": SPEAKERS}).status_code == 200
+        lost = wait_for(
+            lambda: find(state(api)["outputs"], name=SPEAKERS)["status"] == "offline", interval=0.01
+        )
+        assert lost, "the sound thread did not notice"
+        r = api.post("/api/outputs/master", json={"name": SPEAKERS, "latencyMs": latency})
+        assert r.status_code == 200, r.text
+        assert sounds_again(api, SPEAKERS), "the output stays silent"
+
+
+def test_an_output_unplugged_while_it_is_reopened_is_offline(api):
+    add_output(api, SPEAKERS)
+    add_group(api, "Music", [add_input(api, MIC)], [SPEAKERS])
+    settle(api)
+    device(api, SPEAKERS, connected=False)
+    r = api.post("/api/outputs/master", json={"name": SPEAKERS, "latencyMs": 60})
+    assert r.status_code == 200, r.text
+    assert wait_for(lambda: find(state(api)["outputs"], name=SPEAKERS)["status"] == "offline", 10)
+    device(api, SPEAKERS, connected=True)
+    assert sounds_again(api, SPEAKERS), "it is back but plays nothing"
+
+
+def test_a_bus_taken_off_an_output_lets_go_of_its_inputs(api):
+    """The sound thread may still be mixing a bus that was just taken off. Its inputs
+    were destroyed under it. Here every mix waits, so the change lands in the middle."""
+    add_output(api, SPEAKERS)
+    gid = add_group(api, "Music", [add_input(api, MIC)], [SPEAKERS])
+    settle(api)
+    assert api.post("/api/test/slow-mix", json={"ms": 100}).status_code == 200
+    try:
+        for _ in range(4):
+            before = played(api, SPEAKERS)
+            assert wait_for(lambda at=before: played(api, SPEAKERS) > at, 10)
+            for outputs in ([], [SPEAKERS]):
+                r = api.patch(f"/api/groups/{gid}", json={"outputIds": outputs})
+                assert r.status_code == 200, r.text
+    finally:
+        api.post("/api/test/slow-mix", json={"ms": 0})
+    logs = [e["message"] for e in api.get("/api/logs", params={"limit": 500}).json()["entries"]]
+    assert not [m for m in logs if "still has inputs" in m]

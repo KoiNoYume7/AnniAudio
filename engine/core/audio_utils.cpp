@@ -198,49 +198,48 @@ WfxPtr tryForceFloat(IAudioClient* client, const WAVEFORMATEX* mix)
     return nullptr;
 }
 
-ComPtr<IMMDevice> findDevice(IMMDeviceEnumerator* enumerator, EDataFlow flow, const std::string& hint)
+std::optional<size_t> bestNameMatch(const std::vector<std::string>& names, const std::string& hint)
 {
-    ComPtr<IMMDevice> result;
-    if (hint.empty()) {
-        enumerator->GetDefaultAudioEndpoint(flow, eConsole, &result);
-        return result;
+    std::optional<size_t> part;
+    for (size_t i = 0; i < names.size(); ++i) {
+        if (lowerAscii(names[i]) == lowerAscii(hint)) return i;
+        if (!part && nameContains(names[i], hint)) part = i;
     }
+    return part;
+}
+
+// The connected device of this kind that `hint` names best; null if there is none.
+static ComPtr<IMMDevice> findByName(IMMDeviceEnumerator* enumerator, EDataFlow flow, const std::string& hint)
+{
     ComPtr<IMMDeviceCollection> col;
-    if (FAILED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &col))) return result;
+    if (FAILED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &col))) return nullptr;
     UINT count = 0;
     col->GetCount(&count);
+    std::vector<ComPtr<IMMDevice>> devices;
+    std::vector<std::string> names;
     for (UINT i = 0; i < count; ++i) {
         ComPtr<IMMDevice> dev;
-        if (SUCCEEDED(col->Item(i, &dev)) && nameContains(friendlyName(dev.Get()), hint)) {
-            result = dev;
-            break;
-        }
+        if (FAILED(col->Item(i, &dev))) continue;
+        names.push_back(friendlyName(dev.Get()));
+        devices.push_back(dev);
     }
+    const auto best = bestNameMatch(names, hint);
+    return best ? devices[*best] : nullptr;
+}
+
+ComPtr<IMMDevice> findDevice(IMMDeviceEnumerator* enumerator, EDataFlow flow, const std::string& hint)
+{
+    if (!hint.empty()) return findByName(enumerator, flow, hint);
+    ComPtr<IMMDevice> result;
+    enumerator->GetDefaultAudioEndpoint(flow, eConsole, &result);
     return result;
 }
 
 ComPtr<IMMDevice> findAnyDevice(IMMDeviceEnumerator* enumerator, const std::string& hint,
                                 EDataFlow* foundFlow)
 {
-    ComPtr<IMMDevice> renderDev;
-    ComPtr<IMMDevice> captureDev;
-    EDataFlow flows[2] = { eRender, eCapture };
-    for (EDataFlow flow : flows) {
-        ComPtr<IMMDeviceCollection> col;
-        if (FAILED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &col))) continue;
-        UINT count = 0;
-        col->GetCount(&count);
-        for (UINT i = 0; i < count; ++i) {
-            ComPtr<IMMDevice> dev;
-            if (SUCCEEDED(col->Item(i, &dev)) && nameContains(friendlyName(dev.Get()), hint)) {
-                if (flow == eRender)
-                    renderDev = dev;
-                else
-                    captureDev = dev;
-                break;
-            }
-        }
-    }
+    const ComPtr<IMMDevice> renderDev = findByName(enumerator, eRender, hint);
+    const ComPtr<IMMDevice> captureDev = findByName(enumerator, eCapture, hint);
     if (captureDev && renderDev) {
         ANNI_LOGW("devices", "name '%s' matches both render and capture endpoints. Using capture.",
                   hint.c_str());

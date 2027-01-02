@@ -338,7 +338,8 @@ not part of the API's promise.
 | Method | Path | Body | Description |
 |---|---|---|---|
 | `POST` | `/api/test/device-lost` | `{ output }` | The playing output acts as if its device had disappeared (as on an unplug or a driver reset); the next maintenance pass handles it like the real thing. On an open output that is not playing (no group routed), its next start fails as on a device gone before it started (0.13.9). `409` when there is no such open output |
-| `POST` | `/api/test/device-open` | `{ fail?, delayMs? }` | The next `fail` device opens of the maintenance pass fail (reason `failed by a test hook`; shown as status `error`), and each of its opens first waits `delayMs`, as a slow driver does, until set back to 0. Whole numbers 0 to 60000, else `400` |
+| `POST` | `/api/test/device-open` | `{ fail?, delayMs? }` | The next `fail` device opens of the maintenance pass, of a new output or of an output that is opened again fail (reason `failed by a test hook`; shown as status `error`), and each of its opens first waits `delayMs`, as a slow driver does, until set back to 0. Whole numbers 0 to 60000, else `400` |
+| `POST` | `/api/test/slow-mix` | `{ ms }` | Every output waits `ms` (0 to 1000) before each mix, so that a change of the routes lands in the middle of one, and logs an error if a group that was taken off still has inputs. Until set back to 0 |
 | `POST` | `/api/test/crash-during-save` | — | The next save of the config writes half its temporary file, then the engine ends (exit code `0xDEAD`), as a crash in the middle of a save would |
 | `POST` | `/api/test/crash` | `{ how }` | The engine crashes for real: `access` (reads a forbidden address), `throw` (an exception nobody catches), `abort`, `abort-twice` (on two threads) or `overflow` (endless recursion) |
 | `POST` | `/api/test/device` | `{ name, connected?, ppm?, level? }` | Only with `--test-devices`: plugs a test device in or out, or lets its clock run fast or slow |

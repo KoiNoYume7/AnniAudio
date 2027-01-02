@@ -40,6 +40,13 @@ output, input or group, the mic path or single-cable settings; for example
 The next autosave no longer has it, so the file as it was is first copied to
 `main.json.unreadable.json` next to it, and an error in the log says so.
 
+The same goes for a whole section that is not a list or an object as it should be
+(0.13.15.1).
+
+**Names of outputs.** An output may be written with a part of its device's name, in any
+case; a device with exactly that name comes first. It gets the device's full name when it is opened, and so do the groups and the mic
+path that use it. A group forgets an output that is not in `outputs` (0.13.15.1).
+
 **Numbers that fit nothing.** An input or group whose `id` is missing, not a whole number
 or out of range gets a new one, and an input id in a group that no input has is left out
 (0.13.14).
@@ -69,8 +76,8 @@ autosaves to your `main.json`, **replacing what is there**; the example stays un
 
 A mixer JSON file has these top-level fields:
 
-- `controlPort` (uint16, optional) — TCP port for the local control API. Default `8850`.
-- `bindAddress` (string, optional) — IP address the control API binds to. Default `127.0.0.1` (loopback only). Set to `0.0.0.0` to listen on all interfaces (LAN). Anything other than loopback needs an `apiKey`: without one the engine stays on `127.0.0.1` and reports it as a problem (0.13.11).
+- `controlPort` (uint16, optional) — TCP port for the local control API. Default `8850`; `0` switches the API off. Anything that is not a port is reported and the default used (0.13.15.1).
+- `bindAddress` (string, optional) — IP address the control API binds to. Default `127.0.0.1` (loopback only). Set to `0.0.0.0` to listen on all interfaces (LAN). Anything other than loopback needs an `apiKey`: without one the engine stays on `127.0.0.1` and reports it as a problem (0.13.11). It does the same for an address this PC does not have when it starts, for example of a network that is not connected yet (0.13.15.1).
 - `apiKey` (string, optional) — secret key. If non-empty, every API request (HTTP, SSE and WebSocket) must include an `X-API-Key` header matching this value. Empty means no authentication.
 - `allowedOrigins` (array of strings, optional) — web pages that may use the control API, by origin: `["http://localhost:5199"]`. Empty by default: no web page may, not even a local one (0.13.11). Stop the mixer before editing the file; it writes its own copy while it runs.
 - `running` (bool, runtime) — whether the matrix was running when the snapshot was taken.

@@ -21,6 +21,7 @@
 #include "UnitTest.hpp"
 
 #include "ApiJson.hpp"
+#include "config_port.hpp"
 
 #include <windows.h>
 
@@ -29,6 +30,7 @@
 #include <string>
 
 using namespace anniaudio::core::api;
+using anniaudio::core::configPort;
 
 TEST_CASE("api: scene names are restricted to a safe alphabet")
 {
@@ -114,4 +116,22 @@ TEST_CASE("api: field type checks name the offending field")
     CHECK(checkPercent(nlohmann::json{ { "volume", 150 } }, "volume", 200.0f, res2));
     CHECK(!checkPercent(nlohmann::json{ { "volume", 250 } }, "volume", 200.0f, res2));
     CHECK(!checkPercent(nlohmann::json{ { "volume", -1 } }, "volume", 200.0f, res2));
+}
+
+TEST_CASE("config: a port outside 0 to 65535 is refused, not cut to fit")
+{
+    using nlohmann::json;
+    CHECK(configPort(json::object(), 8850) == 8850);
+    CHECK(configPort(json{ { "controlPort", 0 } }, 8850) == 0); // the API switched off on purpose
+    CHECK(configPort(json{ { "controlPort", 65535 } }, 8850) == 65535);
+    for (const json& wrong : { json(65536), json(-1), json(18446744073709551615ull), json(8850.5), json(true),
+                               json("8850"), json(nullptr) }) {
+        bool refused = false;
+        try {
+            configPort(json{ { "controlPort", wrong } }, 8850);
+        } catch (const std::exception&) {
+            refused = true;
+        }
+        CHECK(refused);
+    }
 }

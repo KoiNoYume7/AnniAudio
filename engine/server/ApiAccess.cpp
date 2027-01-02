@@ -18,6 +18,9 @@
 
 #include "ApiAccess.hpp"
 
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
 #include <algorithm>
 #include <cctype>
 
@@ -69,6 +72,29 @@ bool isLoopbackAddress(const std::string& address)
     if (a == "localhost" || a == "::1") return true;
     // Only the numeric form: "127.0.0.1.example.com" is a name anyone can own.
     return a.starts_with("127.") && a.find_first_not_of("0123456789.") == std::string::npos;
+}
+
+bool canListenOn(const std::string& address)
+{
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return false;
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_PASSIVE;
+    addrinfo* found = nullptr;
+    bool ok = false;
+    if (getaddrinfo(address.c_str(), "0", &hints, &found) == 0) {
+        for (const addrinfo* a = found; a && !ok; a = a->ai_next) {
+            const SOCKET s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+            if (s == INVALID_SOCKET) continue;
+            ok = ::bind(s, a->ai_addr, static_cast<int>(a->ai_addrlen)) == 0;
+            closesocket(s);
+        }
+        freeaddrinfo(found);
+    }
+    WSACleanup();
+    return ok;
 }
 
 AccessVerdict checkAccess(const AccessRules& rules, const RequestSource& from)

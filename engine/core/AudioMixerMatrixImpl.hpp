@@ -223,19 +223,64 @@ struct AudioMixerMatrix::Impl {
         return it == outputLatency.end() ? 0 : it->second;
     }
     // Per-output settings for a newly opened OutputMixer.
-    void applyOutputSettings(const std::string& name, OutputMixer& out) const
+    void applyOutputSettings(const std::string& name, OutputMixer& out)
     {
         out.setLatencyMs(latencyFor(name));
         out.setShortPeriodAllowed(noShortPeriod.count(name) == 0);
         // A new output opens with automatic latency; a set value (or a device
         // whose short periods misbehaved) needs the normal buffer, so reopen
         // it before it starts.
-        if (out.shortPeriod() && (latencyFor(name) != 0 || noShortPeriod.count(name)) && !out.running()) {
-            if (!out.init(deviceFor(name)))
-                ANNI_LOGW("mixer", "output '%s': reopening for its latency failed: %s", name.c_str(),
-                          out.lastError().c_str());
-        }
+        if (out.shortPeriod() && (latencyFor(name) != 0 || noShortPeriod.count(name)) && !out.running())
+            reopenLocked(name, out);
         applyVolumeLink(name, out);
+    }
+    // Opens the device of an output again, for settings that decide how. rebuildLocked()
+    // has to follow: it makes one that failed pending, and starts one that did not run
+    // because its device had just been lost. Caller holds mtx.
+    bool reopenLocked(const std::string& name, OutputMixer& out)
+    {
+        const float master = out.masterVolume(); // Windows' while it is linked
+        const bool muted = out.masterMuted();
+        const bool wasRunning = out.running();
+        if (takeOpenFault()) out.failNextInit("failed by a test hook");
+        if (out.init(deviceFor(name))) {
+            if (wasRunning) out.start();
+            return true;
+        }
+        out.setSoftwareLevels(master, muted); // kept while it waits
+        return false;
+    }
+    // An output whose device could not be opened again plays nothing. Until
+    // 0.13.15.1 it stayed among the open ones, looked fine and was never tried
+    // again; now it waits like one that failed to open at the start. True when
+    // there was one. Caller holds mtx and rebuilds the routes afterwards.
+    bool closedOutputsToPendingLocked()
+    {
+        bool any = false;
+        for (auto it = outputs.begin(); it != outputs.end();) {
+            OutputMixer& out = *it->second;
+            if (out.isOpen()) {
+                ++it;
+                continue;
+            }
+            PendingOutput p;
+            p.master = out.masterVolume();
+            p.muted = out.masterMuted();
+            p.error = out.lastError();
+            p.offline = out.deviceMissing();
+            p.failedAt = std::chrono::steady_clock::now();
+            p.failures = 1;
+            if (p.offline)
+                ANNI_LOGI("mixer", "output '%s' went offline (%s); waiting for it", it->first.c_str(),
+                          p.error.c_str());
+            else
+                ANNI_LOGW("mixer", "output '%s' could not be opened again (%s); trying again",
+                          it->first.c_str(), p.error.c_str());
+            pendingOutputs[it->first] = p;
+            it = outputs.erase(it);
+            any = true;
+        }
+        return any;
     }
     bool followsWindows(const std::string& name) const
     {
@@ -291,6 +336,12 @@ struct AudioMixerMatrix::Impl {
         if (!testHooks.load()) return false;
         if (const uint32_t ms = openDelayMs.load())
             std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        return takeOpenFault();
+    }
+    // Without the wait, for an open under mtx.
+    bool takeOpenFault()
+    {
+        if (!testHooks.load()) return false;
         int n = failOpens.load();
         while (n > 0 && !failOpens.compare_exchange_weak(n, n - 1)) {}
         return n > 0;

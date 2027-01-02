@@ -32,6 +32,10 @@ change between minor versions; every such change is listed in the changelog.
 | **patch** (0.3.0 → 0.3.1) | fixes only, no new behaviour |
 | **major** (→ 1.0.0) | the first release meant for other people: installer, stable API and config format |
 
+A fix version put in between planned ones takes a fourth number, so the plan keeps its
+numbers: 0.13.15.1 comes after 0.13.15 and before 0.13.16. Only before 1.0, since SemVer
+itself knows three.
+
 After 1.0, breaking changes to the control API or config format need a major
 version.
 

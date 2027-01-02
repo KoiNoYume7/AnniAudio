@@ -58,7 +58,7 @@ def test_licence_files_are_present():
 
 def test_version_is_semver():
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-    assert re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?", version), version
+    assert re.fullmatch(r"\d+(\.\d+){2,3}(-[0-9A-Za-z.-]+)?", version), version
 
 
 def test_package_reports_the_version_file():

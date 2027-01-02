@@ -101,3 +101,14 @@ TEST_CASE("audio utils: without a change of rate every sample stays as it is")
     CHECK(convertBuffer(src.data(), 3, 1, out.data(), 3, 2, 1.0, state) == 3);
     CHECK(out == std::vector<float>({ 0.1f, 0.0f, 0.2f, 0.0f, 0.3f, 0.0f }));
 }
+
+TEST_CASE("audio utils: a device's whole name wins over a part of another's")
+{
+    const std::vector<std::string> names{ "Back Speakers (X)", "Speakers (X)", "Line 1" };
+    CHECK(bestNameMatch(names, "Speakers (X)") == 1u);
+    CHECK(bestNameMatch(names, "speakers (x)") == 1u);
+    CHECK(bestNameMatch(names, "Speakers") == 0u); // only parts match: the first
+    CHECK(bestNameMatch(names, "line") == 2u);
+    CHECK(!bestNameMatch(names, "Headphones"));
+    CHECK(!bestNameMatch({}, "Line 1"));
+}

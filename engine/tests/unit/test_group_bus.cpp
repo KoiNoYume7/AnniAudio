@@ -128,3 +128,17 @@ TEST_CASE("group bus: a removed input is no longer heard")
     bus.removeInput(leaves.proc);
     CHECK(level(play(bus, { &stays, &leaves }, 2), 2, 0.1f, 0.1f));
 }
+
+TEST_CASE("group bus: a dropped bus plays silence without its inputs")
+{
+    GroupBus bus;
+    {
+        FakeSource mic(0.3f, 0.3f), game(0.1f, 0.1f);
+        bus.addInput(mic.proc);
+        bus.addInput(game.proc);
+        CHECK(level(play(bus, { &mic, &game }, 2), 2, 0.4f, 0.4f));
+        bus.removeAllInputs();
+        CHECK(bus.inputProcessors().empty());
+    }
+    CHECK(level(play(bus, {}, 2, 5), 2, 0.0f, 0.0f));
+}

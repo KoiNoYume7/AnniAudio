@@ -41,6 +41,12 @@ void GroupBus::addInput(InputProcessor& input)
     sources_.push_back(s);
 }
 
+void GroupBus::removeAllInputs()
+{
+    std::lock_guard<std::mutex> lk(sourceMutex_);
+    sources_.clear();
+}
+
 void GroupBus::removeInput(InputProcessor& input)
 {
     std::lock_guard<std::mutex> lk(sourceMutex_);

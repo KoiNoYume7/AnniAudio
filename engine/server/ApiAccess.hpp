@@ -56,4 +56,8 @@ AccessVerdict checkAccess(const AccessRules& rules, const RequestSource& from);
 // An address only this PC can reach: 127.x.x.x, ::1 or "localhost".
 bool isLoopbackAddress(const std::string& address);
 
+// Whether a program on this PC can listen on this address, on any port: false for an
+// address of another PC, or of a network that is not connected.
+bool canListenOn(const std::string& address);
+
 } // namespace anniaudio::core::api

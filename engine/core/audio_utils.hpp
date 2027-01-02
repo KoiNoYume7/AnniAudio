@@ -111,6 +111,9 @@ std::string wideToUtf8(const wchar_t* w);
 std::wstring utf8ToWide(const std::string& s);
 std::string friendlyName(IMMDevice* dev);
 bool nameContains(const std::string& hay, const std::string& needle);
+// Which of `names` a name from the config means, in any case: the whole name wins
+// over the first that only contains it, so "Speakers (X)" is not "Back Speakers (X)".
+std::optional<size_t> bestNameMatch(const std::vector<std::string>& names, const std::string& hint);
 
 bool isFloatWfx(const WAVEFORMATEX* wfx);
 WfxPtr makeFloatFormat(const WAVEFORMATEX* mix);

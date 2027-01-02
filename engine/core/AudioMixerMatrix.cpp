@@ -192,13 +192,8 @@ bool AudioMixerMatrix::setOutputLatency(const std::string& outputName, uint32_t 
         // Automatic latency may open the device with short periods; a set
         // value needs the normal buffer. Switching between them reopens it.
         if (m && wasAuto != (ms == 0)) {
-            const bool wasRunning = m->running();
-            if (m->init(m_impl->deviceFor(outputName))) {
-                if (wasRunning) m->start();
-            } else {
-                ANNI_LOGW("mixer", "output '%s': reopening for the new latency failed: %s",
-                          outputName.c_str(), m->lastError().c_str());
-            }
+            m_impl->reopenLocked(outputName, *m);
+            m_impl->rebuildLocked();
         }
         ANNI_LOGI("mixer", "output '%s': latency %s", outputName.c_str(),
                   ms ? (std::to_string(ms) + " ms").c_str() : "automatic");
@@ -671,6 +666,8 @@ std::vector<ApplicationInfo> AudioMixerMatrix::listApplications() const
 
 void AudioMixerMatrix::Impl::rebuildLocked()
 {
+    closedOutputsToPendingLocked();
+
     // Inputs no longer used by any group have nothing to report.
     std::set<InputId> wanted;
     for (const auto& gkv : groups) wanted.insert(gkv.second.inputIds.begin(), gkv.second.inputIds.end());
@@ -698,6 +695,9 @@ void AudioMixerMatrix::Impl::rebuildLocked()
         const bool attached = outIt != outputs.end() && outIt->second->hasGroupBus(it->second.get());
         if (!desired.count(it->first) || !attached) {
             if (attached) outIt->second->removeGroupBus(it->second.get());
+            // The render thread may still be mixing it, and nothing else would tell
+            // it when an input is destroyed.
+            it->second->removeAllInputs();
             it = groupBuses.erase(it);
         } else {
             ++it;
@@ -763,17 +763,24 @@ void AudioMixerMatrix::Impl::rebuildLocked()
     }
 }
 
-bool AudioMixerMatrix::addOutputLocked(const std::string& outputHint, std::string* error, bool* missing)
+std::string AudioMixerMatrix::addOutputLocked(const std::string& outputHint, std::string* error,
+                                              bool* missing, bool* exists)
 {
+    if (exists) *exists = m_impl->outputs.count(outputHint) != 0;
+    if (m_impl->outputs.count(outputHint)) return outputHint;
     auto out = std::make_unique<OutputMixer>();
     const bool isAuto = Impl::isAuto(outputHint);
     if (!out->init(m_impl->deviceFor(outputHint))) {
         if (error) *error = isAuto ? "no headphones or speakers are connected" : out->lastError();
         if (missing) *missing = out->deviceMissing();
-        return false;
+        return {};
     }
-    m_impl->outputs[isAuto ? std::string(kAutoOutputName) : out->outputName()] = std::move(out);
-    return true;
+    const std::string key = isAuto ? std::string(kAutoOutputName) : out->outputName();
+    // A part of a name can find a device that is an output already: that one stays,
+    // with its level and routes.
+    const bool added = m_impl->outputs.try_emplace(key, std::move(out)).second;
+    if (exists) *exists = !added;
+    return key;
 }
 
 void AudioMixerMatrix::setTestHooksEnabled(bool enabled)
@@ -823,6 +830,17 @@ bool AudioMixerMatrix::setOpenFault(int failNext, uint32_t delayMs, std::string*
               delayMs);
     m_impl->failOpens.store(std::max(failNext, 0));
     m_impl->openDelayMs.store(delayMs);
+    return true;
+}
+
+bool AudioMixerMatrix::setSlowMix(uint32_t ms, std::string* error)
+{
+    if (!m_impl->testHooks.load()) {
+        if (error) *error = "test hooks are off (start the mixer with --test-hooks)";
+        return false;
+    }
+    ANNI_LOGW("mixer", "test hook: every mix waits %u ms", ms);
+    OutputMixer::slowMixForTests(ms);
     return true;
 }
 

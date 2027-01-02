@@ -254,6 +254,11 @@ them needs a reason written next to it.
   equals the groups routed there.
 - **An input processor is destroyed only after every bus let go of it**
   (`destroyProcessorLocked`), so a render thread never mixes a freed source.
+  That goes for a dropped bus too: the render thread may hold it for one more mix,
+  so `rebuildLocked` takes its inputs away first (0.13.15.1).
+- **An output whose device could not be opened again** (`reopenLocked`) becomes a
+  pending one in the next `rebuildLocked`, and is retried like one that failed at
+  the start (0.13.15.1).
 - **`OutputMixer` and `GroupBus`** guard their own lists with short private
   locks the render thread takes once per pass; they never call back into the
   matrix.

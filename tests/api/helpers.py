@@ -29,9 +29,7 @@ import time
 import pytest
 
 from anniaudio.paths import engine_path
-from anniaudio.sandbox import live_cable_use
-
-CABLE_HINTS = ("virtual audio cable", "vb-audio", "cable input")
+from anniaudio.sandbox import in_live_use, is_test_cable, live_cable_use
 
 
 def test_cable(endpoints) -> tuple[str, str]:
@@ -43,11 +41,11 @@ def test_cable(endpoints) -> tuple[str, str]:
     if wanted:
         names = [e["name"] for e in renders if e["name"] == wanted]
     else:
-        names = [e["name"] for e in renders if any(h in e["name"].lower() for h in CABLE_HINTS)]
+        names = [e["name"] for e in renders if is_test_cable(e["name"])]
     if not names:
         return "", "no virtual cable installed (set ANNI_TEST_CABLE to use another output)"
     used = live_cable_use()
-    free = [n for n in names if n.lower() not in used]
+    free = [n for n in names if not in_live_use(n, used)]
     if not free:
         return "", f"every virtual cable is in use by the live mixer: {', '.join(names)}"
     return free[0], ""
@@ -56,10 +54,21 @@ def test_cable(endpoints) -> tuple[str, str]:
 test_cable.__test__ = False  # not a test, whatever its name
 
 
-def one_device(a: str, b: str) -> bool:
-    """VB-CABLE's two playback sides ("Speakers" and "CABLE In 16 Ch") are one
-    device: Windows opens only one of them at a time."""
-    return all("vb-audio virtual cable" in n.lower() for n in (a, b))
+def outputs_to_test(endpoints) -> list[str]:
+    """The playback devices, those fit to be a (muted) test output first. Never a
+    cable of the live mixer, also while it is stopped."""
+    live = live_cable_use()
+    found = [e for e in endpoints if e["isRender"] and not in_live_use(e["name"], live)]
+    cable, _ = test_cable(endpoints)
+    # Display (HDMI/DP) audio disappears whenever the monitor sleeps.
+    flaky = ("display audio", "hdmi", "displayport", "nvidia high definition")
+
+    def rank(e):
+        name = e["name"].lower()
+        # The test cable is for `cable_device`.
+        return (name == cable.lower(), e["isDefault"], any(f in name for f in flaky))
+
+    return [e["name"] for e in sorted(found, key=rank)]
 
 
 def no_device(reason: str):

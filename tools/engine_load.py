@@ -55,10 +55,14 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from anniaudio.paths import engine_path  # noqa: E402
-from anniaudio.sandbox import SandboxMixer, live_cable_use  # noqa: E402
+from anniaudio.sandbox import (  # noqa: E402
+    SandboxMixer,
+    in_live_use,
+    is_test_cable,
+    live_cable_use,
+)
 
 APPS = 4
-CABLES = ("virtual audio cable", "vb-audio", "cable input")
 
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
@@ -130,8 +134,8 @@ def pick_devices(client: httpx.Client) -> tuple[str, list[str]]:
     """A free cable, and up to two outputs that are not Bluetooth."""
     eps = [e for e in client.get("/api/endpoints").json()["endpoints"] if e["isRender"]]
     used = live_cable_use()
-    cables = [e["name"] for e in eps if any(h in e["name"].lower() for h in CABLES)]
-    free = [n for n in cables if n.lower() not in used]
+    cables = [e["name"] for e in eps if is_test_cable(e["name"])]
+    free = [n for n in cables if not in_live_use(n, used)]
     if not free:
         sys.exit("needs a virtual cable that the live mixer does not use")
     real = [e["name"] for e in eps if e["canFollow"] and not e["bus"].startswith("BTH")]

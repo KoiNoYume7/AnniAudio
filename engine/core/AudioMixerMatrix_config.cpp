@@ -17,6 +17,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "AudioMixerMatrixImpl.hpp"
+#include "config_port.hpp"
 #include "safe_file.hpp"
 
 #include <nlohmann/json.hpp>
@@ -197,8 +198,23 @@ bool AudioMixerMatrix::load(const std::string& path)
         }
     };
 
+    // A whole section of the wrong type counts as one skipped part: until 0.13.15.1
+    // it was left out without a word, and the next save wrote the file without it.
+    auto section = [&skipped](const nlohmann::json& in, const char* key,
+                              nlohmann::json::value_t type) -> const nlohmann::json* {
+        const auto it = in.find(key);
+        if (it == in.end() || it->is_null()) return nullptr;
+        if (it->type() == type) return &*it;
+        ++skipped;
+        ANNI_LOGW("mixer", "config: skipped '%s': it must be %s", key,
+                  type == nlohmann::json::value_t::array ? "a list" : "an object");
+        return nullptr;
+    };
+    constexpr auto kList = nlohmann::json::value_t::array;
+    constexpr auto kObject = nlohmann::json::value_t::object;
+
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
-    tolerant("controlPort", [&] { m_controlPort = j.value("controlPort", m_controlPort); });
+    tolerant("controlPort", [&] { m_controlPort = configPort(j, m_controlPort); });
     tolerant("bindAddress", [&] { m_bindAddress = j.value("bindAddress", m_bindAddress); });
     tolerant("apiKey", [&] { m_apiKey = j.value("apiKey", m_apiKey); });
     tolerant("allowedOrigins", [&] { m_allowedOrigins = j.value("allowedOrigins", m_allowedOrigins); });
@@ -212,9 +228,9 @@ bool AudioMixerMatrix::load(const std::string& path)
     m_impl->singleCable = {};
     m_impl->keeper.off();
     m_impl->micPath = {};
-    if (j.contains("micPath") && j["micPath"].is_object()) {
+    if (const auto* saved = section(j, "micPath", kObject)) {
         tolerant("micPath", [&] {
-            const auto& mp = j["micPath"];
+            const auto& mp = *saved;
             MicPathConfig m;
             m.group = mp.value("group", std::string{});
             m.output = mp.value("output", std::string{});
@@ -223,9 +239,9 @@ bool AudioMixerMatrix::load(const std::string& path)
             m_impl->micPath = m;
         });
     }
-    if (j.contains("singleCable") && j["singleCable"].is_object()) {
+    if (const auto* saved = section(j, "singleCable", kObject)) {
         tolerant("singleCable", [&] {
-            const auto& sc = j["singleCable"];
+            const auto& sc = *saved;
             SingleCableConfig c;
             c.device = sc.value("device", std::string{});
             c.defaultGroup = sc.value("defaultGroup", std::string{});
@@ -242,9 +258,9 @@ bool AudioMixerMatrix::load(const std::string& path)
     // outputs open, so it opens there).
     {
         std::vector<std::string> order;
-        if (j.contains("autoOutput") && j["autoOutput"].is_object() && j["autoOutput"].contains("order") &&
-            j["autoOutput"]["order"].is_array()) {
-            for (const auto& n : j["autoOutput"]["order"])
+        const auto* saved = section(j, "autoOutput", kObject);
+        if (const auto* names = saved ? section(*saved, "order", kList) : nullptr) {
+            for (const auto& n : *names)
                 if (n.is_string()) order.push_back(n.get<std::string>());
         }
         m_impl->follow.load(std::move(order));
@@ -255,34 +271,48 @@ bool AudioMixerMatrix::load(const std::string& path)
     }
 
     // Load the current matrix format: inputs + groups + outputs.
-    if (j.contains("outputs") && j["outputs"].is_array()) {
+    // Names that found a device with another one ("Speakers", or another case) and
+    // the name its output has: the groups and the mic path may use either.
+    std::map<std::string, std::string> openedAs;
+    const auto nameOf = [&openedAs](const std::string& name) {
+        const auto it = openedAs.find(name);
+        return it == openedAs.end() ? name : it->second;
+    };
+    if (const auto* outputs = section(j, "outputs", kList)) {
         size_t index = 0;
-        for (const auto& o : j["outputs"]) {
+        for (const auto& o : *outputs) {
             tolerant("output #" + std::to_string(++index), [&] {
-                std::string name = o.is_string() ? o.get<std::string>() : o.value("name", std::string{});
-                float master =
+                // Everything is read before anything is kept.
+                const std::string name =
+                    o.is_string() ? o.get<std::string>() : o.value("name", std::string{});
+                const float master =
                     o.is_object() ? pctToLin(clampPct(o.value("master", 100.0f), kMaxMasterPct)) : 1.0f;
-                bool muted = o.is_object() && o.value("muted", false);
+                const bool muted = o.is_object() && o.value("muted", false);
+                const bool ownVolume = o.is_object() && !o.value("windowsVolume", true);
+                const double latency = o.is_object() ? o.value("latencyMs", 0.0) : 0.0;
                 if (name.empty()) return;
-                if (o.is_object() && !o.value("windowsVolume", true)) m_impl->ownVolumeOutputs.insert(name);
-                if (o.is_object()) {
-                    const auto v = o.value("latencyMs", 0.0);
-                    if (std::isfinite(v) && v > 0) {
-                        m_impl->outputLatency[name] =
-                            std::clamp(static_cast<uint32_t>(v), kMinLatencyMs, kMaxLatencyMs);
-                    }
-                }
+
                 std::string error;
                 bool missing = false;
-                if (addOutputLocked(name, &error, &missing)) {
-                    auto* m = m_impl->findOutputMixer(name);
-                    if (m) {
-                        // Saved levels are the engine's own gain. An output that
-                        // follows Windows takes Windows' level instead: loading a
-                        // config never changes the Windows volume.
-                        m->setSoftwareLevels(master, muted);
-                        m_impl->applyOutputSettings(name, *m);
-                    }
+                bool exists = false;
+                const std::string opened = addOutputLocked(name, &error, &missing, &exists);
+                const std::string key = opened.empty() ? name : opened;
+                if (key != name) openedAs[name] = key;
+                if (exists) {
+                    ANNI_LOGW("mixer", "config: output '%s' is '%s', which is there already; left out",
+                              name.c_str(), key.c_str());
+                    return;
+                }
+                if (ownVolume) m_impl->ownVolumeOutputs.insert(key);
+                if (std::isfinite(latency) && latency > 0)
+                    m_impl->outputLatency[key] = static_cast<uint32_t>(std::clamp(
+                        latency, static_cast<double>(kMinLatencyMs), static_cast<double>(kMaxLatencyMs)));
+                if (auto* m = m_impl->findOutputMixer(key)) {
+                    // Saved levels are the engine's own gain. An output that
+                    // follows Windows takes Windows' level instead: loading a
+                    // config never changes the Windows volume.
+                    m->setSoftwareLevels(master, muted);
+                    m_impl->applyOutputSettings(key, *m);
                 } else {
                     // Keep it: it may be unplugged right now. Dropping it here
                     // used to delete it (and its settings) on the next autosave.
@@ -304,16 +334,17 @@ bool AudioMixerMatrix::load(const std::string& path)
             });
         }
     }
+    m_impl->micPath.output = nameOf(m_impl->micPath.output);
 
     // An entry without an id gets one that no other entry has, wherever it is.
     reserveIds(j, "inputs", m_impl->nextInputId);
     reserveIds(j, "groups", m_impl->nextGroupId);
 
-    if (j.contains("inputs") && j["inputs"].is_array()) {
+    if (const auto* inputs = section(j, "inputs", kList)) {
         std::vector<ProcessEntry> procs; // filled on first use
         bool procsLoaded = false;
         size_t index = 0;
-        for (const auto& i : j["inputs"]) {
+        for (const auto& i : *inputs) {
             tolerant("input #" + std::to_string(++index), [&] {
                 InputConfig ic;
                 ic.name = i.value("name", std::string{});
@@ -361,9 +392,9 @@ bool AudioMixerMatrix::load(const std::string& path)
         }
     }
 
-    if (j.contains("groups") && j["groups"].is_array()) {
+    if (const auto* groups = section(j, "groups", kList)) {
         size_t index = 0;
-        for (const auto& g : j["groups"]) {
+        for (const auto& g : *groups) {
             tolerant("group #" + std::to_string(++index), [&] {
                 GroupConfig gc;
                 gc.name = g.value("name", std::string{});
@@ -379,10 +410,16 @@ bool AudioMixerMatrix::load(const std::string& path)
                 gc.volume = pctToLin(clampPct(g.value("volume", 100.0f), kMaxGroupVolumePct));
                 gc.muted = g.value("muted", false);
                 if (g.contains("inputIds")) gc.inputIds = g["inputIds"].get<std::vector<InputId>>();
-                if (g.contains("outputIds")) gc.outputIds = g["outputIds"].get<std::vector<std::string>>();
-                if (g.contains("outputGains") && g["outputGains"].is_object()) {
-                    for (const auto& kv : g["outputGains"].items()) {
-                        gc.outputGains[kv.key()] =
+                if (g.contains("outputIds")) {
+                    for (const auto& o : g["outputIds"].get<std::vector<std::string>>()) {
+                        const std::string out = nameOf(o);
+                        if (std::find(gc.outputIds.begin(), gc.outputIds.end(), out) == gc.outputIds.end())
+                            gc.outputIds.push_back(out);
+                    }
+                }
+                if (const auto* gains = section(g, "outputGains", kObject)) {
+                    for (const auto& kv : gains->items()) {
+                        gc.outputGains[nameOf(kv.key())] =
                             pctToLin(clampPct(kv.value().get<float>(), kMaxSendGainPct));
                     }
                 }
@@ -412,6 +449,14 @@ bool AudioMixerMatrix::load(const std::string& path)
         if (gone > 0)
             ANNI_LOGW("mixer", "config: group '%s' names %zu input(s) that do not exist; left out",
                       kv.second.name.c_str(), gone);
+        // The same for outputs. Every route change that still listed one was refused,
+        // and the TUI always sends the whole list.
+        std::erase_if(kv.second.outputIds, [&](const std::string& name) {
+            if (m_impl->outputs.count(name) || m_impl->pendingOutputs.count(name)) return false;
+            ANNI_LOGW("mixer", "config: group '%s' names the output '%s', which does not exist; left out",
+                      kv.second.name.c_str(), name.c_str());
+            return true;
+        });
     }
 
     // What was skipped is dropped by the next autosave: keep the file as it

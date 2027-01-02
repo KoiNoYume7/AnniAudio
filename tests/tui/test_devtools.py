@@ -32,7 +32,7 @@ import time
 
 import httpx
 import pytest
-from helpers import until
+from helpers import outputs_to_test, test_cable, until
 
 from anniaudio import checks, devtools, tempdirs
 from anniaudio.__main__ import main
@@ -729,3 +729,60 @@ def test_cli_rejects_unknown_things(capsys):
     assert main(["folder"]) == 0
     out = capsys.readouterr().out
     assert "config" in out and "logs" in out
+
+
+# -- which devices the tests may use ------------------------------------------------
+
+LINES = [f"Line {n} (Virtual Audio Cable)" for n in (1, 2, 3)]
+REAL = "Speakers (Logitech G560)"
+# One cable for all apps, and a group routed by hand into the cable that is the mic.
+BY_HAND = {
+    "singleCable": {"device": LINES[0]},
+    "micPath": {"group": "", "output": ""},
+    "outputs": [
+        {"name": "Automatic output", "device": REAL},
+        {"name": REAL, "device": REAL},
+        {"name": LINES[1], "device": LINES[1]},
+    ],
+}
+
+
+@pytest.mark.parametrize("mixer", ["running", "stopped", "wants a key"])
+def test_tests_leave_the_live_cables_alone(mixer, monkeypatch, tmp_path):
+    """Without the mic path set, the live mic cable counted as free: tests played
+    (silence) into it and changed its Windows volume."""
+    monkeypatch.delenv("ANNI_TEST_CABLE", raising=False)
+    monkeypatch.setenv("ANNIAUDIO_CONFIG_DIR", str(tmp_path))
+    config = BY_HAND | {"outputs": [REAL, LINES[1]]}  # the oldest form: just names
+    (tmp_path / "mixers").mkdir()
+    (tmp_path / "mixers" / "main.json").write_text(json.dumps(config), encoding="utf-8")
+
+    def get(url, **_):
+        if mixer == "stopped":
+            raise httpx.ConnectError("no mixer runs")
+        if mixer == "wants a key":
+            return httpx.Response(401, json={"error": "missing or wrong API key"})
+        return httpx.Response(200, json=BY_HAND)
+
+    monkeypatch.setattr("anniaudio.sandbox.httpx.get", get)
+    endpoints = [
+        {"name": name, "isRender": True, "isDefault": name == LINES[0]}
+        for name in (LINES[1], LINES[0], LINES[2], REAL)
+    ]
+    assert test_cable(endpoints) == (LINES[2], "")
+    assert outputs_to_test(endpoints) == [REAL, LINES[2]]
+    taken, why = test_cable([e for e in endpoints if e["name"] != LINES[2]])
+    assert taken == "" and "in use by the live mixer" in why
+
+
+def test_the_other_side_of_a_live_cable_is_not_free(monkeypatch):
+    """VB-CABLE has two playback sides that are one device."""
+    sides = ["CABLE Input (VB-Audio Virtual Cable)", "CABLE In 16 Ch (VB-Audio Virtual Cable)"]
+    live = {"singleCable": {"device": sides[0]}}
+    monkeypatch.delenv("ANNI_TEST_CABLE", raising=False)
+    monkeypatch.setattr(
+        "anniaudio.sandbox.httpx.get", lambda url, **_: httpx.Response(200, json=live)
+    )
+    endpoints = [{"name": n, "isRender": True, "isDefault": False} for n in sides]
+    assert test_cable(endpoints)[0] == ""
+    assert outputs_to_test(endpoints) == []

@@ -25,6 +25,7 @@
 #include "ApiAccess.hpp"
 #include "AudioMixerMatrix.hpp"
 #include "MixerControlServer.hpp"
+#include "config_port.hpp"
 #include "test_devices.hpp"
 #include "audio_utils.hpp"
 #include "global_hotkeys.hpp"
@@ -375,7 +376,10 @@ int runMixer(const MixerOptions& opt)
         } catch (const std::exception&) {
         }
     };
-    read("controlPort", controlPort);
+    try {
+        controlPort = configPort(j, controlPort);
+    } catch (const std::exception&) {
+    }
     read("bindAddress", bindAddress);
     read("apiKey", apiKey);
     read("allowedOrigins", allowedOrigins);
@@ -389,6 +393,13 @@ int runMixer(const MixerOptions& opt)
         addressProblem = "bindAddress " + bindAddress +
                          " opens the control API to the network but no apiKey is set: it listens on this PC "
                          "only until there is one";
+        ANNI_LOGE("mixer", "%s", addressProblem.c_str());
+        bindAddress = "127.0.0.1";
+    } else if (controlPort != 0 && !api::canListenOn(bindAddress)) {
+        // It used to end as "port in use", and the watchdog tried again without end.
+        addressProblem = "bindAddress " + bindAddress +
+                         " is not an address of this PC, or its network is not connected: the control API "
+                         "listens on this PC only until the engine is started again";
         ANNI_LOGE("mixer", "%s", addressProblem.c_str());
         bindAddress = "127.0.0.1";
     }

@@ -301,6 +301,7 @@ developer. No new features. The findings, the rules and the open decisions are i
 - [x] 0.13.14 Safety net: crash reports, safe saving, tests with real signals,
       long-running tests
 - [x] 0.13.15 Dead code and leftovers; the server's repeated blocks
+      (0.13.15.1: fixes for bugs found while preparing 0.13.16)
 - [ ] 0.13.16 The engine's big functions (high risk)
 - [ ] 0.13.17 TUI, CLI and tools; one-cable and mic setup move into the engine
 - [ ] 0.13.18 Names and folders, nothing else

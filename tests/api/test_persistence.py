@@ -25,6 +25,7 @@ from pathlib import Path
 import httpx
 import pytest
 from helpers import find, read_config, state, wait_for
+from signals import CABLE, MIC, SPEAKERS
 
 from anniaudio.sandbox import SandboxMixer
 
@@ -237,3 +238,104 @@ def test_a_group_forgets_inputs_the_config_does_not_have(api, sandbox):
         api.post("/api/inputs", json={"name": n, "source": f"zz {n}"}).json()["id"] for n in "ab"
     ]
     assert find(state(api)["groups"], name="G")["inputIds"] == [1], new
+
+
+# -- a config that names things loosely or wrongly (0.13.15.1) -----------------------
+
+
+def devices_config(**changes):
+    return {
+        "outputs": [{"name": SPEAKERS, "master": 40, "muted": True}],
+        "inputs": [{"id": 1, "name": "Mic", "type": "device", "source": MIC}],
+        "groups": [{"id": 1, "name": "Music", "inputIds": [1], "outputIds": [SPEAKERS]}],
+    } | changes
+
+
+def test_an_output_saved_by_part_of_its_name_keeps_its_settings():
+    """The device it finds has a longer name; level, mute, latency and the groups'
+    routes were looked up under the short one and lost."""
+    part = SPEAKERS[:-3].lower()
+    config = devices_config(
+        outputs=[
+            {"name": part, "master": 40, "muted": True, "latencyMs": 60, "windowsVolume": False}
+        ],
+        groups=[
+            {
+                "id": 1,
+                "name": "Music",
+                "inputIds": [1],
+                "outputIds": [part, SPEAKERS],
+                "outputGains": {part: 50},
+            }
+        ],
+        micPath={"group": "Music", "output": part, "capture": CABLE},
+    )
+    with SandboxMixer(config=config, test_devices=True) as sb:
+        s = httpx.get(sb.base_url + "/api/state", timeout=10).json()
+        assert [o["name"] for o in s["outputs"]] == [SPEAKERS]
+        out = s["outputs"][0]
+        assert (out["master"], out["muted"], out["latencyMs"]) == (40, True, 60)
+        assert out["windowsVolume"] is False and out["mixingGroups"] == 1
+        assert s["groups"][0]["outputIds"] == [SPEAKERS]
+        assert s["groups"][0]["outputGains"] == {SPEAKERS: 50}
+        assert s["micPath"]["output"] == SPEAKERS
+
+
+def test_two_names_for_one_device_are_one_output():
+    config = devices_config()
+    config["outputs"].append({"name": SPEAKERS[:-3], "master": 90, "muted": False})
+    with SandboxMixer(config=config, test_devices=True) as sb:
+        outputs = httpx.get(sb.base_url + "/api/state", timeout=10).json()["outputs"]
+        assert [(o["name"], o["master"], o["muted"]) for o in outputs] == [(SPEAKERS, 40, True)]
+
+
+def test_a_group_forgets_outputs_the_config_does_not_have():
+    """The name stayed in the group, and every route change that still listed it (the
+    TUI sends the whole list) was refused: the group could not be routed any more."""
+    config = devices_config()
+    config["groups"][0]["outputIds"] = ["Gone long ago", SPEAKERS]
+    with SandboxMixer(config=config, test_devices=True) as sb:
+        routes = httpx.get(sb.base_url + "/api/state", timeout=10).json()["groups"][0]["outputIds"]
+        assert routes == [SPEAKERS]
+
+
+@pytest.mark.parametrize(
+    ("key", "wrong"),
+    [
+        ("outputs", {"name": SPEAKERS}),
+        ("inputs", "none"),
+        ("groups", {"1": {"name": "Music"}}),
+        ("singleCable", [CABLE]),
+        ("micPath", "on"),
+        ("autoOutput", [SPEAKERS]),
+        ("autoOutput", {"order": SPEAKERS}),
+    ],
+)
+def test_a_section_of_the_wrong_type_is_reported_and_kept(key, wrong):
+    """It was dropped without a word, and the next save wrote the file without it."""
+    config = devices_config(**{key: wrong})
+    with SandboxMixer(config=config, test_devices=True) as sb:
+        problems = httpx.get(sb.base_url + "/api/health", timeout=10).json()["problems"]
+        assert len(problems) == 1 and "1 part(s)" in problems[0], problems
+        kept = Path(str(sb.config_path) + ".unreadable.json")
+        assert json.loads(kept.read_text(encoding="utf-8"))[key] == wrong
+
+
+def test_an_empty_section_is_no_problem():
+    with SandboxMixer(config=devices_config(autoOutput=None), test_devices=True) as sb:
+        assert httpx.get(sb.base_url + "/api/health", timeout=10).json()["problems"] == []
+
+
+@pytest.mark.parametrize("port", [65536, -1, 8850.5, True])
+def test_a_port_that_does_not_exist_is_reported(port):
+    """65536 became 0, which means no control API: no GUI, no TUI, and nothing said so.
+    (Here --port says where to listen; what the engine takes is tested in C++.)"""
+    sb = SandboxMixer(test_devices=True)
+    sb.config_path.parent.mkdir(parents=True)
+    sb.config_path.write_text(json.dumps(devices_config(controlPort=port)), encoding="utf-8")
+    try:
+        sb.start(fresh=False)
+        problems = httpx.get(sb.base_url + "/api/health", timeout=10).json()["problems"]
+        assert len(problems) == 1 and "1 part(s)" in problems[0], problems
+    finally:
+        sb.stop()

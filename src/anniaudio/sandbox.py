@@ -58,15 +58,39 @@ def free_port() -> int:
 SAFE_LATENCY_MS = 200
 
 
+TEST_CABLES = ("virtual audio cable", "vb-audio", "cable input")
+
+
+def is_test_cable(name: str) -> bool:
+    """Could tests play into this device, going by its name? Only a virtual cable."""
+    return any(hint in name.lower() for hint in TEST_CABLES)
+
+
+def one_device(a: str, b: str) -> bool:
+    """VB-CABLE's two playback sides ("Speakers" and "CABLE In 16 Ch") are one
+    device: Windows opens only one of them at a time."""
+    return all("vb-audio virtual cable" in n.lower() for n in (a, b))
+
+
+def in_live_use(name: str, used: set[str]) -> bool:
+    """Is this device one of `used` (see live_cable_use), or another side of one?"""
+    return name.lower() in used or any(one_device(name, u) for u in used)
+
+
 def live_cable_use(live: str = "http://127.0.0.1:8850") -> set[str]:
-    """The cables the live mixer relies on: its single cable and its mic cable.
+    """The cables the live mixer relies on: its single cable, its mic cable and every
+    cable it plays into (a group can feed the mic without the mic path being set: such
+    a cable counted as free until 0.13.15.1). Real speakers are not listed.
     Tests and measurements leave them alone: a test player on the live single
     cable would be added to the live mixer, and test audio on the mic cable would
     reach apps as the user's mic. Read-only: a GET of the live state, or while no
-    mixer runs (the user rebuilding it) the live config file, so a stopped mixer's
+    mixer runs (the user rebuilding it) or it wants a key the live config file, so a stopped mixer's
     cables are left alone too (until 0.13.9 they counted as free)."""
     try:
-        s = httpx.get(live + "/api/state", timeout=2).json()
+        r = httpx.get(live + "/api/state", timeout=2)
+        if r.status_code != 200:  # it wants a key
+            raise ValueError(r.status_code)
+        s = r.json()
     except (httpx.HTTPError, ValueError):
         try:
             s = json.loads(live_config_path().read_text(encoding="utf-8"))
@@ -78,6 +102,11 @@ def live_cable_use(live: str = "http://127.0.0.1:8850") -> set[str]:
     for key, field in (("singleCable", "device"), ("micPath", "output")):
         name = (s.get(key) or {}).get(field, "")
         if name:
+            used.add(name.lower())
+    for o in s.get("outputs") or []:
+        # The state has the device too; an output in the config can be just a name.
+        name = (o.get("device") or o.get("name") or "") if isinstance(o, dict) else str(o)
+        if is_test_cable(name):
             used.add(name.lower())
     return used
 

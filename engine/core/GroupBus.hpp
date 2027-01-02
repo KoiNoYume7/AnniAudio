@@ -48,6 +48,9 @@ public:
     // Blocks until any mix() in progress has finished; afterwards the bus no
     // longer touches `input`, so it may be destroyed.
     void removeInput(InputProcessor& input);
+    // The same for all of them: for a bus that is dropped, since the render
+    // thread may hold on to it for one more mix().
+    void removeAllInputs();
 
     void setGain(float gain); // linear
     void setMuted(bool muted);

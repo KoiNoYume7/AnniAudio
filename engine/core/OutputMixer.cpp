@@ -19,6 +19,8 @@
 #include "OutputMixer.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -45,6 +47,7 @@ namespace {
 
 constexpr UINT64 kDefaultBuffer100Ns = 2000000; // 200 ms shared buffer
 constexpr float kLimiterCeiling = 0.988553f;    // the limiter's ceiling: -0.1 dB
+std::atomic<uint32_t> testMixDelayMs{ 0 };      // slowMixForTests()
 
 // Tags the volume changes the engine makes itself, so the notifications for
 // them can be told apart from Windows' own (they carry the same value anyway).
@@ -106,6 +109,7 @@ public:
     bool start();
     void stop();
     bool running() const { return running_.load() && !deviceLost_.load(); }
+    bool isOpen() const { return renderAC_ && renderSvc_; }
     bool deviceLost() const { return deviceLost_.load(); }
     const std::string& lastError() const { return lastError_; }
     bool deviceMissing() const { return deviceMissing_; }
@@ -344,6 +348,10 @@ void OutputMixer::failNextInit(const std::string& reason)
 {
     p->failNextInit(reason);
 }
+void OutputMixer::slowMixForTests(uint32_t ms)
+{
+    testMixDelayMs.store(ms);
+}
 void OutputMixer::setMasterVolume(float v)
 {
     p->setMasterVolume(v);
@@ -463,6 +471,10 @@ float OutputMixer::masterRms() const
 const std::string& OutputMixer::outputName() const
 {
     return p->outputName();
+}
+bool OutputMixer::isOpen() const
+{
+    return p->isOpen();
 }
 bool OutputMixer::deviceLost() const
 {
@@ -806,6 +818,16 @@ void OutputMixer::Impl::run()
     if (avTask) AvRevertMmThreadCharacteristics(avTask);
 }
 
+// The test hook of slowMixForTests(). A bus only this copy of the list still holds was
+// taken off meanwhile; its inputs may be gone already.
+static void waitAndCheckBuses(const std::vector<std::shared_ptr<GroupBus>>& buses, uint32_t ms)
+{
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    for (const auto& bus : buses)
+        if (bus.use_count() == 1 && !bus->inputProcessors().empty())
+            ANNI_LOGE("output", "test hook: a bus that was taken off still has inputs");
+}
+
 void OutputMixer::Impl::processRender()
 {
     UINT32 padding = 0;
@@ -841,6 +863,8 @@ void OutputMixer::Impl::processRender()
         std::lock_guard<std::mutex> lk(busesMutex_);
         localBuses = buses_;
     }
+
+    if (const uint32_t ms = testMixDelayMs.load(std::memory_order_relaxed)) waitAndCheckBuses(localBuses, ms);
 
     float fillSum = 0.0f;
     float worstPath = 0.0f;

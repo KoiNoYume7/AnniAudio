@@ -16,6 +16,43 @@ so those entries are reconstructed from the git history.
 
 ## [Unreleased]
 
+## [0.13.15.1] - unreleased
+
+Fixes only: bugs found while reading the engine's big functions for 0.13.16, most of them
+older than this year's versions. Each was first shown by a test.
+
+### Fixed
+- **An output could go silent for good and still look fine.** Some changes open its device
+  again (a new latency, a device that cannot do short periods). When that failed, for example
+  because it was unplugged in that moment, nothing tried again. It now shows as offline or as
+  an error and comes back like any other output. Nor does it stay silent when it is opened
+  again just after its device was lost.
+- **A group could get stuck**: if it still named an output that no longer exists, the TUI
+  could not connect or disconnect any of its outputs. Such names are left out when the config
+  is loaded, with a line in the log.
+- **An output written with part of its name** in the config ("Speakers"), or in another case,
+  lost its level, mute, latency and routes. They now belong to the device it finds, and so does
+  the mic path. A second entry for the same device is left out instead of replacing the first.
+- **A whole section of the wrong type in the config** (`"groups": {}`) was dropped without a
+  word, and the next save wrote the file without it. It is now reported, and the file is kept as
+  it was, like a single unreadable entry.
+- **An input could be destroyed while the sound thread was still reading from it**, when a
+  group was taken off an output at that very moment. Rare, but it crashed the engine (the new
+  test did it every time).
+- `"controlPort": 65536` switched the control API off, since the number was cut to 0. Anything
+  that is not a port is now reported, and the default is used.
+- **A `bindAddress` this PC does not have** ended the engine with "port in use", again and
+  again under the watchdog: no sound, and no word about the cause. It now runs, listens on this
+  PC only and says why.
+- **The wrong device with a similar name**: "Speakers (X)" opened "Back Speakers (X)" when that
+  one was listed first. The whole name now wins, for outputs and inputs.
+- **The tests used the live mic cable** when a group plays into it without the mic path being
+  set: they played silence into it and changed its Windows volume for a moment. Every cable the
+  live mixer plays into is now left alone.
+
+### Added
+- Test hook `POST /api/test/slow-mix`.
+
 ## [0.13.15] - unreleased
 
 Clearing out: what nothing used is gone, and what was written many times over in the

@@ -82,6 +82,43 @@ sound. A nicer structure, a faster this or a better that goes to `IDEAS.md`.
 | R10 | The watchdog does not know an `apiKey` that is only in the config (it takes one only from `--api-key`). The engine counts as alive, but if it crashes the watchdog has no plan for the default device, and it cannot stop the engine cleanly | read | 0.13.14, done |
 | R11 | Found by the review of 0.13.11: single bad inputs ended the whole engine (`/%FF` with a log stream open, a deeply nested request, a wrong type in `hotkeys.json` or `app-rules.json`). Lesson for 0.13.14 and 0.13.15: feed the routes and config files random broken input as a regular test | tried | 0.13.11, done; random input test: 0.13.14, done |
 | R12 | Two texts that point the wrong way (seen on the live mixer with 0.13.11): the watchdog logs "the default output was changed while the engine was down; leaving it" when the engine itself had already taken the cable back; and the sound test says "turn the volume up" when the mic gives only silence (switched off by a key or a privacy setting) | tried | 0.13.14, done |
+| R13 | Reading the engine's big functions for 0.13.16 turned up about 25 older bugs. The five worst (an output silent for good, a stuck group, config sections dropped without a word, an input used after it was closed, wrong port or address) | read, then shown by tests | 0.13.15.1, done; the rest: "Older bugs still open" below |
+| R14 | An app that Windows sends straight into the mic cable (a pin in the Windows volume mixer, perhaps left from before 0.13.3) is heard by everyone in the call. It sounds normal in the mixer, since apps are captured by process, and nothing warns: only the single cable is looked at. Seen with Spotify on the user's PC, 2027-01-02 | tried | open: a warning in `/api/health`. **The user decides** when |
+
+**Older bugs still open** (found by reading for 0.13.16, not shown by a test yet). None is
+fixed while code is being moved: each gets its own step, with a test first, after the move.
+
+- Devices:
+  - Inputs are opened while the big lock is held when routes are rebuilt, so a slow driver
+    holds up the API.
+  - When Windows returns an empty device list for a moment, the automatic output is closed or
+    its order changes.
+  - The automatic output can be opened twice, or without its latency setting. Adding an output
+    does not check again which device it plays on.
+  - An unplugged output can get two reopening jobs at once.
+  - "Available again" is missing in the log when a device arrives instead of being retried.
+  - `offline` stays set on an input after it was changed or its route rebuilt.
+  - When the automatic output moves to a new device that cannot be opened, the one that worked
+    stops. Should it go back? **The user decides.**
+- Config and presets:
+  - Loading a preset is not all or nothing: an error half-way leaves a mix of both. A save that
+    fails right after it is forgotten, as is one at the end.
+  - A preset can switch on "keep the cable the default". Should it? **The user decides.**
+  - A second broken config overwrites the kept copy of the first, and a failed copy is still
+    reported as kept.
+  - The autosave path is set before the config is read.
+  - Input ids above 32 bits are cut.
+- Found by the review of 0.13.15.1:
+  - The watchdog asks only `127.0.0.1`: with a `bindAddress` of one LAN address it gets no
+    answer and restarts the engine every minute.
+  - A LAN address whose network connects after the engine started is not taken up until the next
+    start.
+  - An output whose start fails for another reason than a lost device is not retried.
+  - A group that has the short name of an output saved under its full one loses that route.
+- Stopping and hotkeys:
+  - The console thread can use the mixer after it is gone, and on some error paths COM ends
+    before the mixer does.
+  - A hotkey with an unknown direction is taken as if it were fine.
 
 Microsoft's code analyzer ran over the audio core and the DSP code and found nothing
 serious (a few ignored return values, fixed). Since 0.13.13 it covers all of our C++ code
@@ -204,6 +241,7 @@ about 40 more finds of the same kind; `poc_hrtf` stays until the user decides.
 | **0.13.13** (done) | CI: device tests run or are listed as skipped, faster and split up, analyzers, night runs; quick and full check | low |
 | **0.13.14** (done) | Safety net: crash reports, safe saving, tests with real signals, long-running tests | medium |
 | **0.13.15** (done) | Dead code and leftovers; the server's repeated blocks | low |
+| **0.13.15.1** (done) | Fixes for the bugs found while preparing 0.13.16 (R13) | low |
 | **0.13.16** | The engine's big functions: device check, load and save, state | **high** |
 | **0.13.17** | TUI, CLI and tools; one-cable and mic setup move into the engine | medium |
 | **0.13.18** | Names and folders, nothing else | low, touches many files |

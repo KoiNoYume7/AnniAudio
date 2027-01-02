@@ -97,6 +97,23 @@ void MixerControlServer::Impl::registerTestRoutes()
         sendJson(res, nlohmann::json{ { "ok", true } }, 200);
     });
 
+    // {"ms": n}: every output waits n ms before each mix (OutputMixer::slowMixForTests).
+    svr.Post("/api/test/slow-mix", [this](const httplib::Request& req, httplib::Response& res) {
+        const auto body = objectBody(req, res);
+        if (!body) return;
+        const auto it = body->find("ms");
+        if (it == body->end() || !it->is_number_unsigned() || it->get<uint64_t>() > 1000) {
+            sendError(res, 400, "'ms' must be a whole number from 0 to 1000");
+            return;
+        }
+        std::string why;
+        if (!matrix.setSlowMix(it->get<uint32_t>(), &why)) {
+            sendError(res, 409, why);
+            return;
+        }
+        sendJson(res, nlohmann::json{ { "ok", true } }, 200);
+    });
+
     // The next save of the config ends the engine half-way.
     svr.Post("/api/test/crash-during-save", [this](const httplib::Request&, httplib::Response& res) {
         std::string why;

@@ -30,9 +30,9 @@ import os
 
 import httpx
 import pytest
-from helpers import find, one_device, read_config, state, wait_for
+from helpers import find, read_config, state, wait_for
 
-from anniaudio.sandbox import SandboxMixer
+from anniaudio.sandbox import SandboxMixer, one_device
 
 
 def output(api, name):

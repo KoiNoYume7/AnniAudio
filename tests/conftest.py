@@ -27,10 +27,10 @@ from ctypes import wintypes
 
 import httpx
 import pytest
-from helpers import no_device, test_cable
+from helpers import no_device, outputs_to_test
 
 from anniaudio import tempdirs
-from anniaudio.sandbox import SandboxMixer, live_cable_use
+from anniaudio.sandbox import SandboxMixer
 
 
 def end_children_with_this_process() -> None:
@@ -92,21 +92,7 @@ def no_job_summary(monkeypatch):
 
 @pytest.fixture(scope="session")
 def renders(endpoints):
-    """The playback devices, those fit to be a (muted) test output first."""
-    found = [e for e in endpoints if e["isRender"]]
-    live = live_cable_use()
-    cable, _ = test_cable(endpoints)
-    # Display (HDMI/DP) audio disappears whenever the monitor sleeps.
-    flaky = ("display audio", "hdmi", "displayport", "nvidia high definition")
-
-    def rank(e):
-        name = e["name"].lower()
-        # Never the live mixer's cables if there is anything else (also while it
-        # is stopped); the test cable is for `cable_device`.
-        bad = (name in live, name == cable.lower())
-        return (*bad, e["isDefault"], any(f in name for f in flaky))
-
-    return [e["name"] for e in sorted(found, key=rank)]
+    return outputs_to_test(endpoints)
 
 
 @pytest.fixture(scope="session")

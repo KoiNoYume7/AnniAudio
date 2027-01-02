@@ -114,6 +114,19 @@ def test_no_network_without_a_key():
             socket.create_connection(("127.0.0.2", sb.port), timeout=5)
 
 
+def test_an_address_this_pc_does_not_have():
+    """The engine stopped with "port in use", and the watchdog started it again and
+    again: no sound, and nothing named the cause. Now it runs, for this PC only."""
+    config = EMPTY | {"bindAddress": "203.0.113.7", "apiKey": "secret"}  # an address for examples
+    with SandboxMixer(config=config, api_key="secret") as sb:
+        key = {"X-API-Key": "secret"}
+        health = httpx.get(sb.base_url + "/api/health", timeout=10, headers=key).json()
+        assert any("203.0.113.7" in p for p in health["problems"]), health["problems"]
+        httpx.post(sb.base_url + "/api/groups", json={"name": "Mine"}, timeout=10, headers=key)
+        assert wait_for(lambda: read_config(sb)["groups"])
+        assert read_config(sb)["bindAddress"] == "203.0.113.7", "the setting itself stays"
+
+
 def test_a_wrong_setting_does_not_take_the_key_along():
     """Until 0.13.11 one field of the wrong type made the engine skip those
     after it, the key too: the API was open."""

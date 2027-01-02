@@ -403,6 +403,7 @@ public:
     bool setOpenFault(int failNext, uint32_t delayMs, std::string* error = nullptr);
     // Tests only: the next save of the config writes half its temporary file
     // and then ends the process, as a crash or power cut in the middle would.
+    bool setSlowMix(uint32_t ms, std::string* error = nullptr); // see OutputMixer::slowMixForTests
     bool armCrashDuringSave(std::string* error = nullptr);
 
     // What went wrong at startup and was worked around (a config that could
@@ -433,8 +434,11 @@ private:
     void maintenanceLoop();
     void assignCableApps(
         const std::vector<EndpointInfo>& eps); // single-cable mode: put new apps on the cable in groups
-    bool addOutputLocked(const std::string& outputHint, std::string* error = nullptr,
-                         bool* missing = nullptr);
+    // Opens an output and returns its name: the device's own, also when `outputHint` is
+    // only a part of it. Empty when it could not be opened. *exists: it was an output
+    // already and stays as it is.
+    std::string addOutputLocked(const std::string& outputHint, std::string* error = nullptr,
+                                bool* missing = nullptr, bool* exists = nullptr);
     // The automatic output's device changed: reopen it there (or wait).
     void switchAutoOutputLocked();
 };

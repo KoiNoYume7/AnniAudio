@@ -23,6 +23,7 @@
 #include "ApiAccess.hpp"
 
 using anniaudio::core::api::AccessRules;
+using anniaudio::core::api::canListenOn;
 using anniaudio::core::api::checkAccess;
 using anniaudio::core::api::isLoopbackAddress;
 using anniaudio::core::api::RequestSource;
@@ -118,4 +119,10 @@ TEST_CASE("access: addresses only this PC can reach")
     for (const char* a : { "127.0.0.1", "127.1.2.3", "localhost", "::1" }) CHECK(isLoopbackAddress(a));
     for (const char* a : { "0.0.0.0", "192.168.1.5", "::", "", "127.0.0.1.example.com" })
         CHECK(!isLoopbackAddress(a));
+}
+
+TEST_CASE("access: an address of another PC cannot be listened on")
+{
+    for (const char* a : { "127.0.0.1", "0.0.0.0" }) CHECK(canListenOn(a));
+    CHECK(!canListenOn("203.0.113.7")); // reserved for examples, so nobody has it
 }

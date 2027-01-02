@@ -178,14 +178,10 @@ void AudioMixerMatrix::maintainDevices()
                       kv.first.c_str(), kv.second->shortPeriodProblem().c_str());
             m_impl->noShortPeriod.insert(kv.first);
             kv.second->setShortPeriodAllowed(false);
-            const bool wasRunning = kv.second->running();
-            if (kv.second->init(m_impl->deviceFor(kv.first))) {
-                if (wasRunning) kv.second->start();
-            } else {
-                ANNI_LOGW("mixer", "output '%s': reopening failed: %s", kv.first.c_str(),
-                          kv.second->lastError().c_str());
-            }
+            m_impl->reopenLocked(kv.first, *kv.second);
+            changed = true;
         }
+        m_impl->closedOutputsToPendingLocked(); // before the pending ones are looked at below
 
         // Applications followed by name: which captured apps have exited and
         // which offline ones have started.
